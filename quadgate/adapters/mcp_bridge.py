@@ -6,6 +6,7 @@ import asyncio
 import copy
 import io
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Final, TextIO
 
+import aiohttp
 from pydantic import ValidationError
 
 from quadgate import __version__
@@ -30,8 +32,15 @@ from quadgate.contracts import (
 )
 from quadgate.index.ast_gists import AstGistIndexer
 from quadgate.index.sqlite_fts import SqliteFtsStore
+from quadgate.kernel.daemon import (
+    resolve_quadgate_home,
+    resolve_state_path,
+    resolve_token_path,
+)
 from quadgate.kernel.gates import GateEngine, load_cartridge
 from quadgate.shim import check_stage2a_deterministic_security
+
+logger = logging.getLogger(__name__)
 
 MCP_PROTOCOL_VERSION: Final[str] = "2024-11-05"
 MCP_SERVER_NAME: Final[str] = "quadgate-mcp"
@@ -237,11 +246,95 @@ def _infer_tier_from_model(model_name: str | None) -> ModelTier | None:
     return None
 
 
+class DaemonAuthError(PermissionError):
+    """Raised when the persistent QuadGate daemon rejects authentication (HTTP 401/403)."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class DaemonUnavailableError(ConnectionError):
+    """Raised when the persistent QuadGate daemon is unreachable or returns HTTP 5xx."""
+
+
+class DaemonProtocolError(RuntimeError):
+    """Raised when the persistent QuadGate daemon returns HTTP 4xx (non-auth) or malformed JSON."""
+
+
+def _normalize_loopback_host(host: str) -> str:
+    cleaned = host.strip()
+    if cleaned in {"", "0.0.0.0"}:
+        return "127.0.0.1"
+    if cleaned == "::":
+        return "[::1]"
+    if ":" in cleaned and not cleaned.startswith("["):
+        return f"[{cleaned}]"
+    return cleaned
+
+
+def resolve_daemon_url(
+    daemon_url: str | None = None,
+    *,
+    home_dir: Path | str | None = None,
+    state_path: Path | str | None = None,
+) -> str:
+    """Resolve the target QuadGate persistent daemon HTTP endpoint."""
+    if daemon_url is not None and daemon_url.strip():
+        return daemon_url.strip().rstrip("/")
+    env_url = os.environ.get("QUADGATE_DAEMON_URL")
+    if env_url and env_url.strip():
+        return env_url.strip().rstrip("/")
+    env_host = os.environ.get("QUADGATE_DAEMON_HOST")
+    env_port = os.environ.get("QUADGATE_DAEMON_PORT")
+    if (env_host and env_host.strip()) or (env_port and env_port.strip()):
+        host = _normalize_loopback_host(env_host or "127.0.0.1")
+        port = (env_port or "8787").strip()
+        return f"http://{host}:{port}".rstrip("/")
+
+    st_path = resolve_state_path(home_dir=home_dir, state_path=state_path)
+    try:
+        if st_path.is_file():
+            raw_state = json.loads(st_path.read_text(encoding="utf-8"))
+            if isinstance(raw_state, dict) and raw_state.get("port"):
+                port_num = int(raw_state["port"])
+                if 0 < port_num <= 65535:
+                    host_str = _normalize_loopback_host(str(raw_state.get("host", "127.0.0.1")))
+                    return f"http://{host_str}:{port_num}"
+    except (OSError, ValueError, TypeError):
+        pass
+
+    return "http://127.0.0.1:8787"
+
+
+def resolve_daemon_token(
+    daemon_token: str | None = None,
+    *,
+    token_path: Path | str | None = None,
+    home_dir: Path | str | None = None,
+) -> str | None:
+    """Resolve the Bearer token for QuadGate persistent daemon authentication."""
+    if daemon_token is not None:
+        stripped = daemon_token.strip()
+        return stripped or None
+    env_token = os.environ.get("QUADGATE_DAEMON_TOKEN")
+    if env_token is not None and env_token.strip():
+        return env_token.strip()
+    path = resolve_token_path(home_dir=home_dir, token_path=token_path)
+    try:
+        if path.is_file():
+            disk_tok = path.read_text(encoding="utf-8").strip()
+            return disk_tok or None
+    except OSError:
+        pass
+    return None
+
+
 def _coerce_optional_str(value: Any, field_name: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise ValueError(f"Field {field_name!r} must be a string.")
+        raise ValueError(f"Field {field_name!r} must be a string.")  # noqa: TRY004
     return value
 
 
@@ -249,7 +342,7 @@ def _coerce_int(value: Any, field_name: str, default: int) -> int:
     if value is None:
         return default
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"Field {field_name!r} must be an integer.")
+        raise ValueError(f"Field {field_name!r} must be an integer.")  # noqa: TRY004
     return value
 
 
@@ -257,7 +350,7 @@ def _coerce_bool(value: Any, field_name: str, default: bool = False) -> bool:
     if value is None:
         return default
     if not isinstance(value, bool):
-        raise ValueError(f"Field {field_name!r} must be a boolean.")
+        raise ValueError(f"Field {field_name!r} must be a boolean.")  # noqa: TRY004
     return value
 
 
@@ -265,11 +358,11 @@ def _coerce_str_list(value: Any, field_name: str) -> list[str]:
     if value is None:
         return []
     if not isinstance(value, (list, tuple)):
-        raise ValueError(f"Field {field_name!r} must be a list of strings.")
+        raise ValueError(f"Field {field_name!r} must be a list of strings.")  # noqa: TRY004
     items: list[str] = []
     for elem in value:
         if not isinstance(elem, str):
-            raise ValueError(f"Elements of {field_name!r} must be strings.")
+            raise ValueError(f"Elements of {field_name!r} must be strings.")  # noqa: TRY004
         items.append(elem)
     return items
 
@@ -288,6 +381,49 @@ def _atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+def _classify_http_status_error(status: int, url: str, detail: str = "") -> Exception:
+    suffix = f": {detail}" if detail else ""
+    if status in {401, 403}:
+        return DaemonAuthError(
+            status,
+            f"QuadGate daemon at {url} rejected authentication (HTTP {status}){suffix}",
+        )
+    if status >= 500:
+        return DaemonUnavailableError(
+            f"QuadGate daemon at {url} unavailable (HTTP {status}){suffix}"
+        )
+    return DaemonProtocolError(f"QuadGate daemon at {url} returned HTTP {status}{suffix}")
+
+
+async def _extract_response_payload(resp_obj: Any, url: str) -> Any:
+    if isinstance(resp_obj, tuple) and len(resp_obj) == 2 and isinstance(resp_obj[0], int):
+        status, body = resp_obj
+        if status != 200:
+            raise _classify_http_status_error(status, url, str(body)[:200])
+        return body
+    if isinstance(resp_obj, dict):
+        return resp_obj
+
+    status = int(getattr(resp_obj, "status", getattr(resp_obj, "status_code", 200)))
+    if status != 200:
+        detail = ""
+        text_attr = getattr(resp_obj, "text", None)
+        if callable(text_attr):
+            maybe_txt = text_attr()
+            detail = str(await maybe_txt if asyncio.iscoroutine(maybe_txt) else maybe_txt)
+        elif isinstance(text_attr, str):
+            detail = text_attr
+        raise _classify_http_status_error(status, url, detail[:200])
+
+    json_attr = getattr(resp_obj, "json", None)
+    if callable(json_attr):
+        parsed = json_attr()
+        return await parsed if asyncio.iscoroutine(parsed) else parsed
+    if json_attr is not None:
+        return json_attr
+    return resp_obj
+
+
 class McpBridgeAdapter(HarnessAdapter):
     """MCP bridge exposing `quadgate_context_sieve`, `quadgate_verify_mutation`, and audit tools."""
 
@@ -298,6 +434,14 @@ class McpBridgeAdapter(HarnessAdapter):
         *,
         cartridge: str | CartridgeSpec = "software_engineering",
         gate_engine: GateEngine | None = None,
+        daemon_url: str | None = None,
+        daemon_token: str | None = None,
+        token_path: Path | str | None = None,
+        state_path: Path | str | None = None,
+        home_dir: Path | str | None = None,
+        http_client: Any | None = None,
+        fallback_mode: bool = True,
+        fallback_to_local: bool | None = None,
     ) -> None:
         self._default_gate_engine: GateEngine | None = gate_engine
         if gate_engine is not None:
@@ -313,6 +457,18 @@ class McpBridgeAdapter(HarnessAdapter):
             self._cartridge_spec = None
             self._cartridge_name = str(cartridge)
 
+        self._daemon_url_arg: str | None = daemon_url
+        self._daemon_token_arg: str | None = daemon_token
+        self._token_path_arg: Path | str | None = token_path
+        self._state_path_arg: Path | str | None = state_path
+        self._home_dir_arg: Path | str | None = home_dir
+        self._http_client: Any | None = http_client
+
+        if fallback_to_local is not None:
+            self._fallback_mode: bool = fallback_to_local
+        else:
+            self._fallback_mode = fallback_mode
+
         self._engine_cache: dict[tuple[str, str], GateEngine] = {}
         self._pass0_cache: dict[str, tuple[AstGistIndexer, SqliteFtsStore]] = {}
         self._fallback_strikes: dict[tuple[str, str], int] = {}
@@ -320,6 +476,41 @@ class McpBridgeAdapter(HarnessAdapter):
     @property
     def harness(self) -> HarnessType:
         return HarnessType.MCP
+
+    @property
+    def daemon_url(self) -> str:
+        return resolve_daemon_url(
+            self._daemon_url_arg,
+            home_dir=self._home_dir_arg,
+            state_path=self._state_path_arg,
+        )
+
+    @property
+    def daemon_token(self) -> str | None:
+        return resolve_daemon_token(
+            self._daemon_token_arg,
+            token_path=self._token_path_arg,
+            home_dir=self._home_dir_arg,
+        )
+
+    @property
+    def fallback_mode(self) -> bool:
+        return self._fallback_mode
+
+    def _has_configured_daemon_target(self) -> bool:
+        if (
+            self._http_client is not None
+            or self._daemon_url_arg is not None
+            or self._daemon_token_arg is not None
+            or bool(os.environ.get("QUADGATE_DAEMON_URL", "").strip())
+            or bool(os.environ.get("QUADGATE_DAEMON_PORT", "").strip())
+            or bool(os.environ.get("QUADGATE_DAEMON_HOST", "").strip())
+            or bool(os.environ.get("QUADGATE_DAEMON_TOKEN", "").strip())
+        ):
+            return True
+        tok_path = resolve_token_path(home_dir=self._home_dir_arg, token_path=self._token_path_arg)
+        st_path = resolve_state_path(home_dir=self._home_dir_arg, state_path=self._state_path_arg)
+        return tok_path.is_file() or st_path.is_file()
 
     def _get_cartridge(self) -> CartridgeSpec:
         if self._cartridge_spec is None:
@@ -366,8 +557,12 @@ class McpBridgeAdapter(HarnessAdapter):
         self._pass0_cache[ws_key] = (indexer, fts_store)
         return indexer, fts_store
 
+    async def aclose(self) -> None:
+        """Asynchronously close any cached local stores."""
+        self.close()
+
     def close(self) -> None:
-        """Close any cached in-memory SQLite FTS stores."""
+        """Close any cached fallback in-memory SQLite FTS stores."""
         for engine in self._engine_cache.values():
             if engine.fts_store is not None:
                 engine.fts_store.close()
@@ -379,7 +574,7 @@ class McpBridgeAdapter(HarnessAdapter):
     def parse_event(self, gate: GateType, raw_payload: dict[str, Any]) -> GateEvent:
         """Translate MCP tool arguments or call envelopes into a canonical GateEvent."""
         if not isinstance(raw_payload, dict):
-            raise ValueError("MCP payload must be a JSON object.")
+            raise ValueError("MCP payload must be a JSON object.")  # noqa: TRY004
 
         canonical_gate = GateType(gate)
         payload = raw_payload
@@ -560,14 +755,15 @@ class McpBridgeAdapter(HarnessAdapter):
 
     def _record_stage2a_strike(
         self,
-        engine: GateEngine,
+        engine: GateEngine | None,
         session_id: str,
         rule_id: str,
         event_strike: int,
     ) -> int:
-        recorder = getattr(engine, "_record_gate2_strike", None)
-        if callable(recorder):
-            return int(recorder(session_id, rule_id, event_strike))
+        if engine is not None:
+            recorder = getattr(engine, "_record_gate2_strike", None)
+            if callable(recorder):
+                return int(recorder(session_id, rule_id, event_strike))
         key = (session_id, rule_id)
         prev = max(self._fallback_strikes.get(key, 0), event_strike)
         new_strike = prev + 1
@@ -603,11 +799,95 @@ class McpBridgeAdapter(HarnessAdapter):
             "latency_ms": elapsed_ms,
         }
 
-    async def _run_context_sieve(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        event = self.parse_event(GateType.INTAKE, arguments)
-        engine = self._get_engine(event.workspace_root)
+    async def _invoke_injected_http_client(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        headers: dict[str, str],
+    ) -> Any:
+        client = self._http_client
+        post_fn = getattr(client, "post", None)
+        try:
+            if callable(post_fn):
+                resp = post_fn(url, json=payload, headers=headers)
+                if hasattr(resp, "__aenter__"):
+                    async with resp as r:
+                        return await _extract_response_payload(r, url)
+                if asyncio.iscoroutine(resp):
+                    r = await resp
+                    return await _extract_response_payload(r, url)
+                return await _extract_response_payload(resp, url)
+            if callable(client):
+                try:
+                    res = client("POST", url, headers=headers, json=payload)
+                except TypeError:
+                    res = client(url=url, headers=headers, json=payload)
+                if asyncio.iscoroutine(res):
+                    res = await res
+                return await _extract_response_payload(res, url)
+        except (DaemonAuthError, DaemonUnavailableError, DaemonProtocolError):
+            raise
+        except (aiohttp.ClientError, TimeoutError, OSError) as exc:
+            raise DaemonUnavailableError(
+                f"QuadGate daemon connection failed at {url}: {exc}"
+            ) from exc
 
-        is_intake_turn = event.turn_index == 1 or event.metadata.get("compact_reset") is True
+        raise TypeError(f"Unsupported http_client type: {type(client)!r}")
+
+    async def _call_daemon(self, event: GateEvent) -> GateVerdict:
+        url = f"{self.daemon_url}/v1/evaluate"
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        token = self.daemon_token
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
+        payload = event.model_dump(mode="json")
+
+        if self._http_client is not None:
+            data = await self._invoke_injected_http_client(url, payload, headers)
+        else:
+            connector = aiohttp.TCPConnector(force_close=True)
+            timeout = aiohttp.ClientTimeout(total=5.0, connect=0.5)
+            try:
+                async with (
+                    aiohttp.ClientSession(connector=connector, timeout=timeout) as session,
+                    session.post(url, json=payload, headers=headers) as resp,
+                ):
+                    raw_text = await resp.text()
+                    if resp.status != 200:
+                        raise _classify_http_status_error(resp.status, url, raw_text[:200])
+                    data = json.loads(raw_text) if raw_text else None
+            except (DaemonAuthError, DaemonUnavailableError, DaemonProtocolError):
+                raise
+            except (aiohttp.ClientError, TimeoutError, OSError) as exc:
+                raise DaemonUnavailableError(
+                    f"QuadGate daemon connection failed at {url}: {exc}"
+                ) from exc
+            except json.JSONDecodeError as exc:
+                raise DaemonProtocolError(
+                    f"QuadGate daemon at {url} returned invalid JSON: {exc}"
+                ) from exc
+
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except json.JSONDecodeError as exc:
+                raise DaemonProtocolError(
+                    f"QuadGate daemon at {url} returned invalid JSON string: {exc}"
+                ) from exc
+        if not isinstance(data, dict):
+            raise DaemonProtocolError(f"Expected JSON object from daemon, got: {type(data)!r}")
+        try:
+            return GateVerdict.model_validate(data)
+        except ValidationError as exc:
+            raise DaemonProtocolError(
+                f"Invalid GateVerdict returned by daemon at {url}: {exc}"
+            ) from exc
+
+    async def _evaluate_local(self, event: GateEvent, engine: GateEngine) -> GateVerdict:
+        is_intake_turn = event.gate == GateType.INTAKE and (
+            event.turn_index == 1 or event.metadata.get("compact_reset") is True
+        )
         if is_intake_turn:
             ws_path = Path(event.workspace_root)
             if engine.indexer is not None and ws_path.is_dir():
@@ -639,7 +919,42 @@ class McpBridgeAdapter(HarnessAdapter):
                     new_meta["candidates"] = selected_gists
                     event = event.model_copy(update={"metadata": new_meta})
 
-        verdict = await engine.evaluate(event)
+        return await engine.evaluate(event)
+
+    async def _evaluate_via_daemon_or_local(self, event: GateEvent) -> GateVerdict:
+        if self._default_gate_engine is not None:
+            return await self._evaluate_local(event, self._default_gate_engine)
+
+        if not self._has_configured_daemon_target():
+            home = resolve_quadgate_home(self._home_dir_arg)
+            if not self._fallback_mode:
+                raise DaemonUnavailableError(
+                    f"No active QuadGate daemon state or token found in {home} "
+                    f"(target {self.daemon_url}) and fallback_mode is disabled."
+                )
+            logger.warning(
+                "No active QuadGate daemon state or token in %s; falling back to local GateEngine.",
+                home,
+            )
+            engine = self._get_engine(event.workspace_root)
+            return await self._evaluate_local(event, engine)
+
+        try:
+            return await self._call_daemon(event)
+        except DaemonUnavailableError as exc:
+            if not self._fallback_mode:
+                raise
+            logger.warning(
+                "QuadGate daemon unreachable at %s (%s); falling back to local GateEngine.",
+                self.daemon_url,
+                exc,
+            )
+            engine = self._get_engine(event.workspace_root)
+            return await self._evaluate_local(event, engine)
+
+    async def _run_context_sieve(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        event = self.parse_event(GateType.INTAKE, arguments)
+        verdict = await self._evaluate_via_daemon_or_local(event)
         return {
             "action": verdict.action.value,
             "tail_hints": list(verdict.tail_hints),
@@ -651,7 +966,6 @@ class McpBridgeAdapter(HarnessAdapter):
     async def _run_verify_mutation(self, arguments: dict[str, Any]) -> dict[str, Any]:
         t0 = time.perf_counter()
         event = self.parse_event(GateType.FIREWALL, arguments)
-        engine = self._get_engine(event.workspace_root)
 
         # Stage-2A deterministic security ALWAYS runs first and never fails open or bypasses.
         stage2a_payload: dict[str, object] = {
@@ -666,7 +980,7 @@ class McpBridgeAdapter(HarnessAdapter):
         if receipt_dict is not None:
             rule_id = str(receipt_dict.get("rule_id") or "STAGE2A_SECURITY_BLOCK")
             strike = self._record_stage2a_strike(
-                engine, event.session_id, rule_id, event.strike_count
+                self._default_gate_engine, event.session_id, rule_id, event.strike_count
             )
             escalate = strike >= 2
             remediation = str(receipt_dict.get("remediation") or "Blocked by Stage-2A security.")
@@ -696,7 +1010,7 @@ class McpBridgeAdapter(HarnessAdapter):
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return self._serialize_mutation_verdict(verdict, elapsed_ms)
 
-        gate2_verdict = await engine.evaluate(event)
+        gate2_verdict = await self._evaluate_via_daemon_or_local(event)
         if gate2_verdict.action == VerdictAction.BLOCK:
             elapsed_ms = max(gate2_verdict.latency_ms, (time.perf_counter() - t0) * 1000.0)
             return self._serialize_mutation_verdict(gate2_verdict, elapsed_ms)
@@ -714,7 +1028,7 @@ class McpBridgeAdapter(HarnessAdapter):
 
         if should_eval_gate3:
             gate3_event = event.model_copy(update={"gate": GateType.SUBAGENT_GOVERNOR})
-            gate3_verdict = await engine.evaluate(gate3_event)
+            gate3_verdict = await self._evaluate_via_daemon_or_local(gate3_event)
             elapsed_ms = max(
                 gate2_verdict.latency_ms + gate3_verdict.latency_ms,
                 (time.perf_counter() - t0) * 1000.0,
@@ -734,8 +1048,7 @@ class McpBridgeAdapter(HarnessAdapter):
 
     async def _run_audit_completion(self, arguments: dict[str, Any]) -> dict[str, Any]:
         event = self.parse_event(GateType.STOP_AUDIT, arguments)
-        engine = self._get_engine(event.workspace_root)
-        verdict = await engine.evaluate(event)
+        verdict = await self._evaluate_via_daemon_or_local(event)
         return {
             "action": verdict.action.value,
             "passed": verdict.action == VerdictAction.ALLOW,
@@ -846,7 +1159,7 @@ class McpBridgeAdapter(HarnessAdapter):
                     result = await self._run_audit_completion(arguments)
             except (ValueError, TypeError, ValidationError) as exc:
                 return self._rpc_error(req_id, -32602, f"Invalid params: {exc}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 return self._rpc_result(
                     req_id,
                     {
@@ -916,6 +1229,11 @@ __all__ = [
     "MCP_PROTOCOL_VERSION",
     "MCP_SERVER_NAME",
     "MCP_SERVER_VERSION",
-    "McpBridgeAdapter",
     "TOOLS",
+    "DaemonAuthError",
+    "DaemonProtocolError",
+    "DaemonUnavailableError",
+    "McpBridgeAdapter",
+    "resolve_daemon_token",
+    "resolve_daemon_url",
 ]

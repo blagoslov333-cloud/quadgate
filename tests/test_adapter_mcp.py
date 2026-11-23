@@ -27,6 +27,18 @@ from quadgate.contracts import (
 from quadgate.kernel.gates import GateEngine, load_cartridge
 
 
+@pytest.fixture(autouse=True)
+def _isolate_quadgate_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Isolate unit tests from any host ~/.quadgate daemon state or live cloud drivers."""
+    monkeypatch.setenv("QUADGATE_HOME", str(tmp_path / "_isolated_qg_home"))
+    monkeypatch.delenv("QUADGATE_DAEMON_URL", raising=False)
+    monkeypatch.delenv("QUADGATE_DAEMON_PORT", raising=False)
+    monkeypatch.delenv("QUADGATE_DAEMON_HOST", raising=False)
+    monkeypatch.delenv("QUADGATE_DAEMON_TOKEN", raising=False)
+    monkeypatch.delenv("QUADGATE_TOKEN_PATH", raising=False)
+    monkeypatch.delenv("QUADGATE_STATE_PATH", raising=False)
+
+
 def test_harness_property_and_parse_event(tmp_path: Path) -> None:
     adapter = McpBridgeAdapter()
     assert adapter.harness == HarnessType.MCP

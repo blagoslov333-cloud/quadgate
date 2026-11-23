@@ -15,7 +15,7 @@ import time
 import tomllib
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +59,7 @@ class DaemonConfig(BaseModel):
     port: int = Field(default=8787, ge=0, le=65535)
     proxy_port: int = Field(default=8788, ge=0, le=65535)
     shim_timeout_ms: int = Field(default=450, ge=50, le=5000)
-    idle_shutdown_minutes: int = Field(default=30, ge=1)
+    idle_shutdown_minutes: int = Field(default=30, ge=0)
 
 
 @dataclass(slots=True)
@@ -176,7 +176,7 @@ def _attach_saved_calibration(
         return driver
     try:
         profile = CalibrationEngine(profile_dir=calibration_dir).load_profile(driver.driver_id)
-    except Exception:
+    except Exception:  # noqa: BLE001
         profile = None
     if profile is not None:
         driver.set_calibration_profile(profile)
@@ -220,7 +220,7 @@ def build_driver_from_config(
             import importlib.util
 
             has_ort = importlib.util.find_spec("onnxruntime") is not None
-        except Exception:
+        except Exception:  # noqa: BLE001
             has_ort = False
         if resolved_model.is_file() and has_ort:
             driver = LocalOnnxDriver(model_path=model_path, device=device)
@@ -561,7 +561,7 @@ class QuadGateDaemon:
                 await asyncio.to_thread(self._sync_workspace_index, ctx.indexer, None)
                 ctx.last_synced_monotonic = time.monotonic()
                 ctx.last_root_mtime_ns = _safe_stat_mtime_ns(ctx.workspace_root)
-            except Exception:
+            except Exception:  # noqa: BLE001, S110
                 pass
             finally:
                 ctx.sync_in_flight = False
@@ -595,13 +595,12 @@ class QuadGateDaemon:
                                 )
                             finally:
                                 ctx.sync_in_flight = False
-                elif resync_kind == "periodic":
-                    if not ctx.sync_in_flight and (
-                        ctx.pending_sync_task is None or ctx.pending_sync_task.done()
-                    ):
-                        ctx.pending_sync_task = asyncio.create_task(
-                            self._run_periodic_workspace_sync(ctx)
-                        )
+                elif resync_kind == "periodic" and not ctx.sync_in_flight and (
+                    ctx.pending_sync_task is None or ctx.pending_sync_task.done()
+                ):
+                    ctx.pending_sync_task = asyncio.create_task(
+                        self._run_periodic_workspace_sync(ctx)
+                    )
             return ctx
 
         async with self._get_workspace_lock():
@@ -680,7 +679,7 @@ class QuadGateDaemon:
         try:
             raw = await request.read()
             body = json.loads(raw)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             return web.json_response({"error": f"Invalid JSON payload: {exc}"}, status=400)
         if not isinstance(body, dict):
             return web.json_response({"error": "Request body must be a JSON object"}, status=400)
@@ -711,10 +710,12 @@ class QuadGateDaemon:
         return web.json_response({"status": "shutting_down"}, status=200)
 
     async def _idle_monitor_loop(self) -> None:
+        if self._idle_timeout_seconds <= 0:
+            return
         interval = max(0.01, min(5.0, self._idle_timeout_seconds / 4.0))
         while self._running:
             await asyncio.sleep(interval)
-            if not self._running:
+            if not self._running or self._idle_timeout_seconds <= 0:
                 break
             if self._inflight_requests > 0:
                 continue
@@ -761,7 +762,7 @@ class QuadGateDaemon:
             else:
                 self.bound_port = self.config.port
 
-            now_iso = datetime.now(timezone.utc).isoformat()
+            now_iso = datetime.now(UTC).isoformat()
             now_mono = time.monotonic()
             self._started_at_iso = now_iso
             self._started_monotonic = now_mono
@@ -786,7 +787,10 @@ class QuadGateDaemon:
             )
             self._wrote_state = True
 
-            self._idle_task = asyncio.create_task(self._idle_monitor_loop())
+            if self._idle_timeout_seconds > 0:
+                self._idle_task = asyncio.create_task(self._idle_monitor_loop())
+            else:
+                self._idle_task = None
 
     async def stop(self) -> None:
         """Flush telemetry, shut down server, and remove runtime state cleanly."""

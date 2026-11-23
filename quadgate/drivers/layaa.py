@@ -335,13 +335,13 @@ class LayaaDriver(ClassifierDriver):
                                 pass
                         return True
                 return False
-            except Exception:
+            except Exception:  # noqa: BLE001
                 return False
 
         try:
             session, _ = self._get_session()
             return session is not None
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 
     async def close(self) -> None:

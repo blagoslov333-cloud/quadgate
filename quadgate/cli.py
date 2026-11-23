@@ -401,8 +401,10 @@ def _cmd_daemon_start(ns: argparse.Namespace) -> int:
         _render_output(
             payload,
             [
-                f"QuadGate daemon already running on "
-                f"{payload['host']}:{payload['port']} (pid={payload['pid']})"
+                (
+                    f"QuadGate daemon already running on "
+                    f"{payload['host']}:{payload['port']} (pid={payload['pid']})"
+                )
             ],
             as_json=as_json,
         )
@@ -480,8 +482,10 @@ def _cmd_daemon_start(ns: argparse.Namespace) -> int:
             _render_output(
                 payload,
                 [
-                    f"QuadGate daemon started on {payload['host']}:{payload['port']} "
-                    f"(pid={proc.pid})"
+                    (
+                        f"QuadGate daemon started on {payload['host']}:{payload['port']} "
+                        f"(pid={proc.pid})"
+                    )
                 ],
                 as_json=as_json,
             )
@@ -847,7 +851,7 @@ async def _cmd_bench(ns: argparse.Namespace) -> int:
 
     from benchmarks.runner import BenchmarkRunner
 
-    dry_replay = False if bool(getattr(ns, "live", False)) else True
+    dry_replay = not bool(getattr(ns, "live", False))
     output_path = Path(str(getattr(ns, "output", "benchmarks/reports/LATEST_PROOF.md")))
     runner = BenchmarkRunner(reports_dir=output_path.parent)
     receipts = await runner.run_suite(
@@ -896,8 +900,10 @@ async def _cmd_bench(ns: argparse.Namespace) -> int:
         f"  receipts:  {len(receipts)} ({len(qg_r)} paired tasks)",
         f"  pass@1:    baseline={base_pass:.1f}% vs quadgate={qg_pass:.1f}%",
         f"  KV cache:  baseline={base_cache:.1f}% vs quadgate={qg_cache:.1f}%",
-        f"  cost USD:  baseline=${base_cost:.4f} vs quadgate=${qg_cost:.4f} "
-        f"(delta={qg_cost - base_cost:+.4f})",
+        (
+            f"  cost USD:  baseline=${base_cost:.4f} vs quadgate=${qg_cost:.4f} "
+            f"(delta={qg_cost - base_cost:+.4f})"
+        ),
         f"  report:    {output_path}",
     ]
     _render_output(summary, lines, as_json=bool(getattr(ns, "json", False)))

@@ -13,9 +13,9 @@ import subprocess
 import threading
 import time
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Self
 
 from quadgate.contracts import (
     GateEvent,
@@ -236,10 +236,8 @@ def _revert_touched_files_sync(workspace_root: str, rel_paths: list[str]) -> lis
     for rel in rel_paths:
         if (
             not rel
-            or rel == ".git"
-            or rel.startswith(".git/")
-            or rel.startswith("../")
-            or rel == ".."
+            or rel in {".git", ".."}
+            or rel.startswith((".git/", "../"))
         ):
             continue
         target_real = os.path.realpath(os.path.join(ws_real, rel.replace("/", os.sep)))
@@ -333,7 +331,7 @@ class SelfHealingEngine:
         self._conn: sqlite3.Connection | None = None
         self._initialize_db()
 
-    def __enter__(self) -> SelfHealingEngine:
+    def __enter__(self) -> Self:
         with self._lock:
             self._ensure_conn()
         return self
@@ -931,7 +929,7 @@ class SelfHealingEngine:
         now_ns = time.time_ns()
         record = {
             "timestamp_ns": now_ns,
-            "timestamp_iso": datetime.now(timezone.utc).isoformat(),
+            "timestamp_iso": datetime.now(UTC).isoformat(),
             "session_id": event.session_id,
             "workspace_root": event.workspace_root,
             "workspace_hash": ws_hash,

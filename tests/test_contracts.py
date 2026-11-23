@@ -404,7 +404,8 @@ def test_cli_parser_and_unbuilt_command_contract(
 ) -> None:
     import io
 
-    from quadgate.cli import build_parser, main as cli_main
+    from quadgate.cli import build_parser
+    from quadgate.cli import main as cli_main
 
     parser = build_parser()
     ns = parser.parse_args(["init", "--harness", "claude-code", "--local"])

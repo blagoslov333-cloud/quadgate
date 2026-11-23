@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Any
 
 import aiohttp
-from aiohttp import web
 import pytest
+from aiohttp import web
 
 from quadgate.cli import main as cli_main
-from quadgate.contracts import GateEvent, GateType, GateVerdict, HarnessType, VerdictAction
+from quadgate.contracts import GateEvent, GateType, GateVerdict, HarnessType
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.daemon import DaemonConfig, QuadGateDaemon
 from quadgate.kernel.gates import GateEngine, TierModelConfig, load_cartridge
@@ -470,18 +470,17 @@ async def test_cold_session_proxy_live_http_upstream_forwarding(tmp_path: Path) 
     )
     await proxy.start()
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                f"{proxy.base_url}/v1/chat/completions",
-                json={
-                    "model": "pro",
-                    "messages": [{"role": "user", "content": "Sort imports in helper.py"}],
-                },
-            ) as resp:
-                assert resp.status == 200
-                body = await resp.json()
-                assert body["ok"] is True
-                assert body["received_model"] in {"flash_lite", "flash", "pro"}
+        async with aiohttp.ClientSession() as session, session.post(
+            f"{proxy.base_url}/v1/chat/completions",
+            json={
+                "model": "pro",
+                "messages": [{"role": "user", "content": "Sort imports in helper.py"}],
+            },
+        ) as resp:
+            assert resp.status == 200
+            body = await resp.json()
+            assert body["ok"] is True
+            assert body["received_model"] in {"flash_lite", "flash", "pro"}
         assert len(seen) == 1
         assert seen[0]["path"] == "/v1/chat/completions"
     finally:
@@ -508,7 +507,7 @@ async def test_cli_init_local_calibrate_stats_and_doctor(
 
     # Serve fake ONNX model + tokenizer assets over local loopback HTTP for `init --local`.
     async def serve_asset(request: web.Request) -> web.Response:
-        return web.Response(body=f"mock-asset:{request.path}".encode("utf-8"), status=200)
+        return web.Response(body=f"mock-asset:{request.path}".encode(), status=200)
 
     asset_app = web.Application()
     asset_app.router.add_get("/model.onnx", serve_asset)

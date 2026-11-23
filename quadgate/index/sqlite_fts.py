@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import json
 import math
 import re
 import sqlite3
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -312,11 +312,10 @@ def is_sensitive_content(text: str, *, include_tags: bool = False) -> bool:
         if include_tags and _AIRGAP_TAG_RE.search(text):
             return True
     low = text.lower()
-    if ("mrn" in low or "patient" in low or "medical" in low) and _AIRGAP_HIPAA_PHI_RE.search(
-        text
-    ):
-        return True
-    return False
+    return bool(
+        ("mrn" in low or "patient" in low or "medical" in low)
+        and _AIRGAP_HIPAA_PHI_RE.search(text)
+    )
 
 
 def _has_sensitive_key_ref(lowered: str) -> bool:
@@ -386,9 +385,7 @@ def check_text_air_gap(text: str, workspace_root: str = "") -> bool:
         return False
     if is_sensitive_content(text, include_tags=True):
         return False
-    if workspace_root and is_sensitive_content(workspace_root, include_tags=True):
-        return False
-    return True
+    return not (workspace_root and is_sensitive_content(workspace_root, include_tags=True))
 
 
 def is_sensitive_file(
@@ -709,7 +706,7 @@ class SqliteFtsStore:
         self._lock = threading.RLock()
         self._ws_counts: dict[str, int] = {}
 
-    def __enter__(self) -> SqliteFtsStore:
+    def __enter__(self) -> Self:
         self.initialize()
         return self
 

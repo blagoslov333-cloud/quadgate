@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import aiohttp.web as web
 import pytest
+from aiohttp import web
 
 from benchmarks.real_suite.harness import (
     ECC_ROUTER_MODEL_ID,
@@ -23,9 +23,9 @@ from benchmarks.real_suite.harness import (
 from benchmarks.real_suite.providers import (
     BillingDepletedError,
     BudgetExceededError,
-    LLMCallResult,
     LiveBudgetGuard,
     LiveLLMClient,
+    LLMCallResult,
     SpyDecision1Driver,
     compute_google_call_cost_usd,
     estimate_worst_case_call_usd,

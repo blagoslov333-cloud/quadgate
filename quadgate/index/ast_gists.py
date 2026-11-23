@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import ast
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 import posixpath
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -248,7 +248,7 @@ def _get_ts_parser(language: str) -> Any | None:
         return None
     try:
         parser = tslp.get_parser(cast(Any, language))
-    except Exception:
+    except Exception:  # noqa: BLE001
         return None
     _PARSER_CACHE[language] = parser
     return parser
@@ -274,7 +274,7 @@ def _get_thread_ts_parser(language: str) -> Any | None:
         import tree_sitter
 
         local_parser = tree_sitter.Parser(lang_obj)
-    except Exception:
+    except Exception:  # noqa: BLE001
         return base_parser
     cache[key] = local_parser
     return local_parser
@@ -614,8 +614,7 @@ def _ts_extract_js_ts(
                             spec = _strip_quotes(_nt(arg))
                             if spec:
                                 imports.append((spec, []))
-            for ch in cur.children:
-                stack.append(ch)
+            stack.extend(cur.children)
 
     def _handle_decl(node: Any) -> None:
         ntype = node.type
@@ -828,8 +827,7 @@ def _ts_extract_markdown(
             continue
         if ctype in ("fenced_code_block", "indented_code_block"):
             continue
-        for ch in reversed(cur.children):
-            stack.append(ch)
+        stack.extend(reversed(cur.children))
 
     gist = _collapse_ws(" | ".join(headings)) if headings else _collapse_ws(text, 200)
     return gist, _dedup_preserve(headings), imports
@@ -952,9 +950,8 @@ def _fallback_extract_python(
             if not docstring:
                 docstring = _collapse_ws(ast.get_docstring(node) or "")
             for mem in node.body:
-                if isinstance(mem, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if not mem.name.startswith("_"):
-                        symbols.append(_format_py_ast_sig(mem))
+                if isinstance(mem, (ast.FunctionDef, ast.AsyncFunctionDef)) and not mem.name.startswith("_"):
+                    symbols.append(_format_py_ast_sig(mem))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if not node.name.startswith("_"):
                 symbols.append(_format_py_ast_sig(node))
@@ -1136,9 +1133,11 @@ class AstGistIndexer:
     def _is_private_tier1(self, rel_path: str, data: bytes | None = None) -> bool:
         lower = rel_path.lower()
         basename = posixpath.basename(lower)
-        if basename == ".env" or basename.startswith(".env."):
-            if basename not in _SAFE_DOTENV_NAMES:
-                return True
+        if (
+            (basename == ".env" or basename.startswith(".env."))
+            and basename not in _SAFE_DOTENV_NAMES
+        ):
+            return True
         if basename.endswith((".pem", ".key")) or basename in (
             "id_rsa",
             "id_ed25519",
@@ -1253,16 +1252,12 @@ class AstGistIndexer:
             dot_idx = filename.rfind(".")
             if dot_idx == -1 or filename[dot_idx:].lower() not in self._simple_include_exts:
                 return False
-            if self._exclude_res and self._is_excluded_path(rel_path, is_dir=False):
-                return False
-            return True
+            return not (self._exclude_res and self._is_excluded_path(rel_path, is_dir=False))
         if not self._include_res:
             dot_idx = filename.rfind(".")
             if dot_idx == -1 or filename[dot_idx:].lower() not in _SUPPORTED_EXTS:
                 return False
-            if self._exclude_res and self._is_excluded_path(rel_path, is_dir=False):
-                return False
-            return True
+            return not (self._exclude_res and self._is_excluded_path(rel_path, is_dir=False))
         if self._exclude_res and self._is_excluded_path(rel_path, is_dir=False):
             return False
         return any(rx.match(rel_path) for rx in self._include_res)
@@ -1390,8 +1385,8 @@ class AstGistIndexer:
             if rel.endswith(".go") and not rel.endswith("_test.go"):
                 d = posixpath.dirname(rel)
                 by_dir.setdefault(d, []).append(rel)
-        for d in by_dir:
-            by_dir[d].sort()
+        for files in by_dir.values():
+            files.sort()
         return by_dir
 
     @staticmethod

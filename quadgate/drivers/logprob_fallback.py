@@ -276,7 +276,7 @@ class LogprobFallbackDriver(ClassifierDriver):
             raise ValueError(f"OpenAI response missing 'choices': {data!r}")
         choice = choices[0]
         if not isinstance(choice, dict):
-            raise ValueError("OpenAI choice entry must be a JSON object.")
+            raise ValueError("OpenAI choice entry must be a JSON object.")  # noqa: TRY004
 
         message = choice.get("message") or {}
         fallback_text = message.get("content") if isinstance(message, dict) else choice.get("text")
@@ -325,7 +325,7 @@ class LogprobFallbackDriver(ClassifierDriver):
             raise ValueError(f"Gemini response missing 'candidates': {data!r}")
         cand = candidates[0]
         if not isinstance(cand, dict):
-            raise ValueError("Gemini candidate entry must be a JSON object.")
+            raise ValueError("Gemini candidate entry must be a JSON object.")  # noqa: TRY004
 
         fallback_text: str | None = None
         content = cand.get("content")
@@ -394,7 +394,7 @@ class LogprobFallbackDriver(ClassifierDriver):
                 f"LogprobFallback ({resolved_provider}) endpoint returned HTTP {status}: {data}"
             )
         if not isinstance(data, dict):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004
                 f"LogprobFallback ({resolved_provider}) expected JSON object, "
                 f"got {type(data).__name__}."
             )
@@ -490,7 +490,7 @@ class LogprobFallbackDriver(ClassifierDriver):
                 json_body=None,
                 timeout_s=2.0,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
         return _is_healthy_response(status, data)
 

@@ -388,7 +388,7 @@ class ColdSessionProxy:
         try:
             raw_body = await request.read()
             payload = json.loads(raw_body)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             return web.json_response({"error": f"Invalid JSON payload: {exc}"}, status=400)
         if not isinstance(payload, dict):
             return web.json_response({"error": "Request body must be a JSON object"}, status=400)

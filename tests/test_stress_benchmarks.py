@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 import statistics
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from benchmarks.runner import (
     BenchmarkRunner,
-    _SpyCloudDriver,
     _exercise_quadgate_pipeline,
     _is_coding_task,
     _run_stress_checks,
+    _SpyCloudDriver,
     verify_knowledge_ground_truth,
 )
 from quadgate.contracts import (

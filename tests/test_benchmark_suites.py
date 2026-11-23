@@ -12,8 +12,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from quadgate.contracts import GateEvent, GateType, ModelTier, VerdictAction
 from quadgate.kernel.gates import GateEngine, TierModelConfig, load_cartridge
 

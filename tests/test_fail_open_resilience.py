@@ -12,7 +12,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
@@ -76,7 +76,7 @@ class _StalledTcpServer:
             except OSError:
                 pass
 
-    def __enter__(self) -> _StalledTcpServer:
+    def __enter__(self) -> Self:
         self._thread.start()
         return self
 
@@ -102,10 +102,10 @@ class _MockDaemonServer:
         class _Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
-            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:
                 content_len = int(self.headers.get("Content-Length", "0"))
                 raw_body = self.rfile.read(content_len) if content_len > 0 else b"{}"
                 auth = self.headers.get("Authorization", "")
@@ -147,7 +147,7 @@ class _MockDaemonServer:
         self.next_status = status
         self.next_body = json.dumps(verdict).encode("utf-8")
 
-    def __enter__(self) -> _MockDaemonServer:
+    def __enter__(self) -> Self:
         self._thread.start()
         return self
 

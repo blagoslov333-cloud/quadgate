@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 from quadgate.contracts import (
     CartridgeSpec,
-    ClassifierHead,
     ClassifierRequest,
     GateEvent,
     GateType,
@@ -20,11 +17,8 @@ from quadgate.contracts import (
     VerdictAction,
 )
 from quadgate.drivers.base import ClassifierDriver, DriverCapabilities
-from quadgate.drivers.onnx_local import ZeroDepDriver
 from quadgate.kernel.gates import (
     GateEngine,
-    ThresholdConfig,
-    TierModelConfig,
     _zero_dep_tier_pass_priors,
     load_calibrated_priors,
     load_cartridge,

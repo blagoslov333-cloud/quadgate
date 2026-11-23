@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
 import pytest
+from pydantic import ValidationError
 
 from benchmarks.runner import (
     MODEL_PRICING_PER_1M,
     BenchmarkRunner,
     TaskBenchmarkReceipt,
-    _SpyCloudDriver,
     _exercise_quadgate_pipeline,
     _run_stress_checks,
+    _SpyCloudDriver,
     compute_receipt_sha256,
     compute_task_sha256,
     compute_turn_cost_usd,
@@ -1068,9 +1068,9 @@ async def test_two_strike_escalation_and_gate3_schema_preserve_solution_in_git_r
         encoding="utf-8",
     )
 
-    subprocess.run(["git", "init"], cwd=git_sb, capture_output=True, check=True)
-    subprocess.run(["git", "add", "-A"], cwd=git_sb, capture_output=True, check=True)
-    subprocess.run(
+    subprocess.run(["git", "init"], cwd=git_sb, capture_output=True, check=True)  # noqa: ASYNC221
+    subprocess.run(["git", "add", "-A"], cwd=git_sb, capture_output=True, check=True)  # noqa: ASYNC221
+    subprocess.run(  # noqa: ASYNC221
         [
             "git",
             "-c",

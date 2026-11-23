@@ -316,7 +316,7 @@ def _is_forbidden_env_name(name: str) -> bool:
     lowered = name.lower()
     if lowered == ".env":
         return True
-    if lowered.startswith(".env.") or lowered.startswith(".env*"):
+    if lowered.startswith((".env.", ".env*")):
         return lowered not in _ALLOWED_ENV_FILES
     return False
 
@@ -919,8 +919,7 @@ def _is_force_push_main(command: str) -> bool:
         for arg in pos_args:
             if arg.startswith("+"):
                 dest = arg[1:].split(":")[-1]
-                if dest.startswith("refs/heads/"):
-                    dest = dest[len("refs/heads/") :]
+                dest = dest.removeprefix("refs/heads/")
                 if dest in {"main", "master", ""}:
                     return True
 
@@ -929,15 +928,13 @@ def _is_force_push_main(command: str) -> bool:
                 return True
             if len(pos_args) == 1:
                 target = pos_args[0].lstrip("+").split(":")[-1]
-                if target.startswith("refs/heads/"):
-                    target = target[len("refs/heads/") :]
+                target = target.removeprefix("refs/heads/")
                 if target in {"main", "master", "origin", "upstream"}:
                     return True
             else:
                 for arg in pos_args[1:]:
                     target = arg.lstrip("+").split(":")[-1]
-                    if target.startswith("refs/heads/"):
-                        target = target[len("refs/heads/") :]
+                    target = target.removeprefix("refs/heads/")
                     if target in {"main", "master"}:
                         return True
 
@@ -1001,14 +998,12 @@ def _inspect_command_paths(
 
                 is_dotdot = (
                     cand == ".."
-                    or cand.startswith("../")
-                    or cand.startswith("..\\")
+                    or cand.startswith(("../", "..\\"))
                     or "/../" in cand
                     or "\\..\\" in cand
-                    or cand.endswith("/..")
-                    or cand.endswith("\\..")
+                    or cand.endswith(("/..", "\\.."))
                 )
-                is_tilde = cand == "~" or cand.startswith("~/") or cand.startswith("~\\")
+                is_tilde = cand == "~" or cand.startswith(("~/", "~\\"))
                 is_drive = bool(s2a.drive_path_re.match(cand))
                 is_unix_abs = bool(s2a.unix_sensitive_abs_re.match(cand))
                 if not is_unix_abs and os.sep == "/" and s2a.unix_two_seg_abs_re.match(cand):

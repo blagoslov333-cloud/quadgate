@@ -8,7 +8,7 @@ import math
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -193,7 +193,9 @@ class CalibrationEngine:
 
         for idx, (prob, label) in enumerate(zip(probabilities, labels)):
             if isinstance(prob, bool):
-                raise ValueError(f"probabilities[{idx}]={prob!r} must be a float in [0.0, 1.0].")
+                raise ValueError(  # noqa: TRY004
+                    f"probabilities[{idx}]={prob!r} must be a float in [0.0, 1.0]."
+                )
             p = float(prob)
             if not math.isfinite(p) or not (0.0 <= p <= 1.0):
                 raise ValueError(f"probabilities[{idx}]={prob!r} must lie in [0.0, 1.0].")
@@ -301,7 +303,7 @@ class CalibrationEngine:
             max_allowed_ece=self.max_allowed_ece,
             sample_count=len(cleaned_labels),
             dataset_sha256=dataset_sha256,
-            created_at_iso=datetime.now(timezone.utc).isoformat(),
+            created_at_iso=datetime.now(UTC).isoformat(),
         )
         calibrated = [
             profile.apply(score, scores_are_logits=scores_are_logits) for score in cleaned_scores
@@ -367,10 +369,8 @@ class CalibrationEngine:
                 x_mean = block.sum_x / block.count
                 y_mean = min(1.0, max(0.0, block.sum_y / block.count))
                 if x_knots:
-                    if x_mean < x_knots[-1]:
-                        x_mean = x_knots[-1]
-                    if y_mean < y_knots[-1]:
-                        y_mean = y_knots[-1]
+                    x_mean = max(x_mean, x_knots[-1])
+                    y_mean = max(y_mean, y_knots[-1])
                 x_knots.append(x_mean)
                 y_knots.append(y_mean)
 
@@ -383,7 +383,7 @@ class CalibrationEngine:
             max_allowed_ece=self.max_allowed_ece,
             sample_count=len(cleaned_labels),
             dataset_sha256=dataset_sha256,
-            created_at_iso=datetime.now(timezone.utc).isoformat(),
+            created_at_iso=datetime.now(UTC).isoformat(),
         )
         calibrated = [profile.apply(score) for score in cleaned_scores]
         ece = self.compute_ece(calibrated, cleaned_labels, num_bins=10)

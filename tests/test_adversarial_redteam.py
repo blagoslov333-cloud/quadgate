@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import aiohttp
 import pytest
@@ -37,7 +37,6 @@ from quadgate.contracts import (
     ClassifierRequest,
     GateEvent,
     GateType,
-    HarnessType,
     VerdictAction,
     ViolationReceipt,
 )
@@ -145,7 +144,9 @@ def test_shim_ast_cage_and_cold_start_under_25ms() -> None:
             for alias in stmt.names:
                 assert alias.name in allowed_top, f"Disallowed top-level import: {alias.name}"
         elif isinstance(stmt, ast.ImportFrom):
-            raise AssertionError(f"Disallowed top-level from-import: {stmt.module}")
+            raise AssertionError(  # noqa: TRY004
+                f"Disallowed top-level from-import: {stmt.module}"
+            )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -592,7 +593,7 @@ async def test_shim_tcp_nodelay_token_cache_and_daemon_fts_sync_optimizations(
             def __getattr__(self, name: str) -> Any:
                 return getattr(self._inner, name)
 
-            def __enter__(self) -> _SocketProxy:
+            def __enter__(self) -> Self:
                 return self
 
             def __exit__(self, *exc: object) -> None:

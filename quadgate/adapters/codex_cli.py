@@ -138,8 +138,7 @@ def _extract_command_string(clean_args: Sequence[str]) -> str:
         return rest[0].split("=", 1)[1].strip()
 
     exe_base = os.path.basename(rest[0].replace("\\", "/")).lower()
-    if exe_base.endswith(".exe"):
-        exe_base = exe_base[:-4]
+    exe_base = exe_base.removesuffix(".exe")
     if exe_base in _SHELL_WRAPPERS and len(rest) >= 3 and rest[1].lower() in _SHELL_CMD_FLAGS:
         return " ".join(rest[2:]).strip()
 

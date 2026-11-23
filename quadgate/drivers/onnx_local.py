@@ -178,7 +178,7 @@ _AIRGAP_TAG_RE = re.compile(
     r"\[(?:private|confidential|airgap|tier1-private)\]",
     re.IGNORECASE,
 )
-_PATH_ESCAPE_RE = re.compile(r"(?:\.\./|\.\.\\|/etc/passwd|/etc/shadow|C:\\Windows|~/\.ssh)", re.I)
+_PATH_ESCAPE_RE = re.compile(r"(?:\.\./|\.\.\\|/etc/passwd|/etc/shadow|C:\\Windows|~/\.ssh)", re.IGNORECASE)
 _HIGH_COMPLEXITY_RE = re.compile(
     r"\b(?:architect(?:ure)?|distributed|consensus|concurrency|race\s+condition|"
     r"deadlock|cryptograph\w*|security\s+vulnerabilit\w*|zero[-\s]?downtime|"
@@ -1052,8 +1052,7 @@ class _FallbackPairTokenizer:
             row_types = [0] * (len(q_ids) + 2) + [1] * (len(row_ids) - len(q_ids) - 2)
             seq_ids.append(row_ids)
             seq_types.append(row_types)
-            if len(row_ids) > max_len:
-                max_len = len(row_ids)
+            max_len = max(max_len, len(row_ids))
 
         batch_size = len(pairs)
         input_ids = np.full((batch_size, max_len), self.PAD_ID, dtype=np.int64)
@@ -1305,14 +1304,13 @@ def run_onnx_cross_encoder(
 async def _atomic_download_file(url: str, dest: Path, downloader: Any = None) -> Path:
     """Download `url` to a temporary file in `dest.parent` and atomically replace `dest`."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp_file = tempfile.NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         dir=dest.parent,
         prefix=f".{dest.name}.",
         suffix=".tmp",
         delete=False,
-    )
-    tmp_path = Path(tmp_file.name)
-    tmp_file.close()
+    ) as tmp_file:
+        tmp_path = Path(tmp_file.name)
 
     try:
         if downloader is not None:
@@ -1343,13 +1341,15 @@ async def _atomic_download_file(url: str, dest: Path, downloader: Any = None) ->
             import aiohttp
 
             timeout = aiohttp.ClientTimeout(total=120.0)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url) as resp:
-                    resp.raise_for_status()
-                    with tmp_path.open("wb") as handle:
-                        async for chunk in resp.content.iter_chunked(65536):
-                            if chunk:
-                                handle.write(chunk)
+            async with (
+                aiohttp.ClientSession(timeout=timeout) as session,
+                session.get(url) as resp,
+            ):
+                resp.raise_for_status()
+                with tmp_path.open("wb") as handle:  # noqa: ASYNC230
+                    async for chunk in resp.content.iter_chunked(65536):
+                        if chunk:
+                            handle.write(chunk)
 
         if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
             raise RuntimeError(f"Downloaded asset from {url!r} was empty.")
@@ -1485,7 +1485,7 @@ class LocalOnnxDriver(ClassifierDriver):
         try:
             session, _ = self._get_session()
             return session is not None
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
 
     async def close(self) -> None:

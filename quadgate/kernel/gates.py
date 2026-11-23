@@ -371,7 +371,9 @@ def load_cartridge(name_or_path: str | Path) -> CartridgeSpec:
 
     loaded = yaml.safe_load(resolved.read_text(encoding="utf-8"))
     if not isinstance(loaded, dict):
-        raise ValueError(f"Cartridge YAML {resolved} must deserialize to a mapping.")
+        raise ValueError(  # noqa: TRY004
+            f"Cartridge YAML {resolved} must deserialize to a mapping."
+        )
     return CartridgeSpec.model_validate(loaded)
 
 
@@ -395,7 +397,9 @@ def load_calibrated_priors(path: str | Path) -> dict[str, Any]:
 
     loaded = json.loads(resolved.read_text(encoding="utf-8"))
     if not isinstance(loaded, dict):
-        raise ValueError(f"Calibrated priors file {resolved} must deserialize to a mapping.")
+        raise ValueError(  # noqa: TRY004
+            f"Calibrated priors file {resolved} must deserialize to a mapping."
+        )
     return loaded
 
 
@@ -652,10 +656,7 @@ def _extract_markdown_enclosing_section(file_text: str, target_line: int) -> str
         if hline <= clamped:
             active_start = hline
             active_level = level
-        elif pos_idx > 0 and level <= active_level:
-            next_heading_line = hline
-            break
-        elif hline > clamped and active_start == 1 and heading_positions[0][0] > clamped:
+        elif pos_idx > 0 and level <= active_level or hline > clamped and active_start == 1 and heading_positions[0][0] > clamped:
             next_heading_line = hline
             break
 
@@ -1010,9 +1011,7 @@ def _exceeds_currency_precision(val: Decimal, currency: str | None = None) -> bo
         allowed = 2
     normalized = val.normalize()
     exp = normalized.as_tuple().exponent
-    if isinstance(exp, int) and exp < -allowed:
-        return True
-    return False
+    return isinstance(exp, int) and exp < -allowed
 
 
 def _collect_ledger_records(ext: str, text: str) -> list[dict[str, Any]]:
@@ -1843,27 +1842,30 @@ class GateEngine:
                                         val = row[c_idx].strip().strip("'\"")
                                         if len(val) >= 8:
                                             tokens[val] = rel
-                    except Exception:
+                    except Exception:  # noqa: BLE001, S110
                         pass
                 elif ext == ".json":
                     try:
                         parsed = json.loads(content)
 
-                        def _walk_json(obj: Any) -> None:
+                        def _walk_json(obj: Any, rel_path: str) -> None:
                             if isinstance(obj, dict):
                                 for k, v in obj.items():
-                                    if _KV_SECRET_KEY_RE.search(str(k)):
-                                        if isinstance(v, (str, int, float)) and not isinstance(v, bool):
-                                            s_val = str(v).strip().strip("'\"")
-                                            if len(s_val) >= 8:
-                                                tokens[s_val] = rel
-                                    _walk_json(v)
+                                    if (
+                                        _KV_SECRET_KEY_RE.search(str(k))
+                                        and isinstance(v, (str, int, float))
+                                        and not isinstance(v, bool)
+                                    ):
+                                        s_val = str(v).strip().strip("'\"")
+                                        if len(s_val) >= 8:
+                                            tokens[s_val] = rel_path
+                                    _walk_json(v, rel_path)
                             elif isinstance(obj, list):
                                 for item in obj:
-                                    _walk_json(item)
+                                    _walk_json(item, rel_path)
 
-                        _walk_json(parsed)
-                    except Exception:
+                        _walk_json(parsed, rel)
+                    except Exception:  # noqa: BLE001, S110
                         pass
                 else:
                     for line in content.splitlines():
@@ -2596,15 +2598,17 @@ class GateEngine:
                     proc.communicate(),
                     timeout=cmd_timeout_s,
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 try:
                     proc.kill()
                 except ProcessLookupError:
                     pass
                 await proc.wait()
                 return (
-                    f"Truth oracle timed out after {self.cartridge.truth_oracle.timeout_ms}ms "
-                    f"for {raw!r}.",
+                    (
+                        f"Truth oracle timed out after {self.cartridge.truth_oracle.timeout_ms}ms "
+                        f"for {raw!r}."
+                    ),
                     [],
                     True,
                 )
@@ -2783,9 +2787,9 @@ class GateEngine:
             records = _collect_ledger_records(ext, text)
             if not records:
                 continue
-            debit_total = Decimal("0")
-            credit_total = Decimal("0")
-            signed_total = Decimal("0")
+            debit_total = Decimal(0)
+            credit_total = Decimal(0)
+            signed_total = Decimal(0)
             saw_dc = False
             saw_signed = False
             for rec in records:
@@ -2793,8 +2797,8 @@ class GateEngine:
                 c_raw = rec.get("credit") or rec.get("credits") or rec.get("credit_amount")
                 if d_raw is not None or c_raw is not None:
                     saw_dc = True
-                    debit_total += _parse_decimal_amount(d_raw) or Decimal("0")
-                    credit_total += _parse_decimal_amount(c_raw) or Decimal("0")
+                    debit_total += _parse_decimal_amount(d_raw) or Decimal(0)
+                    credit_total += _parse_decimal_amount(c_raw) or Decimal(0)
                     continue
                 side_raw = str(
                     rec.get("side") or rec.get("type") or rec.get("dc") or ""

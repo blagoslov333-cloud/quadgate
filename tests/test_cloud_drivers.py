@@ -8,9 +8,9 @@ import sys
 from typing import Any
 
 import aiohttp
-from aiohttp import web
 import httpx
 import pytest
+from aiohttp import web
 
 from quadgate.contracts import ClassifierHead, ClassifierRequest, HeadCategory
 from quadgate.drivers.base import CalibrationMethod, CalibrationProfile

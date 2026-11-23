@@ -422,16 +422,13 @@ def test_install_hooks_creates_and_merges_idempotently(tmp_path: Path) -> None:
     profile_file = custom_ws / ".codex" / "profile.sh"
     profile_file.parent.mkdir(parents=True)
     profile_file.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                'export CUSTOM_CODEX_FLAG="preserve-me"',
-                'export OPENAI_BASE_URL="http://127.0.0.1:8788/v1"',
-                'quadgate exec-codex -- "$@"',
-                'alias my_alias="echo hello"',
-            ]
-        )
-        + "\n",
+        (
+            "#!/usr/bin/env bash\n"
+            'export CUSTOM_CODEX_FLAG="preserve-me"\n'
+            'export OPENAI_BASE_URL="http://127.0.0.1:8788/v1"\n'
+            'quadgate exec-codex -- "$@"\n'
+            'alias my_alias="echo hello"\n'
+        ),
         encoding="utf-8",
     )
 

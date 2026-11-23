@@ -191,7 +191,7 @@ def test_ci_workflow_matrix_and_steps() -> None:
     job = next(iter(jobs.values()))
     matrix = job["strategy"]["matrix"]
     assert set(matrix["os"]) == {"ubuntu-latest", "macos-latest", "windows-latest"}
-    assert set(str(v) for v in matrix["python-version"]) >= {"3.11", "3.12"}
+    assert {str(v) for v in matrix["python-version"]} >= {"3.11", "3.12"}
 
     steps = job["steps"]
     assert isinstance(steps, list)

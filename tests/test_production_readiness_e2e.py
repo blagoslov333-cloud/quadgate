@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Any
 
 import aiohttp
-from aiohttp import web
 import pytest
+from aiohttp import web
 
 from quadgate.cli import main as cli_main
 from quadgate.contracts import (
@@ -666,19 +666,15 @@ async def test_e2e_saas_ast_fts5_cochange_and_git_delta_sync(tmp_path: Path) -> 
     # CoChangeGraph parsed from commit log history
     cochange = CoChangeGraph(repo)
     cochange.build_from_log_text(
-        "\n".join(
-            [
-                "__QG_COMMIT__",
-                "src/auth/jwt_validator.py",
-                "src/auth/session_store.py",
-                "__QG_COMMIT__",
-                "src/auth/jwt_validator.py",
-                "src/auth/session_store.py",
-                "__QG_COMMIT__",
-                "src/auth/jwt_validator.py",
-                "src/billing/stripe_webhook.py",
-            ]
-        )
+        "__QG_COMMIT__\n"
+        "src/auth/jwt_validator.py\n"
+        "src/auth/session_store.py\n"
+        "__QG_COMMIT__\n"
+        "src/auth/jwt_validator.py\n"
+        "src/auth/session_store.py\n"
+        "__QG_COMMIT__\n"
+        "src/auth/jwt_validator.py\n"
+        "src/billing/stripe_webhook.py"
     )
     assert cochange.weight(
         "src/auth/jwt_validator.py", "src/auth/session_store.py"

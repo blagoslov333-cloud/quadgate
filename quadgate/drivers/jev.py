@@ -88,7 +88,9 @@ class JevDriver(ClassifierDriver):
         parsed: dict[str, float] = {}
         for item in items:
             if not isinstance(item, dict):
-                raise ValueError("JEV rerank result entries must be JSON objects.")
+                raise ValueError(  # noqa: TRY004
+                    "JEV rerank result entries must be JSON objects."
+                )
             score_val = item.get(
                 "score",
                 item.get("relevance_score", item.get("logit", item.get("value"))),
@@ -142,12 +144,14 @@ class JevDriver(ClassifierDriver):
                     hid: float(val) for hid, val in zip(head_ids, data["logits"], strict=True)
                 }
             else:
-                raise ValueError(
+                raise ValueError(  # noqa: TRY004
                     "JEV response must provide 'scores' (dict/list), "
                     "'results' list, or rerank list."
                 )
         else:
-            raise ValueError(f"Unexpected JEV response payload type: {type(data).__name__}")
+            raise ValueError(  # noqa: TRY004
+                f"Unexpected JEV response payload type: {type(data).__name__}"
+            )
 
         missing = [hid for hid in head_ids if hid not in raw_scores]
         if missing:
@@ -203,7 +207,7 @@ class JevDriver(ClassifierDriver):
                 json_body=None,
                 timeout_s=2.0,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
         return _is_healthy_response(status, data)
 

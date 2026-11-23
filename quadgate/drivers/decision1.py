@@ -197,9 +197,8 @@ class _CloudHttpPool:
         if backend == "httpx" or hasattr(client, "aclose"):
             if not getattr(client, "is_closed", False):
                 await client.aclose()
-        elif hasattr(client, "close"):
-            if not getattr(client, "closed", False):
-                await client.close()
+        elif hasattr(client, "close") and not getattr(client, "closed", False):
+            await client.close()
 
 
 def _derive_health_url(
@@ -426,7 +425,7 @@ class Decision1Driver(ClassifierDriver):
             return True
         if self._http._transport is None and self.endpoint == _GEMINI_DEFAULT_ENDPOINT:
             token = self._resolve_api_key()
-            return token.startswith("AQ.") or token.startswith("AIza")
+            return token.startswith(("AQ.", "AIza"))
         return False
 
     def _gemini_decisions_url(self) -> str:
@@ -453,7 +452,9 @@ class Decision1Driver(ClassifierDriver):
         allocated_heads: list[tuple[ClassifierHead, int]],
     ) -> dict[str, float]:
         if not isinstance(data, dict):
-            raise ValueError(f"Unexpected Decision 1 response payload type: {type(data).__name__}")
+            raise ValueError(  # noqa: TRY004
+                f"Unexpected Decision 1 response payload type: {type(data).__name__}"
+            )
 
         slot_to_head = {slot: head.head_id for head, slot in allocated_heads}
         raw_scores: dict[str, float] = {}
@@ -483,7 +484,7 @@ class Decision1Driver(ClassifierDriver):
                 elif isinstance(entry, (int, float)) and not isinstance(entry, bool):
                     raw_scores[mapped_id] = float(entry)
                 else:
-                    raise ValueError(
+                    raise ValueError(  # noqa: TRY004
                         f"Decision 1 answer entry for {key_str!r} must be a JSON object."
                     )
         elif isinstance(data.get("scores"), dict):
@@ -492,7 +493,9 @@ class Decision1Driver(ClassifierDriver):
         elif isinstance(data.get("results"), list):
             for entry in data["results"]:
                 if not isinstance(entry, dict):
-                    raise ValueError("Decision 1 results entries must be JSON objects.")
+                    raise ValueError(  # noqa: TRY004
+                        "Decision 1 results entries must be JSON objects."
+                    )
                 head_id = entry.get("head_id")
                 if head_id is None and "slot" in entry:
                     slot = int(entry["slot"])
@@ -506,7 +509,7 @@ class Decision1Driver(ClassifierDriver):
                     raise ValueError(f"Decision 1 result entry for {head_id!r} missing score.")
                 raw_scores[str(head_id)] = float(score_val)
         else:
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004
                 "Decision 1 response must contain an 'answers' dict, 'scores' dict, or 'results' list."
             )
 
@@ -664,7 +667,7 @@ class Decision1Driver(ClassifierDriver):
                 json_body=None,
                 timeout_s=timeout_s,
             )
-        except Exception:
+        except Exception:  # noqa: BLE001
             return False
         return _is_healthy_response(status, data)
 

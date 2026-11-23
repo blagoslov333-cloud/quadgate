@@ -301,24 +301,22 @@ async def test_gate1_brainstorm_cochange_and_associative_boost(tmp_path: Path) -
     # 2. Co-change boost (w > 0.40) + associative miss boost + hint recording
     cochange = CoChangeGraph(tmp_path)
     # 5 commits touching jwt.py; 4 also touch session.py (w=0.80); 1 touches billing.py (w=0.20)
-    raw_log = "\n".join(
-        [
-            "__QG_COMMIT__",
-            "src/auth/jwt.py",
-            "src/auth/session.py",
-            "__QG_COMMIT__",
-            "src/auth/jwt.py",
-            "src/auth/session.py",
-            "__QG_COMMIT__",
-            "src/auth/jwt.py",
-            "src/auth/session.py",
-            "__QG_COMMIT__",
-            "src/auth/jwt.py",
-            "src/auth/session.py",
-            "__QG_COMMIT__",
-            "src/auth/jwt.py",
-            "src/billing.py",
-        ]
+    raw_log = (
+        "__QG_COMMIT__\n"
+        "src/auth/jwt.py\n"
+        "src/auth/session.py\n"
+        "__QG_COMMIT__\n"
+        "src/auth/jwt.py\n"
+        "src/auth/session.py\n"
+        "__QG_COMMIT__\n"
+        "src/auth/jwt.py\n"
+        "src/auth/session.py\n"
+        "__QG_COMMIT__\n"
+        "src/auth/jwt.py\n"
+        "src/auth/session.py\n"
+        "__QG_COMMIT__\n"
+        "src/auth/jwt.py\n"
+        "src/billing.py"
     )
     cochange.build_from_log_text(raw_log)
     assert cochange.weight("src/auth/jwt.py", "src/auth/session.py") == pytest.approx(0.80)

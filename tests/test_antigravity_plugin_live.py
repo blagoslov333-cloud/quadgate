@@ -11,8 +11,6 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from quadgate.adapters.antigravity_plugin import (
     export_plugin_zip,
     write_plugin_bundle,

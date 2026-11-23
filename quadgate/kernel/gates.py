@@ -35,8 +35,12 @@ from quadgate.contracts import (
     IndexedGist,
     InvariantSpec,
     ModelTier,
+    TriadCheckResult,
     VerdictAction,
+    VerificationReceipt,
+    VerificationStatus,
     ViolationReceipt,
+    deterministic_domination_allows,
 )
 from quadgate.drivers.base import ClassifierDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
@@ -55,6 +59,8 @@ from quadgate.pvq.locks import (
     refresh_invariants_lock,
     verify_invariants_lock,
 )
+from quadgate.pvq.solvers import SyncTier1Runner
+from quadgate.pvq.triad import TriadSpec, parse_triad_spec
 from quadgate.shim import check_stage2a_deterministic_security
 
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
@@ -1146,6 +1152,8 @@ class GateEngine:
         self._airgapped_sessions: set[str] = set()
         self._ws_has_private_cache: dict[str, tuple[float, int, bool]] = {}
         self._private_tokens_cache: dict[str, tuple[float, int, dict[str, str]]] = {}
+        self.last_pvq_receipts: list[VerificationReceipt] = []
+        self.last_pvq_triad_results: list[TriadCheckResult] = []
 
     def _workspace_has_private_files(self, workspace_root: str) -> bool:
         if not workspace_root:
@@ -3536,6 +3544,149 @@ class GateEngine:
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
 
+    def _collect_and_run_gate4_pvq_sync_tier1(
+        self,
+        event: GateEvent,
+    ) -> tuple[bool, str | None, list[str], list[VerificationReceipt]]:
+        """Execute Gate 4 PVQ lock/atomicity checks and SyncTier1Runner Triad solvers (< 500 ms)."""
+        ws_path = Path(event.workspace_root or ".")
+        has_bypass = bool(event.bypass_gates or "[bypass-gates]" in (event.prompt_text or ""))
+        target_paths = _extract_target_paths(event)
+
+        # 1. Verify `.formal/invariants.lock` SHA-256 parity and AST yield-boundary atomicity
+        lock_or_atomicity_receipt = self._evaluate_gate2_pvq_locks_and_atomicity(
+            event,
+            target_paths,
+            has_bypass=has_bypass,
+        )
+        if lock_or_atomicity_receipt is not None:
+            v_files = (
+                [lock_or_atomicity_receipt.violated_path]
+                if lock_or_atomicity_receipt.violated_path
+                else []
+            )
+            return False, lock_or_atomicity_receipt.remediation, v_files, []
+
+        # 2. Collect PVQ Triad specs from event.metadata, touched_files, or workspace `.formal/` / `specs/`
+        spec_items: list[tuple[TriadSpec | dict[str, Any] | str, str | None]] = []
+
+        for single_key in ("pvq_spec", "triad_spec"):
+            single_val = event.metadata.get(single_key)
+            if isinstance(single_val, (TriadSpec, dict, str)):
+                spec_items.append((single_val, None))
+
+        for multi_key in ("pvq_specs", "triad_specs"):
+            multi_val = event.metadata.get(multi_key)
+            if isinstance(multi_val, list):
+                for elem in multi_val:
+                    if isinstance(elem, (TriadSpec, dict, str)):
+                        spec_items.append((elem, None))
+            elif isinstance(multi_val, dict):
+                for k_id, elem in multi_val.items():
+                    if isinstance(elem, dict):
+                        item_copy = dict(elem)
+                        item_copy.setdefault("spec_id", str(k_id))
+                        spec_items.append((item_copy, None))
+                    elif isinstance(elem, (TriadSpec, str)):
+                        spec_items.append((elem, str(k_id)))
+
+        pvq_active = bool(
+            getattr(self.cartridge.truth_oracle, "pvq_enabled", False)
+            or event.metadata.get("pvq_enabled") is True
+            or spec_items
+        )
+
+        seen_spec_files: set[str] = set()
+        for raw_p in target_paths:
+            norm_p = _normalize_rel_posix(raw_p, event.workspace_root)
+            low_p = norm_p.lower()
+            if low_p.endswith((".fizz", ".triad.json", ".triad.yaml", ".triad.yml")):
+                disk_file = ws_path / norm_p
+                if disk_file.is_file() and norm_p not in seen_spec_files:
+                    try:
+                        seen_spec_files.add(norm_p)
+                        spec_items.append(
+                            (disk_file.read_text(encoding="utf-8", errors="replace"), norm_p)
+                        )
+                    except OSError:
+                        pass
+
+        if pvq_active and not spec_items and ws_path.is_dir():
+            for folder_name in (".formal", "specs"):
+                folder = ws_path / folder_name
+                if not folder.is_dir():
+                    continue
+                for fpath in sorted(folder.iterdir()):
+                    if not fpath.is_file():
+                        continue
+                    fname_low = fpath.name.lower()
+                    if fname_low.endswith((".fizz", ".triad.json", ".triad.yaml", ".triad.yml")):
+                        rel_sp = f"{folder_name}/{fpath.name}"
+                        if rel_sp not in seen_spec_files:
+                            try:
+                                seen_spec_files.add(rel_sp)
+                                spec_items.append(
+                                    (fpath.read_text(encoding="utf-8", errors="replace"), rel_sp)
+                                )
+                            except OSError:
+                                pass
+
+        if not spec_items:
+            return True, None, [], []
+
+        budget_ms = float(getattr(self.cartridge.truth_oracle, "pvq_sync_budget_ms", 500))
+        runner = SyncTier1Runner(budget_ms=budget_ms)
+        ws_hash = _compute_workspace_hash(event.workspace_root)
+
+        receipts: list[VerificationReceipt] = []
+        triad_results: list[TriadCheckResult] = []
+        failure_messages: list[str] = []
+        failed_files: list[str] = []
+
+        for raw_spec, src_rel in spec_items:
+            spec_id_hint = Path(src_rel).stem if src_rel else "spec"
+            try:
+                parsed = (
+                    raw_spec
+                    if isinstance(raw_spec, TriadSpec)
+                    else parse_triad_spec(raw_spec, spec_id=spec_id_hint)
+                )
+            except Exception:  # noqa: BLE001
+                parsed = raw_spec  # type: ignore[assignment]
+
+            receipt = runner.run(
+                parsed,
+                workspace_root=event.workspace_root,
+                workspace_hash=ws_hash,
+            )
+            receipts.append(receipt)
+            if receipt.triad is not None:
+                triad_results.append(receipt.triad)
+
+            if (
+                receipt.status != VerificationStatus.PROVISIONAL_PASS
+                or receipt.triad is None
+                or not receipt.triad.all_passed
+            ):
+                err_detail = (
+                    receipt.error
+                    or (receipt.triad.failure_reason if receipt.triad is not None else None)
+                    or f"Triad verification failed for {spec_id_hint!r}."
+                )
+                failure_messages.append(err_detail)
+                if src_rel:
+                    failed_files.append(src_rel)
+
+        self.last_pvq_receipts = receipts
+        self.last_pvq_triad_results = triad_results
+
+        if failure_messages:
+            if not failed_files and event.touched_files:
+                failed_files = list(event.touched_files[:1])
+            return False, "; ".join(failure_messages), failed_files, receipts
+
+        return True, None, [], receipts
+
     async def evaluate_gate4_stop(self, event: GateEvent) -> GateVerdict:
         """Execute sub-second truth oracle and directive completeness verification."""
         t0 = time.perf_counter()
@@ -3558,22 +3709,44 @@ class GateEngine:
             if check_error is not None:
                 return await self._handle_gate4_failure_verdict(event, check_error, t0=t0)
 
+        # 1b. PVQ Synchronous Tier-1 Triad Verification & Deterministic Domination Axiom
+        pvq_passed, pvq_error, pvq_failed_files, pvq_receipts = (
+            self._collect_and_run_gate4_pvq_sync_tier1(event)
+        )
+        pvq_reason = "provisional_pass" if pvq_receipts else None
+
         # 2. Directive completeness verification
         if not getattr(self.cartridge.truth_oracle, "check_clause_completeness", True):
+            if not deterministic_domination_allows(pvq_passed, 1.0):
+                return await self._handle_gate4_failure_verdict(
+                    event,
+                    pvq_error or "PVQ Triad formal verification failed.",
+                    failed_files=pvq_failed_files or None,
+                    t0=t0,
+                )
             await self._record_clean_pass(event)
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.STOP_AUDIT,
+                reason=pvq_reason,
                 cloud_egress_allowed=True,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
         clauses = _extract_atomic_clauses(event.prompt_text or "")
         if not clauses:
+            if not deterministic_domination_allows(pvq_passed, 1.0):
+                return await self._handle_gate4_failure_verdict(
+                    event,
+                    pvq_error or "PVQ Triad formal verification failed.",
+                    failed_files=pvq_failed_files or None,
+                    t0=t0,
+                )
             await self._record_clean_pass(event)
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.STOP_AUDIT,
+                reason=pvq_reason,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
@@ -3647,11 +3820,30 @@ class GateEngine:
                     if score < self.thresholds.gate4_completeness_min
                 ] or list(clauses)
 
+        # Enforce Deterministic Domination Axiom: P(Accept | Deterministic Oracle Fails) == 0
+        if (
+            not deterministic_domination_allows(
+                pvq_passed,
+                p_completeness,
+                min_accept_prob=self.thresholds.gate4_completeness_min,
+            )
+            and not pvq_passed
+        ):
+            return await self._handle_gate4_failure_verdict(
+                event,
+                pvq_error or "PVQ Triad formal verification failed.",
+                unaddressed_clauses=unaddressed_clauses,
+                cloud_egress_allowed=cloud_egress_allowed,
+                failed_files=pvq_failed_files or None,
+                t0=t0,
+            )
+
         if p_completeness >= self.thresholds.gate4_completeness_min:
             await self._record_clean_pass(event)
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.STOP_AUDIT,
+                reason=pvq_reason,
                 cloud_egress_allowed=cloud_egress_allowed,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )

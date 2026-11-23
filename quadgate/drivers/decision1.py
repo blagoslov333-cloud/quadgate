@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import contextlib
 import contextvars
 import inspect
 import json
 import os
 import re
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from weakref import WeakKeyDictionary
@@ -18,8 +21,15 @@ from quadgate.contracts import (
     ClassifierRequest,
     ClassifierResponse,
     HeadCategory,
+    QuestionType,
 )
-from quadgate.drivers.base import CalibrationProfile, ClassifierDriver, DriverCapabilities
+from quadgate.drivers.base import (
+    CalibrationProfile,
+    ClassifierDriver,
+    DetailedScores,
+    DriverCapabilities,
+)
+from quadgate.index.ast_gists import AstGistIndexer
 
 _GEMINI_DEFAULT_ENDPOINT = "https://api.decision1.ai/v1/score"
 _GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -36,6 +46,10 @@ _GEMINI_COOLDOWN_UNTIL: WeakKeyDictionary[asyncio.AbstractEventLoop, float] = (
 )
 _ACTIVE_USAGE_CTX: contextvars.ContextVar[tuple[int, float] | None] = contextvars.ContextVar(
     "_quadgate_decision1_usage_ctx",
+    default=None,
+)
+_ACTIVE_DETAILS_CTX: contextvars.ContextVar[DetailedScores | None] = contextvars.ContextVar(
+    "_quadgate_decision1_details_ctx",
     default=None,
 )
 
@@ -236,13 +250,101 @@ def _is_healthy_response(status: int, data: Any) -> bool:
     return True
 
 
-def _allocate_slots(heads: list[ClassifierHead]) -> list[tuple[ClassifierHead, int]]:
-    """Enforce Decision 1's 3-band slot layout across invariant, pragmatic, and candidate heads."""
+def _resolve_slot_bands(
+    heads: list[ClassifierHead],
+    slot_bands: dict[HeadCategory, tuple[int, int]] | None = None,
+    *,
+    dynamic_bands: bool = False,
+) -> dict[HeadCategory, tuple[int, int]]:
+    """Resolve active category slot bands while preserving default 80/80/840 caps."""
+    if slot_bands is not None:
+        resolved = {**_SLOT_BANDS, **slot_bands}
+        for category, (start, end) in resolved.items():
+            if start < 1 or end > 1000 or start > end:
+                raise ValueError(
+                    f"Invalid slot band for {category.value!r}: ({start}, {end}) must satisfy 1 <= start <= end <= 1000."
+                )
+        active_cats = [cat for cat in (HeadCategory.INVARIANT, HeadCategory.PRAGMATIC, HeadCategory.CANDIDATE) if any(h.category == cat for h in heads)]
+        sorted_active = sorted((resolved[cat][0], resolved[cat][1], cat) for cat in active_cats)
+        for idx in range(1, len(sorted_active)):
+            prev_start, prev_end, prev_cat = sorted_active[idx - 1]
+            cur_start, cur_end, cur_cat = sorted_active[idx]
+            if cur_start <= prev_end:
+                raise ValueError(
+                    f"Overlapping slot bands for {prev_cat.value!r} ({prev_start}..{prev_end}) "
+                    f"and {cur_cat.value!r} ({cur_start}..{cur_end})."
+                )
+        return resolved
+
+    if not dynamic_bands:
+        return _SLOT_BANDS
+
+    if len(heads) > 1000:
+        raise ValueError(f"Decision 1 allows at most 1000 total heads; got {len(heads)}.")
+
     counts = {category: 0 for category in _SLOT_BANDS}
+    explicit_max: dict[HeadCategory, int] = {}
+    explicit_min: dict[HeadCategory, int] = {}
+    fits_default = True
+    for head in heads:
+        counts[head.category] += 1
+        if head.slot_index is not None:
+            d_start, d_end = _SLOT_BANDS[head.category]
+            if not d_start <= head.slot_index <= d_end:
+                fits_default = False
+            explicit_max[head.category] = max(explicit_max.get(head.category, 0), head.slot_index)
+            explicit_min[head.category] = min(explicit_min.get(head.category, 1001), head.slot_index)
+
+    for category, (d_start, d_end) in _SLOT_BANDS.items():
+        if counts[category] > (d_end - d_start + 1):
+            fits_default = False
+            break
+    if fits_default:
+        return _SLOT_BANDS
+
+    order = (HeadCategory.INVARIANT, HeadCategory.PRAGMATIC, HeadCategory.CANDIDATE)
+    dynamic: dict[HeadCategory, tuple[int, int]] = {}
+    cursor = 1
+    for idx, category in enumerate(order):
+        count = counts[category]
+        if count == 0:
+            continue
+        if category in explicit_min and explicit_min[category] < cursor:
+            raise ValueError(
+                f"Dynamic band allocation cannot place explicit slot {explicit_min[category]} "
+                f"for {category.value!r} before cursor {cursor}."
+            )
+        start = cursor
+        has_later_heads = any(counts[later] > 0 for later in order[idx + 1 :])
+        if not has_later_heads:
+            end = 1000
+        else:
+            end = max(start + count - 1, explicit_max.get(category, start + count - 1))
+        if end > 1000 or end - start + 1 < count:
+            raise ValueError(
+                f"Decision 1 allows at most 1000 slots; dynamic band for {category.value!r} overflowed."
+            )
+        dynamic[category] = (start, end)
+        cursor = end + 1
+
+    return {**_SLOT_BANDS, **dynamic}
+
+
+def _allocate_slots(
+    heads: list[ClassifierHead],
+    slot_bands: dict[HeadCategory, tuple[int, int]] | None = None,
+    *,
+    dynamic_bands: bool = False,
+) -> list[tuple[ClassifierHead, int]]:
+    """Enforce Decision 1's 3-band slot layout across invariant, pragmatic, and candidate heads."""
+    bands = _resolve_slot_bands(heads, slot_bands=slot_bands, dynamic_bands=dynamic_bands)
+    counts = {category: 0 for category in bands}
     for head in heads:
         counts[head.category] += 1
 
-    for category, (start, end) in _SLOT_BANDS.items():
+    for category, (start, end) in bands.items():
+        if counts[category] == 0:
+            continue
         capacity = end - start + 1
         if counts[category] > capacity:
             raise ValueError(
@@ -257,7 +359,7 @@ def _allocate_slots(heads: list[ClassifierHead]) -> list[tuple[ClassifierHead, i
     for head in heads:
         if head.slot_index is None:
             continue
-        start, end = _SLOT_BANDS[head.category]
+        start, end = bands[head.category]
         if not start <= head.slot_index <= end:
             raise ValueError(
                 f"Head {head.head_id!r} in category {head.category.value!r} requires "
@@ -271,12 +373,12 @@ def _allocate_slots(heads: list[ClassifierHead]) -> list[tuple[ClassifierHead, i
         assigned[head.head_id] = head.slot_index
 
     # Pass 2: pack remaining heads sequentially into unused slots of their band.
-    cursors = {category: start for category, (start, _) in _SLOT_BANDS.items()}
+    cursors = {category: start for category, (start, _) in bands.items()}
     result: list[tuple[ClassifierHead, int]] = []
     for head in heads:
         slot = assigned.get(head.head_id)
         if slot is None:
-            start, end = _SLOT_BANDS[head.category]
+            start, end = bands[head.category]
             cursor = cursors[head.category]
             while cursor in used_slots:
                 cursor += 1
@@ -374,6 +476,159 @@ def _format_gemini_decision_question(head: ClassifierHead) -> str:
     )
 
 
+def _format_py_func_sig(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    prefix = "async def " if isinstance(node, ast.AsyncFunctionDef) else "def "
+    args_src = ast.unparse(node.args) if hasattr(ast, "unparse") else "..."
+    ret_src = f" -> {ast.unparse(node.returns)}" if node.returns is not None and hasattr(ast, "unparse") else ""
+    yield_markers: list[str] = []
+    if any(isinstance(sub, (ast.Await, ast.AsyncWith, ast.AsyncFor)) for sub in ast.walk(node)):
+        yield_markers.append("await")
+    if any(isinstance(sub, ast.Raise) for sub in ast.walk(node)):
+        yield_markers.append("raise")
+    tags = f"  # [{', '.join(yield_markers)}]" if yield_markers else ""
+    return f"{prefix}{node.name}({args_src}){ret_src}{tags}"
+
+
+def _compress_input_via_ast_gist(input_text: str, max_input_tokens: int) -> str:
+    """Summarize oversized input into a Pass-0 AST structural gist bounded by `max_input_tokens`."""
+    est_tokens = len(input_text) // 4
+    if est_tokens <= max_input_tokens:
+        return input_text
+
+    max_chars = max(1, int(max_input_tokens) * 4)
+    header = (
+        f"[AST_GIST_COMPRESSED estimated_tokens_before={est_tokens} "
+        f"max_input_tokens={max_input_tokens}]\n"
+    )
+    gist_lines: list[str] = []
+
+    try:
+        tree = ast.parse(input_text)
+    except SyntaxError:
+        tree = None
+
+    if tree is not None:
+        # Also invoke AstGistIndexer extractor for top-level language gist context.
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
+            indexer = AstGistIndexer(Path("."))
+            sem_gist, symbols, _ = indexer._extract_content(
+                "input.py",
+                "python",
+                input_text.encode("utf-8", errors="replace"),
+                False,
+            )
+            if sem_gist:
+                gist_lines.append(f"gist: {sem_gist}")
+            if symbols:
+                gist_lines.append(f"symbols: {', '.join(symbols[:24])}")
+
+        for node in tree.body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                gist_lines.append(ast.unparse(node))
+            elif isinstance(node, ast.ClassDef):
+                bases = ", ".join(ast.unparse(b) for b in node.bases)
+                class_hdr = f"class {node.name}({bases}):" if bases else f"class {node.name}:"
+                gist_lines.append(class_hdr)
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        gist_lines.append(f"    {_format_py_func_sig(sub)}")
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                gist_lines.append(_format_py_func_sig(node))
+    else:
+        structural_re = re.compile(
+            r"^\s*(?:#|//|---|[+][+][+]|@@|import\b|from\b|use\b|package\b|"
+            r"(?:async\s+)?def\b|class\b|(?:export\s+)?(?:async\s+)?function\b|"
+            r"(?:pub\s+)?(?:async\s+)?fn\b|func\b|struct\b|impl\b|interface\b|type\b)",
+            re.IGNORECASE,
+        )
+        for line in input_text.splitlines():
+            stripped = line.rstrip()
+            if not stripped:
+                continue
+            if structural_re.match(stripped) or stripped.startswith(("+", "-")):
+                gist_lines.append(stripped[:240])
+            if sum(len(item) + 1 for item in gist_lines) >= max_chars:
+                break
+
+    if not gist_lines:
+        gist_lines.append(input_text[: max(0, max_chars - len(header))])
+
+    body = "\n".join(gist_lines)
+    combined = f"{header}{body}"
+    if len(combined) <= max_chars:
+        return combined
+    if max_chars <= len(header) + 32:
+        return combined[:max_chars]
+
+    avail = max_chars - len(header) - 24
+    head_len = max(1, (avail * 3) // 4)
+    tail_len = max(0, avail - head_len)
+    if tail_len > 0:
+        return f"{header}{body[:head_len]}\n...[TRUNCATED]...\n{body[-tail_len:]}"[:max_chars]
+    return f"{header}{body[:avail]}"[:max_chars]
+
+
+def _validate_head_criteria(head: ClassifierHead) -> None:
+    """Validate criteria shapes against Gemini Decision 1 API constraints."""
+    if head.question_type == QuestionType.NOUL:
+        return
+    if head.question_type == QuestionType.CHOICE:
+        if not isinstance(head.criteria, dict):
+            raise ValueError(
+                f"Head {head.head_id!r} with question_type='choice' requires criteria as dict[str, str]."
+            )
+        if not 2 <= len(head.criteria) <= 255:
+            raise ValueError(
+                f"Head {head.head_id!r} choice criteria must have 2..255 keys; got {len(head.criteria)}."
+            )
+        for key, desc in head.criteria.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError(f"Head {head.head_id!r} choice criteria keys must be non-empty strings.")
+            if not isinstance(desc, str) or not desc.strip():
+                raise ValueError(f"Head {head.head_id!r} choice criteria values must be non-empty strings.")
+        return
+    if head.question_type == QuestionType.SCORE:
+        if isinstance(head.criteria, dict) or not isinstance(head.criteria, list):
+            raise ValueError(
+                f"Head {head.head_id!r} with question_type='score' requires criteria as list[str] "
+                "(dict is rejected to prevent HTTP 400)."
+            )
+        if not 2 <= len(head.criteria) <= 255:
+            raise ValueError(
+                f"Head {head.head_id!r} score criteria must have 2..255 ordered levels; got {len(head.criteria)}."
+            )
+        for level in head.criteria:
+            if not isinstance(level, str) or not level.strip():
+                raise ValueError(
+                    f"Head {head.head_id!r} score criteria levels must be non-empty strings."
+                )
+
+
+def _build_gemini_question(head: ClassifierHead) -> dict[str, Any]:
+    """Serialize a ClassifierHead into a Gemini Decisions `v1beta/decisions` question object."""
+    if head.question_type == QuestionType.NOUL:
+        return {
+            "type": "noul",
+            "instructions": _format_gemini_decision_question(head),
+        }
+    _validate_head_criteria(head)
+    if head.question_type == QuestionType.CHOICE:
+        assert isinstance(head.criteria, dict)
+        return {
+            "type": "choice",
+            "instructions": head.candidate_text,
+            "criteria": {str(k): str(v) for k, v in head.criteria.items()},
+        }
+    if head.question_type == QuestionType.SCORE:
+        assert isinstance(head.criteria, list)
+        return {
+            "type": "score",
+            "instructions": head.candidate_text,
+            "criteria": [str(item) for item in head.criteria],
+        }
+    raise ValueError(f"Unsupported question_type: {head.question_type!r}")
+
+
 class Decision1Driver(ClassifierDriver):
     """Cloud parallel-head classifier driver for Decision 1 endpoints."""
 
@@ -386,13 +641,23 @@ class Decision1Driver(ClassifierDriver):
         max_heads: int = 1000,
         transport: TransportFn | None = None,
         retry_429_max_wait_s: float = 0.0,
+        slot_bands: dict[HeadCategory, tuple[int, int]] | None = None,
+        dynamic_bands: bool = False,
+        max_input_tokens: int = 35_000,
+        compact_mode: bool = True,
     ) -> None:
         if not 1 <= max_heads <= 1000:
             raise ValueError(f"max_heads must lie in 1..1000; got {max_heads}.")
+        if max_input_tokens < 1:
+            raise ValueError(f"max_input_tokens must be >= 1; got {max_input_tokens}.")
         self.endpoint = endpoint
         self.api_key = api_key if api_key is not None else os.environ.get("DECISION1_API_KEY")
         self.max_heads = max_heads
         self.retry_429_max_wait_s = max(0.0, float(retry_429_max_wait_s))
+        self.slot_bands = slot_bands
+        self.dynamic_bands = bool(dynamic_bands)
+        self.max_input_tokens = int(max_input_tokens)
+        self.compact_mode = bool(compact_mode)
         self._http = _CloudHttpPool(transport=transport)
         self.last_tokens_used: int = 0
         self.last_cost_usd: float = 0.0
@@ -409,6 +674,8 @@ class Decision1Driver(ClassifierDriver):
             supports_parallel_heads=True,
             max_candidates_per_pass=self.max_heads,
             scores_are_logits=False,
+            supports_multi_type_questions=True,
+            supported_question_types=("noul", "choice", "score"),
         )
 
     @property
@@ -447,10 +714,10 @@ class Decision1Driver(ClassifierDriver):
         return headers
 
     @staticmethod
-    def _parse_scores(
+    def _parse_detailed_answers(
         data: Any,
         allocated_heads: list[tuple[ClassifierHead, int]],
-    ) -> dict[str, float]:
+    ) -> DetailedScores:
         if not isinstance(data, dict):
             raise ValueError(  # noqa: TRY004
                 f"Unexpected Decision 1 response payload type: {type(data).__name__}"
@@ -458,6 +725,29 @@ class Decision1Driver(ClassifierDriver):
 
         slot_to_head = {slot: head.head_id for head, slot in allocated_heads}
         raw_scores: dict[str, float] = {}
+        confidence: dict[str, float] = {}
+        choices: dict[str, str] = {}
+        choice_probabilities: dict[str, dict[str, float]] = {}
+        legends: dict[str, dict[str, str]] = {}
+
+        def _extract_entry_details(hid: str, entry: dict[str, Any]) -> None:
+            if entry.get("confidence") is not None:
+                conf = float(entry["confidence"])
+                confidence[hid] = min(1.0, max(0.0, conf))
+            raw_probs = entry.get("probabilities")
+            if isinstance(raw_probs, dict):
+                choice_probabilities[hid] = {
+                    str(k): min(1.0, max(0.0, float(v))) for k, v in raw_probs.items()
+                }
+            elif isinstance(raw_probs, list):
+                choice_probabilities[hid] = {
+                    str(idx): min(1.0, max(0.0, float(v))) for idx, v in enumerate(raw_probs)
+                }
+            if entry.get("choice") is not None:
+                choices[hid] = str(entry["choice"])
+            raw_legend = entry.get("legend")
+            if isinstance(raw_legend, dict):
+                legends[hid] = {str(k): str(v) for k, v in raw_legend.items()}
 
         if isinstance(data.get("answers"), dict):
             for key, entry in data["answers"].items():
@@ -468,14 +758,24 @@ class Decision1Driver(ClassifierDriver):
                     if slot_num in slot_to_head:
                         mapped_id = slot_to_head[slot_num]
                 if isinstance(entry, dict):
+                    _extract_entry_details(mapped_id, entry)
                     score_val = next(
                         (
                             entry[field]
-                            for field in ("noul", "score", "probability", "confidence")
+                            for field in ("noul", "score", "probability")
                             if entry.get(field) is not None
                         ),
                         None,
                     )
+                    if score_val is None and mapped_id in choices:
+                        dist = choice_probabilities.get(mapped_id, {})
+                        selected = choices[mapped_id]
+                        if selected in dist:
+                            score_val = dist[selected]
+                        elif dist:
+                            score_val = max(dist.values())
+                    if score_val is None and entry.get("confidence") is not None:
+                        score_val = entry["confidence"]
                     if score_val is None:
                         raise ValueError(
                             f"Decision 1 answer entry for {key_str!r} missing score."
@@ -504,10 +804,19 @@ class Decision1Driver(ClassifierDriver):
                     head_id = slot_to_head[slot]
                 if head_id is None:
                     raise ValueError("Decision 1 result entry missing both 'head_id' and 'slot'.")
-                score_val = entry.get("score", entry.get("probability", entry.get("prob")))
+                hid = str(head_id)
+                _extract_entry_details(hid, entry)
+                score_val = entry.get(
+                    "score", entry.get("noul", entry.get("probability", entry.get("prob")))
+                )
+                if score_val is None and hid in choices:
+                    dist = choice_probabilities.get(hid, {})
+                    score_val = dist.get(choices[hid], max(dist.values()) if dist else None)
+                if score_val is None and entry.get("confidence") is not None:
+                    score_val = entry["confidence"]
                 if score_val is None:
                     raise ValueError(f"Decision 1 result entry for {head_id!r} missing score.")
-                raw_scores[str(head_id)] = float(score_val)
+                raw_scores[hid] = float(score_val)
         else:
             raise ValueError(  # noqa: TRY004
                 "Decision 1 response must contain an 'answers' dict, 'scores' dict, or 'results' list."
@@ -517,7 +826,25 @@ class Decision1Driver(ClassifierDriver):
         missing = [hid for hid in expected_ids if hid not in raw_scores]
         if missing:
             raise ValueError(f"Decision 1 response omitted requested heads: {missing}")
-        return {hid: raw_scores[hid] for hid in expected_ids}
+
+        ordered_raw = {hid: raw_scores[hid] for hid in expected_ids}
+        return DetailedScores(
+            raw_scores=ordered_raw,
+            confidence={hid: confidence[hid] for hid in expected_ids if hid in confidence},
+            choices={hid: choices[hid] for hid in expected_ids if hid in choices},
+            choice_probabilities={
+                hid: choice_probabilities[hid] for hid in expected_ids if hid in choice_probabilities
+            },
+            legends={hid: legends[hid] for hid in expected_ids if hid in legends},
+        )
+
+    @classmethod
+    def _parse_scores(
+        cls,
+        data: Any,
+        allocated_heads: list[tuple[ClassifierHead, int]],
+    ) -> dict[str, float]:
+        return cls._parse_detailed_answers(data, allocated_heads).raw_scores
 
     def _record_usage(self, data: Any) -> None:
         usage = data.get("usage") if isinstance(data, dict) else None
@@ -535,7 +862,7 @@ class Decision1Driver(ClassifierDriver):
             self.last_cost_usd = 0.0
         _ACTIVE_USAGE_CTX.set((self.last_tokens_used, self.last_cost_usd))
 
-    async def score_raw(self, request: ClassifierRequest) -> dict[str, float]:
+    async def score_detailed(self, request: ClassifierRequest) -> DetailedScores:
         """Batch all heads into a single zero-output Decision 1 discriminative pass."""
         if not request.cloud_egress_allowed:
             raise PermissionError(
@@ -550,18 +877,23 @@ class Decision1Driver(ClassifierDriver):
         self.last_tokens_used = 0
         self.last_cost_usd = 0.0
         _ACTIVE_USAGE_CTX.set((0, 0.0))
-        allocated_heads = _allocate_slots(request.heads)
+        _ACTIVE_DETAILS_CTX.set(None)
+        allocated_heads = _allocate_slots(
+            request.heads,
+            slot_bands=self.slot_bands,
+            dynamic_bands=self.dynamic_bands,
+        )
 
         if self._is_gemini_decisions_mode():
             gemini_url = self._gemini_decisions_url()
+            input_text = _format_gemini_input(request)
+            if self.compact_mode and (len(input_text) // 4) > self.max_input_tokens:
+                input_text = _compress_input_via_ast_gist(input_text, self.max_input_tokens)
             payload: dict[str, Any] = {
                 "model": "gemini-decision-1",
-                "input": _format_gemini_input(request),
+                "input": input_text,
                 "questions": {
-                    f"slot_{slot}": {
-                        "type": "noul",
-                        "instructions": _format_gemini_decision_question(head),
-                    }
+                    f"slot_{slot}": _build_gemini_question(head)
                     for head, slot in allocated_heads
                 },
             }
@@ -608,21 +940,37 @@ class Decision1Driver(ClassifierDriver):
             if not 200 <= status < 300:
                 raise RuntimeError(f"Decision 1 endpoint returned HTTP {status}: {data}")
             self._record_usage(data)
-            return self._parse_scores(data, allocated_heads)
+            detailed = self._parse_detailed_answers(data, allocated_heads)
+            _ACTIVE_DETAILS_CTX.set(detailed)
+            return detailed
+
+        legacy_heads: list[dict[str, Any]] = []
+        for head, slot in allocated_heads:
+            _validate_head_criteria(head)
+            item: dict[str, Any] = {
+                "slot": slot,
+                "head_id": head.head_id,
+                "category": head.category.value,
+                "text": head.candidate_text,
+            }
+            if head.question_type != QuestionType.NOUL:
+                item["question_type"] = head.question_type.value
+                if isinstance(head.criteria, dict):
+                    item["criteria"] = {str(k): str(v) for k, v in head.criteria.items()}
+                elif isinstance(head.criteria, list):
+                    item["criteria"] = [str(lvl) for lvl in head.criteria]
+            if head.metadata:
+                item["metadata"] = head.metadata
+            legacy_heads.append(item)
+
+        query_text = request.query_text
+        if self.compact_mode and (len(query_text) // 4) > self.max_input_tokens:
+            query_text = _compress_input_via_ast_gist(query_text, self.max_input_tokens)
 
         payload = {
-            "query": request.query_text,
+            "query": query_text,
             "max_output_tokens": 0,
-            "heads": [
-                {
-                    "slot": slot,
-                    "head_id": head.head_id,
-                    "category": head.category.value,
-                    "text": head.candidate_text,
-                    **({"metadata": head.metadata} if head.metadata else {}),
-                }
-                for head, slot in allocated_heads
-            ],
+            "heads": legacy_heads,
         }
         status, data = await self._http.request(
             "POST",
@@ -634,25 +982,53 @@ class Decision1Driver(ClassifierDriver):
         if not 200 <= status < 300:
             raise RuntimeError(f"Decision 1 endpoint returned HTTP {status}: {data}")
         self._record_usage(data)
-        return self._parse_scores(data, allocated_heads)
+        detailed = self._parse_detailed_answers(data, allocated_heads)
+        _ACTIVE_DETAILS_CTX.set(detailed)
+        return detailed
+
+    async def score_raw(self, request: ClassifierRequest) -> dict[str, float]:
+        """Batch all heads into a single zero-output Decision 1 discriminative pass."""
+        return (await self.score_detailed(request)).raw_scores
 
     async def classify(self, request: ClassifierRequest) -> ClassifierResponse:
-        """Classify request and populate Gemini Decision 1 token and cost telemetry."""
-        token = _ACTIVE_USAGE_CTX.set(None)
+        """Classify request and populate Gemini Decision 1 token, cost, and multi-type telemetry."""
+        usage_token = _ACTIVE_USAGE_CTX.set(None)
+        details_token = _ACTIVE_DETAILS_CTX.set(None)
         try:
             resp = await super().classify(request)
             ctx_usage = _ACTIVE_USAGE_CTX.get()
+            ctx_details = _ACTIVE_DETAILS_CTX.get()
         finally:
-            _ACTIVE_USAGE_CTX.reset(token)
+            _ACTIVE_USAGE_CTX.reset(usage_token)
+            _ACTIVE_DETAILS_CTX.reset(details_token)
         tokens_used, cost_usd = (
             ctx_usage if ctx_usage is not None else (self.last_tokens_used, self.last_cost_usd)
         )
-        return resp.model_copy(
-            update={
-                "tokens_used": tokens_used,
-                "estimated_cost_usd": cost_usd,
-            }
-        )
+        update: dict[str, Any] = {
+            "tokens_used": tokens_used,
+            "estimated_cost_usd": cost_usd,
+        }
+        if ctx_details is not None:
+            head_id_set = set(resp.head_ids)
+            if ctx_details.confidence and not resp.confidence:
+                update["confidence"] = {
+                    hid: val for hid, val in ctx_details.confidence.items() if hid in head_id_set
+                }
+            if ctx_details.choices and not resp.choices:
+                update["choices"] = {
+                    hid: val for hid, val in ctx_details.choices.items() if hid in head_id_set
+                }
+            if ctx_details.choice_probabilities and not resp.choice_probabilities:
+                update["choice_probabilities"] = {
+                    hid: val
+                    for hid, val in ctx_details.choice_probabilities.items()
+                    if hid in head_id_set
+                }
+            if ctx_details.legends and not resp.legends:
+                update["legends"] = {
+                    hid: val for hid, val in ctx_details.legends.items() if hid in head_id_set
+                }
+        return resp.model_copy(update=update)
 
     async def health_check(self) -> bool:
         """Probe Decision 1 health endpoint without raising on failure."""

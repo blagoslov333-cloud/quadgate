@@ -5,18 +5,29 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from quadgate.contracts import ClassifierRequest
-from quadgate.drivers.base import CalibrationProfile, ClassifierDriver, DriverCapabilities
+from quadgate.contracts import ClassifierRequest, QuestionType
+from quadgate.drivers.base import (
+    CalibrationProfile,
+    ClassifierDriver,
+    DetailedScores,
+    DriverCapabilities,
+    build_multitype_detailed_scores,
+    cluster_pvq_offline_request,
+    expand_multitype_option_heads,
+)
 from quadgate.drivers.onnx_local import (
+    ZeroDepDriver,
     extract_logits_from_outputs,
     load_pair_tokenizer,
     resolve_onnx_session,
     run_onnx_cross_encoder,
+    run_onnx_multitype_detailed,
 )
 
 
@@ -149,6 +160,7 @@ class LayaaDriver(ClassifierDriver):
         session_factory: Any = None,
         tokenizer: Any = None,
         http_transport: Any = None,
+        fallback_to_zero_dep: bool = False,
     ) -> None:
         self.model_path = model_path
         self.device = device
@@ -156,8 +168,10 @@ class LayaaDriver(ClassifierDriver):
         self._session_factory = session_factory
         self._tokenizer = tokenizer
         self._http_transport = http_transport
+        self.fallback_to_zero_dep = bool(fallback_to_zero_dep)
         self._session: Any | None = None
         self._http_session: Any | None = None
+        self._zero_dep: ZeroDepDriver | None = None
         super().__init__(calibration_profile=calibration_profile)
 
     @property
@@ -171,6 +185,9 @@ class LayaaDriver(ClassifierDriver):
             supports_parallel_heads=False,
             max_candidates_per_pass=32,
             scores_are_logits=True,
+            supports_multi_type_questions=True,
+            supported_question_types=("noul", "choice", "score"),
+            supports_offline_pvq_clustering=True,
         )
 
     @property
@@ -254,6 +271,8 @@ class LayaaDriver(ClassifierDriver):
     async def _score_local_onnx(self, request: ClassifierRequest) -> dict[str, float]:
         session, missing_reason = self._get_session()
         if session is None:
+            if self.fallback_to_zero_dep:
+                return (await self._score_via_zero_dep_detailed(request)).raw_scores
             raise RuntimeError(
                 f"LayaaDriver local ONNX mode unavailable: {missing_reason} "
                 "Install `pip install quadgate[local]` with valid model weights or set LAYAA_ENDPOINT."
@@ -267,6 +286,98 @@ class LayaaDriver(ClassifierDriver):
             request.heads,
         )
 
+    async def _score_via_zero_dep_detailed(self, request: ClassifierRequest) -> DetailedScores:
+        if self._zero_dep is None:
+            self._zero_dep = ZeroDepDriver()
+        detailed = await self._zero_dep.score_detailed(request)
+        noul_ids = {h.head_id for h in request.heads if h.question_type == QuestionType.NOUL}
+        raw_scores = dict(detailed.raw_scores)
+        for hid in noul_ids:
+            clipped = min(1.0 - 1e-6, max(1e-6, float(raw_scores[hid])))
+            raw_scores[hid] = math.log(clipped / (1.0 - clipped))
+        return DetailedScores(
+            raw_scores=raw_scores,
+            confidence=detailed.confidence,
+            choices=detailed.choices,
+            choice_probabilities=detailed.choice_probabilities,
+            legends=detailed.legends,
+            calibrated_overrides=detailed.calibrated_overrides,
+        )
+
+    async def _score_http_detailed(self, request: ClassifierRequest) -> DetailedScores:
+        noul_heads = [h for h in request.heads if h.question_type == QuestionType.NOUL]
+        noul_scores = (
+            await self._score_http(
+                ClassifierRequest(
+                    query_text=request.query_text,
+                    heads=noul_heads,
+                    cloud_egress_allowed=request.cloud_egress_allowed,
+                    timeout_ms=request.timeout_ms,
+                )
+            )
+            if noul_heads
+            else {}
+        )
+        option_scores_by_head: dict[str, list[tuple[str, str, float]]] = {}
+        batch_limit = self.capabilities.max_candidates_per_pass
+        for head in request.heads:
+            if head.question_type == QuestionType.NOUL:
+                continue
+            expanded = expand_multitype_option_heads(head)
+            opt_heads = [item[2] for item in expanded]
+            opt_logits: dict[str, float] = {}
+            for idx in range(0, len(opt_heads), batch_limit):
+                chunk = opt_heads[idx : idx + batch_limit]
+                opt_logits.update(
+                    await self._score_http(
+                        ClassifierRequest(
+                            query_text=request.query_text,
+                            heads=chunk,
+                            cloud_egress_allowed=request.cloud_egress_allowed,
+                            timeout_ms=request.timeout_ms,
+                        )
+                    )
+                )
+            option_scores_by_head[head.head_id] = [
+                (opt_key, opt_desc, float(opt_logits[opt_head.head_id]))
+                for opt_key, opt_desc, opt_head in expanded
+            ]
+        return build_multitype_detailed_scores(
+            request.heads,
+            noul_scores=noul_scores,
+            option_scores_by_head=option_scores_by_head,
+            scores_are_logits=True,
+            softmax_temperature=0.5,
+        )
+
+    async def score_detailed(self, request: ClassifierRequest) -> DetailedScores:
+        """Score noul, choice, and score heads via HTTP endpoint or local ONNX."""
+        if len(request.heads) > self.capabilities.max_candidates_per_pass:
+            raise ValueError(
+                f"Driver {self.driver_id!r} accepts at most "
+                f"{self.capabilities.max_candidates_per_pass} heads per pass; "
+                f"got {len(request.heads)}."
+            )
+        if self.is_http_mode:
+            return await self._score_http_detailed(request)
+
+        session, missing_reason = self._get_session()
+        if session is None:
+            if self.fallback_to_zero_dep:
+                return await self._score_via_zero_dep_detailed(request)
+            raise RuntimeError(
+                f"LayaaDriver local ONNX mode unavailable: {missing_reason} "
+                "Install `pip install quadgate[local]` with valid model weights or set LAYAA_ENDPOINT."
+            )
+        tokenizer = self._get_tokenizer()
+        return await asyncio.to_thread(
+            run_onnx_multitype_detailed,
+            session,
+            tokenizer,
+            request,
+            batch_limit=self.capabilities.max_candidates_per_pass,
+        )
+
     async def score_raw(self, request: ClassifierRequest) -> dict[str, float]:
         if len(request.heads) > self.capabilities.max_candidates_per_pass:
             raise ValueError(
@@ -276,8 +387,12 @@ class LayaaDriver(ClassifierDriver):
             )
 
         if self.is_http_mode:
-            return await self._score_http(request)
-        return await self._score_local_onnx(request)
+            if all(h.question_type == QuestionType.NOUL for h in request.heads):
+                return await self._score_http(request)
+            return (await self._score_http_detailed(request)).raw_scores
+        if all(h.question_type == QuestionType.NOUL for h in request.heads):
+            return await self._score_local_onnx(request)
+        return (await self.score_detailed(request)).raw_scores
 
     async def health_check(self) -> bool:
         if self.is_http_mode:
@@ -350,6 +465,8 @@ class LayaaDriver(ClassifierDriver):
             if not self._http_session.closed:
                 await self._http_session.close()
             self._http_session = None
+        if self._zero_dep is not None:
+            await self._zero_dep.close()
 
 
-__all__ = ["LayaaDriver"]
+__all__ = ["LayaaDriver", "cluster_pvq_offline_request"]

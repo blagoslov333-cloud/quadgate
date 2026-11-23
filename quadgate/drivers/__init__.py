@@ -5,6 +5,7 @@ from quadgate.drivers.base import (
     CalibrationProfile,
     ClassifierDriver,
     DriverCapabilities,
+    cluster_pvq_offline_request,
 )
 from quadgate.drivers.decision1 import Decision1Driver
 from quadgate.drivers.jev import JevDriver
@@ -23,4 +24,5 @@ __all__ = [
     "LocalOnnxDriver",
     "LogprobFallbackDriver",
     "ZeroDepDriver",
+    "cluster_pvq_offline_request",
 ]

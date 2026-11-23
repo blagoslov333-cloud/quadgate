@@ -566,12 +566,68 @@ def _cmd_daemon_stop(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_status_driver_capabilities(
+    ns: argparse.Namespace,
+    health: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[str]]:
+    """Collect active driver multi-type and offline PVQ clustering capabilities for `status`."""
+    driver_name = ""
+    if isinstance(health, dict) and isinstance(health.get("active_driver"), str):
+        driver_name = health["active_driver"].strip()
+    if not driver_name:
+        cfg_raw = getattr(ns, "config", "quadgate.toml")
+        cfg_path = Path(str(cfg_raw)) if cfg_raw else Path("quadgate.toml")
+        if cfg_path.is_file():
+            toml_data = load_toml_config(cfg_path)
+            cls_sec = toml_data.get("classifier", {})
+            if isinstance(cls_sec, dict) and isinstance(cls_sec.get("active_driver"), str):
+                driver_name = cls_sec["active_driver"].strip()
+    if not driver_name:
+        driver_name = "onnx_local"
+
+    home_dir = resolve_quadgate_home()
+    try:
+        driver = _build_calibration_driver(driver_name, home_dir)
+    except ValueError:
+        driver = ZeroDepDriver()
+    caps = driver.capabilities
+    qtypes = list(caps.supported_question_types)
+    caps_payload: dict[str, Any] = {
+        "driver_id": driver.driver_id,
+        "is_cloud": caps.is_cloud,
+        "supports_parallel_heads": caps.supports_parallel_heads,
+        "max_candidates_per_pass": caps.max_candidates_per_pass,
+        "scores_are_logits": caps.scores_are_logits,
+        "supports_multi_type_questions": caps.supports_multi_type_questions,
+        "supported_question_types": qtypes,
+        "offline_pvq_clustering": {
+            "supported": True,
+            "driver_supports_offline_clustering": caps.supports_offline_pvq_clustering,
+            "composite_heads": [
+                "risk_tier",
+                "anti_gaming_veto",
+                "drift_class",
+                "clause_coverage",
+            ],
+            "max_candidates": 16,
+            "cpu_budget_ms": 350,
+        },
+    }
+    cap_lines = [
+        f"  driver_capabilities: driver={driver.driver_id}, max_heads={caps.max_candidates_per_pass}",
+        f"  supports_multi_type_questions: {caps.supports_multi_type_questions} ({'/'.join(qtypes)})",
+        "  offline_pvq_clustering: 4 composite heads (risk_tier, anti_gaming_veto, drift_class, clause_coverage), top<=16 (<350ms)",
+    ]
+    return caps_payload, cap_lines
+
+
 def _cmd_status(ns: argparse.Namespace) -> int:
     state_path = resolve_state_path()
     token_path = resolve_token_path()
     as_json = bool(getattr(ns, "json", False))
 
     state, health = _probe_running_daemon(state_path, token_path)
+    caps_payload, cap_lines = _resolve_status_driver_capabilities(ns, health)
     if state is not None and health is not None:
         payload = {
             "status": "running",
@@ -581,12 +637,14 @@ def _cmd_status(ns: argparse.Namespace) -> int:
             "started_at": state.get("started_at"),
             "state_path": str(state_path),
             "health": health,
+            "driver_capabilities": caps_payload,
         }
         lines = [
             f"QuadGate daemon: running ({payload['host']}:{payload['port']}, pid={payload['pid']})",
             f"  driver:    {health.get('active_driver')}",
             f"  cartridge: {health.get('active_cartridge')}",
             f"  uptime_s:  {health.get('uptime_s')}",
+            *cap_lines,
         ]
         _render_output(payload, lines, as_json=as_json)
         return 0
@@ -602,10 +660,14 @@ def _cmd_status(ns: argparse.Namespace) -> int:
                 "port": state.get("port"),
                 "state_path": str(state_path),
                 "health_error": "Daemon process is alive but /v1/health timed out or refused connection",
+                "driver_capabilities": caps_payload,
             }
             _render_output(
                 payload,
-                [f"QuadGate daemon: degraded (pid={payload['pid']}, /v1/health unresponsive)"],
+                [
+                    f"QuadGate daemon: degraded (pid={payload['pid']}, /v1/health unresponsive)",
+                    *cap_lines,
+                ],
                 as_json=as_json,
             )
             return 0
@@ -616,10 +678,14 @@ def _cmd_status(ns: argparse.Namespace) -> int:
         "stale_state": stale,
         "state_path": str(state_path),
         "home_dir": str(resolve_quadgate_home()),
+        "driver_capabilities": caps_payload,
     }
     _render_output(
         payload,
-        [f"QuadGate daemon: stopped{' (stale state file found)' if stale else ''}"],
+        [
+            f"QuadGate daemon: stopped{' (stale state file found)' if stale else ''}",
+            *cap_lines,
+        ],
         as_json=as_json,
     )
     return 0

@@ -16,8 +16,16 @@ from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any
 
-from quadgate.contracts import ClassifierHead, ClassifierRequest, HeadCategory
-from quadgate.drivers.base import CalibrationProfile, ClassifierDriver, DriverCapabilities
+from quadgate.contracts import ClassifierHead, ClassifierRequest, HeadCategory, QuestionType
+from quadgate.drivers.base import (
+    CalibrationProfile,
+    ClassifierDriver,
+    DetailedScores,
+    DriverCapabilities,
+    build_multitype_detailed_scores,
+    cluster_pvq_offline_request,
+    expand_multitype_option_heads,
+)
 
 DEFAULT_LOCAL_MODEL_URL = (
     "https://huggingface.co/quadgate/modernbert-reranker-int8/resolve/main/model_quantized.onnx"
@@ -733,6 +741,9 @@ class ZeroDepDriver(ClassifierDriver):
             supports_parallel_heads=True,
             max_candidates_per_pass=256,
             scores_are_logits=False,
+            supports_multi_type_questions=True,
+            supported_question_types=("noul", "choice", "score"),
+            supports_offline_pvq_clustering=True,
         )
 
     def _score_raw_sync(self, request: ClassifierRequest) -> dict[str, float]:
@@ -990,11 +1001,77 @@ class ZeroDepDriver(ClassifierDriver):
 
         return results
 
+    def _score_detailed_sync(self, request: ClassifierRequest) -> DetailedScores:
+        """Evaluate noul, choice, and score heads deterministically offline."""
+        if len(request.heads) > self.capabilities.max_candidates_per_pass:
+            raise ValueError(
+                f"Driver {self.driver_id!r} accepts at most "
+                f"{self.capabilities.max_candidates_per_pass} heads per pass; "
+                f"got {len(request.heads)}."
+            )
+
+        noul_heads = [h for h in request.heads if h.question_type == QuestionType.NOUL]
+        noul_scores = (
+            self._score_raw_sync(
+                ClassifierRequest(
+                    query_text=request.query_text,
+                    heads=noul_heads,
+                    cloud_egress_allowed=request.cloud_egress_allowed,
+                    timeout_ms=request.timeout_ms,
+                )
+            )
+            if noul_heads
+            else {}
+        )
+
+        option_scores_by_head: dict[str, list[tuple[str, str, float]]] = {}
+        for head in request.heads:
+            if head.question_type == QuestionType.NOUL:
+                continue
+            expanded = expand_multitype_option_heads(head)
+            opt_heads = [item[2] for item in expanded]
+            opt_raw: dict[str, float] = {}
+            max_batch = self.capabilities.max_candidates_per_pass
+            for idx in range(0, len(opt_heads), max_batch):
+                chunk = opt_heads[idx : idx + max_batch]
+                chunk_scores = self._score_raw_sync(
+                    ClassifierRequest(
+                        query_text=request.query_text,
+                        heads=chunk,
+                        cloud_egress_allowed=request.cloud_egress_allowed,
+                        timeout_ms=request.timeout_ms,
+                    )
+                )
+                opt_raw.update(chunk_scores)
+            option_scores_by_head[head.head_id] = [
+                (opt_key, opt_desc, float(opt_raw[opt_head.head_id]))
+                for opt_key, opt_desc, opt_head in expanded
+            ]
+
+        return build_multitype_detailed_scores(
+            request.heads,
+            noul_scores=noul_scores,
+            option_scores_by_head=option_scores_by_head,
+            scores_are_logits=False,
+            softmax_temperature=0.20,
+        )
+
+    async def score_detailed(self, request: ClassifierRequest) -> DetailedScores:
+        """Evaluate noul, choice, and score heads deterministically with zero external I/O."""
+        if len(request.heads) > 64 or (
+            len(request.heads) > 32
+            and any(h.question_type != QuestionType.NOUL for h in request.heads)
+        ):
+            return await asyncio.to_thread(self._score_detailed_sync, request)
+        return self._score_detailed_sync(request)
+
     async def score_raw(self, request: ClassifierRequest) -> dict[str, float]:
         """Score heads deterministically in [0.0, 1.0] with zero external I/O."""
-        if len(request.heads) > 64:
-            return await asyncio.to_thread(self._score_raw_sync, request)
-        return self._score_raw_sync(request)
+        if all(h.question_type == QuestionType.NOUL for h in request.heads):
+            if len(request.heads) > 64:
+                return await asyncio.to_thread(self._score_raw_sync, request)
+            return self._score_raw_sync(request)
+        return (await self.score_detailed(request)).raw_scores
 
     async def health_check(self) -> bool:
         return True
@@ -1301,6 +1378,52 @@ def run_onnx_cross_encoder(
     return {head.head_id: logits[idx] for idx, head in enumerate(heads)}
 
 
+def run_onnx_multitype_detailed(
+    session: Any,
+    tokenizer: Any,
+    request: ClassifierRequest,
+    *,
+    max_length: int = 512,
+    batch_limit: int = 32,
+) -> DetailedScores:
+    """Evaluate noul, choice, and score heads synchronously through an ONNX session."""
+    noul_heads = [h for h in request.heads if h.question_type == QuestionType.NOUL]
+    noul_scores = (
+        run_onnx_cross_encoder(session, tokenizer, request.query_text, noul_heads, max_length=max_length)
+        if noul_heads
+        else {}
+    )
+    option_scores_by_head: dict[str, list[tuple[str, str, float]]] = {}
+    for head in request.heads:
+        if head.question_type == QuestionType.NOUL:
+            continue
+        expanded = expand_multitype_option_heads(head)
+        opt_heads = [item[2] for item in expanded]
+        opt_logits: dict[str, float] = {}
+        for idx in range(0, len(opt_heads), batch_limit):
+            chunk = opt_heads[idx : idx + batch_limit]
+            opt_logits.update(
+                run_onnx_cross_encoder(
+                    session,
+                    tokenizer,
+                    request.query_text,
+                    chunk,
+                    max_length=max_length,
+                )
+            )
+        option_scores_by_head[head.head_id] = [
+            (opt_key, opt_desc, float(opt_logits[opt_head.head_id]))
+            for opt_key, opt_desc, opt_head in expanded
+        ]
+    return build_multitype_detailed_scores(
+        request.heads,
+        noul_scores=noul_scores,
+        option_scores_by_head=option_scores_by_head,
+        scores_are_logits=True,
+        softmax_temperature=0.5,
+    )
+
+
 async def _atomic_download_file(url: str, dest: Path, downloader: Any = None) -> Path:
     """Download `url` to a temporary file in `dest.parent` and atomically replace `dest`."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1406,6 +1529,9 @@ class LocalOnnxDriver(ClassifierDriver):
             supports_parallel_heads=False,
             max_candidates_per_pass=32,
             scores_are_logits=True,
+            supports_multi_type_questions=True,
+            supported_question_types=("noul", "choice", "score"),
+            supports_offline_pvq_clustering=True,
         )
 
     @property
@@ -1456,6 +1582,50 @@ class LocalOnnxDriver(ClassifierDriver):
             logits[head_id] = math.log(clipped / (1.0 - clipped))
         return logits
 
+    async def _score_via_zero_dep_detailed(self, request: ClassifierRequest) -> DetailedScores:
+        if self._zero_dep is None:
+            self._zero_dep = ZeroDepDriver()
+        detailed = await self._zero_dep.score_detailed(request)
+        noul_ids = {h.head_id for h in request.heads if h.question_type == QuestionType.NOUL}
+        raw_scores = dict(detailed.raw_scores)
+        for hid in noul_ids:
+            clipped = min(1.0 - 1e-6, max(1e-6, float(raw_scores[hid])))
+            raw_scores[hid] = math.log(clipped / (1.0 - clipped))
+        return DetailedScores(
+            raw_scores=raw_scores,
+            confidence=detailed.confidence,
+            choices=detailed.choices,
+            choice_probabilities=detailed.choice_probabilities,
+            legends=detailed.legends,
+            calibrated_overrides=detailed.calibrated_overrides,
+        )
+
+    async def score_detailed(self, request: ClassifierRequest) -> DetailedScores:
+        """Score noul, choice, and score heads using local ONNX or ZeroDep fallback."""
+        if len(request.heads) > self.capabilities.max_candidates_per_pass:
+            raise ValueError(
+                f"Driver {self.driver_id!r} accepts at most "
+                f"{self.capabilities.max_candidates_per_pass} heads per pass; "
+                f"got {len(request.heads)}."
+            )
+
+        session, missing_reason = self._get_session()
+        if session is None:
+            if self.fallback_to_zero_dep:
+                return await self._score_via_zero_dep_detailed(request)
+            raise RuntimeError(
+                f"LocalOnnxDriver unavailable: {missing_reason} Run `{_INSTALL_HINT}`."
+            )
+
+        tokenizer = self._get_tokenizer()
+        return await asyncio.to_thread(
+            run_onnx_multitype_detailed,
+            session,
+            tokenizer,
+            request,
+            batch_limit=self.capabilities.max_candidates_per_pass,
+        )
+
     async def score_raw(self, request: ClassifierRequest) -> dict[str, float]:
         if len(request.heads) > self.capabilities.max_candidates_per_pass:
             raise ValueError(
@@ -1473,13 +1643,15 @@ class LocalOnnxDriver(ClassifierDriver):
             )
 
         tokenizer = self._get_tokenizer()
-        return await asyncio.to_thread(
-            run_onnx_cross_encoder,
-            session,
-            tokenizer,
-            request.query_text,
-            request.heads,
-        )
+        if all(h.question_type == QuestionType.NOUL for h in request.heads):
+            return await asyncio.to_thread(
+                run_onnx_cross_encoder,
+                session,
+                tokenizer,
+                request.query_text,
+                request.heads,
+            )
+        return (await self.score_detailed(request)).raw_scores
 
     async def health_check(self) -> bool:
         try:
@@ -1499,9 +1671,11 @@ __all__ = [
     "DEFAULT_LOCAL_TOKENIZER_URL",
     "LocalOnnxDriver",
     "ZeroDepDriver",
+    "cluster_pvq_offline_request",
     "extract_logits_from_outputs",
     "load_pair_tokenizer",
     "resolve_onnx_session",
     "run_onnx_cross_encoder",
+    "run_onnx_multitype_detailed",
     "tokenize_pairs_to_numpy",
 ]

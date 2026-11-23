@@ -30,7 +30,7 @@ from quadgate.drivers.jev import JevDriver
 from quadgate.drivers.layaa import LayaaDriver
 from quadgate.drivers.logprob_fallback import LogprobFallbackDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
-from quadgate.index.ast_gists import AstGistIndexer
+from quadgate.index.ast_gists import AstGistIndexer, format_index_diagnostics
 from quadgate.index.sqlite_fts import SqliteFtsStore
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.daemon import (
@@ -287,6 +287,7 @@ async def _cmd_init(ns: argparse.Namespace) -> int:
 
     indexer = AstGistIndexer(workspace, cartridge=cartridge)
     gists = indexer.index_workspace(incremental=False)
+    index_diag = format_index_diagnostics(gists)
     fts_db = workspace / ".quadgate" / "pass0.db"
     store = SqliteFtsStore(fts_db)
     try:
@@ -320,6 +321,7 @@ async def _cmd_init(ns: argparse.Namespace) -> int:
         "fts_db_path": str(fts_db),
         "indexed_files": len(gists),
         "upserted_rows": upserted,
+        "index_diagnostics": index_diag,
         "local_model_path": downloaded_model,
     }
     lines = [
@@ -328,6 +330,10 @@ async def _cmd_init(ns: argparse.Namespace) -> int:
         f"  hooks:  {hooks_path}",
         f"  logs:   {logs_dir}",
         f"  index:  {fts_db} ({len(gists)} files indexed)",
+        (
+            f"  ast:    {index_diag['total_functions']} functions | "
+            f"{index_diag['total_yield_boundaries']} yield boundaries"
+        ),
         f"  harness:{ns.harness} | cartridge: {cartridge.name}",
     ]
     if downloaded_model:

@@ -511,7 +511,7 @@ def _compress_input_via_ast_gist(input_text: str, max_input_tokens: int) -> str:
         # Also invoke AstGistIndexer extractor for top-level language gist context.
         with contextlib.suppress(OSError, RuntimeError, ValueError):
             indexer = AstGistIndexer(Path("."))
-            sem_gist, symbols, _ = indexer._extract_content(
+            sem_gist, symbols, *_ = indexer._extract_content(
                 "input.py",
                 "python",
                 input_text.encode("utf-8", errors="replace"),

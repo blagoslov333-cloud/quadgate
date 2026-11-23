@@ -241,7 +241,8 @@ _SSN_BOUNDARY_CHARS: Final[frozenset[str]] = frozenset(
 
 _SELECT_GISTS_COLUMNS: Final[str] = (
     "g.workspace_hash, g.rel_path, g.content_hash, g.language, g.semantic_gist, "
-    "g.symbols_json, g.imports_json, g.fan_in_count, g.mtime_ns, g.is_private_tier1"
+    "g.symbols_json, g.imports_json, g.fan_in_count, g.mtime_ns, g.is_private_tier1, "
+    "g.function_hashes_json, g.yield_boundary_count_json, g.yield_sites_json"
 )
 
 _FTS_EXACT_OR_PREFIX_SQL: Final[str] = f"""
@@ -583,6 +584,9 @@ def _row_to_gist(row: tuple[object, ...]) -> IndexedGist:
         fan_in_count=_as_int(row[7]),
         mtime_ns=_as_int(row[8]),
         is_private_tier1=bool(row[9]),
+        function_hashes=json.loads(str(row[10])) if len(row) > 10 and row[10] else {},
+        yield_boundary_count=json.loads(str(row[11])) if len(row) > 11 and row[11] else {},
+        yield_sites=json.loads(str(row[12])) if len(row) > 12 and row[12] else {},
     )
 
 
@@ -755,10 +759,26 @@ class SqliteFtsStore:
                         fan_in_count INTEGER NOT NULL DEFAULT 0,
                         mtime_ns INTEGER NOT NULL DEFAULT 0,
                         is_private_tier1 INTEGER NOT NULL DEFAULT 0,
+                        function_hashes_json TEXT NOT NULL DEFAULT '{}',
+                        yield_boundary_count_json TEXT NOT NULL DEFAULT '{}',
+                        yield_sites_json TEXT NOT NULL DEFAULT '{}',
                         UNIQUE(workspace_hash, rel_path)
                     )
                     """
                 )
+                existing_cols = {
+                    str(col_row[1])
+                    for col_row in conn.execute("PRAGMA table_info(gists)").fetchall()
+                }
+                for col_name in (
+                    "function_hashes_json",
+                    "yield_boundary_count_json",
+                    "yield_sites_json",
+                ):
+                    if col_name not in existing_cols:
+                        conn.execute(
+                            f"ALTER TABLE gists ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '{{}}'"
+                        )
                 conn.execute(
                     """
                     CREATE VIRTUAL TABLE IF NOT EXISTS gists_fts USING fts5(
@@ -803,7 +823,7 @@ class SqliteFtsStore:
 
             existing_by_key: dict[
                 tuple[str, str],
-                tuple[int, str, str, str, str, str, int, int, int],
+                tuple[int, str, str, str, str, str, int, int, int, str, str, str],
             ] = {}
             for ws_hash, ws_paths in paths_by_ws.items():
                 if len(ws_paths) <= 64:
@@ -811,7 +831,8 @@ class SqliteFtsStore:
                     rows = conn.execute(
                         f"""
                         SELECT rel_path, id, content_hash, language, semantic_gist,
-                               symbols_json, imports_json, fan_in_count, mtime_ns, is_private_tier1
+                               symbols_json, imports_json, fan_in_count, mtime_ns, is_private_tier1,
+                               function_hashes_json, yield_boundary_count_json, yield_sites_json
                         FROM gists
                         WHERE workspace_hash = ? AND rel_path IN ({placeholders})
                         """,
@@ -821,7 +842,8 @@ class SqliteFtsStore:
                     rows = conn.execute(
                         """
                         SELECT rel_path, id, content_hash, language, semantic_gist,
-                               symbols_json, imports_json, fan_in_count, mtime_ns, is_private_tier1
+                               symbols_json, imports_json, fan_in_count, mtime_ns, is_private_tier1,
+                               function_hashes_json, yield_boundary_count_json, yield_sites_json
                         FROM gists
                         WHERE workspace_hash = ?
                         """,
@@ -838,6 +860,9 @@ class SqliteFtsStore:
                         int(r[7]),
                         int(r[8]),
                         int(r[9]),
+                        str(r[10]),
+                        str(r[11]),
+                        str(r[12]),
                     )
 
             written = 0
@@ -845,6 +870,15 @@ class SqliteFtsStore:
                 for key, gist in deduped.items():
                     symbols_json = json.dumps(gist.symbols, separators=(",", ":"))
                     imports_json = json.dumps(gist.imports, separators=(",", ":"))
+                    function_hashes_json = json.dumps(
+                        gist.function_hashes, separators=(",", ":"), sort_keys=True
+                    )
+                    yield_boundary_count_json = json.dumps(
+                        gist.yield_boundary_count, separators=(",", ":"), sort_keys=True
+                    )
+                    yield_sites_json = json.dumps(
+                        gist.yield_sites, separators=(",", ":"), sort_keys=True
+                    )
                     is_private_int = 1 if gist.is_private_tier1 else 0
                     existing = existing_by_key.get(key)
 
@@ -854,8 +888,9 @@ class SqliteFtsStore:
                             INSERT INTO gists (
                                 workspace_hash, rel_path, content_hash, language,
                                 semantic_gist, symbols_json, imports_json,
-                                fan_in_count, mtime_ns, is_private_tier1
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                fan_in_count, mtime_ns, is_private_tier1,
+                                function_hashes_json, yield_boundary_count_json, yield_sites_json
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 gist.workspace_hash,
@@ -868,6 +903,9 @@ class SqliteFtsStore:
                                 gist.fan_in_count,
                                 gist.mtime_ns,
                                 is_private_int,
+                                function_hashes_json,
+                                yield_boundary_count_json,
+                                yield_sites_json,
                             ),
                         )
                         last_row_id = cur.lastrowid
@@ -907,6 +945,9 @@ class SqliteFtsStore:
                         old_fan_in,
                         old_mtime_ns,
                         old_is_private,
+                        old_function_hashes_json,
+                        old_yield_boundary_count_json,
+                        old_yield_sites_json,
                     ) = existing
 
                     if (
@@ -918,6 +959,9 @@ class SqliteFtsStore:
                         and old_fan_in == gist.fan_in_count
                         and old_mtime_ns == gist.mtime_ns
                         and old_is_private == is_private_int
+                        and old_function_hashes_json == function_hashes_json
+                        and old_yield_boundary_count_json == yield_boundary_count_json
+                        and old_yield_sites_json == yield_sites_json
                     ):
                         continue
 
@@ -931,7 +975,10 @@ class SqliteFtsStore:
                             imports_json = ?,
                             fan_in_count = ?,
                             mtime_ns = ?,
-                            is_private_tier1 = ?
+                            is_private_tier1 = ?,
+                            function_hashes_json = ?,
+                            yield_boundary_count_json = ?,
+                            yield_sites_json = ?
                         WHERE id = ?
                         """,
                         (
@@ -943,6 +990,9 @@ class SqliteFtsStore:
                             gist.fan_in_count,
                             gist.mtime_ns,
                             is_private_int,
+                            function_hashes_json,
+                            yield_boundary_count_json,
+                            yield_sites_json,
                             row_id,
                         ),
                     )
@@ -1027,6 +1077,21 @@ class SqliteFtsStore:
         """Return False if Tier-1 paths, PII/HIPAA/PHI, or secrets prohibit cloud egress."""
         return check_text_air_gap(text, workspace_root)
 
+    def get_gist(self, workspace_hash: str, rel_path: str) -> IndexedGist | None:
+        """Fetch a single persisted IndexedGist by workspace_hash and rel_path."""
+        if not workspace_hash or not rel_path:
+            return None
+        with self._lock:
+            conn = self._ensure_initialized()
+            row = conn.execute(
+                f"SELECT {_SELECT_GISTS_COLUMNS} FROM gists g "
+                "WHERE g.workspace_hash = ? AND g.rel_path = ? LIMIT 1",
+                (workspace_hash, rel_path),
+            ).fetchone()
+            if row is None:
+                return None
+            return _row_to_gist(row)
+
     def has_private_gists(self, workspace_hash: str) -> bool:
         """Return True if any indexed gist for workspace_hash is flagged Tier-1 private."""
         with self._lock:
@@ -1093,7 +1158,7 @@ class SqliteFtsStore:
 
             raw_scores: list[float] = []
             if rows:
-                raw_scores = [max(0.0, -_as_float(row[10])) for row in rows[:limit]]
+                raw_scores = [max(0.0, -_as_float(row[-1])) for row in rows[:limit]]
             elif trigram_expr is not None:
                 match_mode = "TRIGRAM"
                 scan_limit = max(limit * 4, _TRIGRAM_SCAN_CAP)

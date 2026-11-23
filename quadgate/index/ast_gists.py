@@ -8,8 +8,9 @@ import os
 import posixpath
 import re
 import threading
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -195,6 +196,9 @@ class _ParsedRecord:
     raw_imports: list[tuple[str, list[str]]]
     mtime_ns: int
     is_private_tier1: bool
+    function_hashes: dict[str, str] = field(default_factory=dict)
+    yield_boundary_count: dict[str, int] = field(default_factory=dict)
+    yield_sites: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 def _collapse_ws(text: str, limit: int = 320) -> str:
@@ -1060,6 +1064,1218 @@ def _fallback_extract_markdown(
 
 
 # ---------------------------------------------------------------------------
+# Normalized Per-Function AST Hashing & Yield-Boundary Extraction
+# ---------------------------------------------------------------------------
+
+_COMMENT_NODE_TYPES: frozenset[str] = frozenset(
+    {"comment", "line_comment", "block_comment", "html_comment"}
+)
+_TRAILING_COMMA_PARENT_TYPES: frozenset[str] = frozenset(
+    {"parameters", "formal_parameters", "parameter_list", "argument_list", "arguments"}
+)
+_STRING_CONTENT_NODE_TYPES: frozenset[str] = frozenset(
+    {"string_content", "string_fragment"}
+)
+_LOCK_CALLEE_NAMES: frozenset[str] = frozenset(
+    {
+        "acquire",
+        "acquire_lock",
+        "lock",
+        "rlock",
+        "mutex",
+        "try_lock",
+        "trylock",
+        "read_lock",
+        "write_lock",
+    }
+)
+_TX_CALLEE_NAMES: frozenset[str] = frozenset(
+    {"begin", "begin_tx", "commit", "rollback", "transaction", "atomic"}
+)
+_SYNC_IO_CALLEE_NAMES: frozenset[str] = frozenset(
+    {
+        "fetch",
+        "execute",
+        "executemany",
+        "exec",
+        "query",
+        "query_row",
+        "write_state",
+        "urlopen",
+    }
+)
+_IO_RECEIVER_NAMES: frozenset[str] = frozenset({"requests", "httpx", "db", "cursor"})
+_WITH_LOCK_TOKENS: frozenset[str] = frozenset({"lock", "rlock", "mutex", "acquire"})
+_WITH_TX_TOKENS: frozenset[str] = frozenset({"transaction", "atomic", "begin"})
+_RE_IDENT_TOKENS = re.compile(r"[A-Za-z_]\w*")
+_RE_GENERIC_ANGLE = re.compile(r"<[^<>]*>")
+
+
+def _classify_callee_yield(callee_text: str) -> str | None:
+    """Classify a call target as lock, transaction, or sync_io, or None."""
+    cleaned = _RE_GENERIC_ANGLE.sub("", callee_text).replace("::", ".").strip()
+    if not cleaned:
+        return None
+    parts = [p.strip().lower() for p in cleaned.split(".") if p.strip()]
+    if not parts:
+        return None
+    leaf = parts[-1]
+    receivers = set(parts[:-1])
+    if leaf in _LOCK_CALLEE_NAMES:
+        return "lock"
+    if leaf in _TX_CALLEE_NAMES:
+        return "transaction"
+    if "transaction" in receivers and leaf in {"start", "enter"}:
+        return "transaction"
+    if leaf in _SYNC_IO_CALLEE_NAMES or bool(receivers & _IO_RECEIVER_NAMES):
+        return "sync_io"
+    return None
+
+
+def _classify_with_clause_text(clause_text: str) -> str | None:
+    """Return 'lock' or 'transaction' if a Python `with` clause acquires a lock or TX."""
+    tokens = {tok.lower() for tok in _RE_IDENT_TOKENS.findall(clause_text)}
+    if tokens & _WITH_TX_TOKENS:
+        return "transaction"
+    if tokens & _WITH_LOCK_TOKENS:
+        return "lock"
+    return None
+
+
+def _extract_ts_python_yields(fn_node: Any, data: bytes) -> list[dict[str, Any]]:
+    """Collect single-counted concurrency/I/O yield sites in a tree-sitter Python function."""
+    sites: list[dict[str, Any]] = []
+
+    def _nt(n: Any) -> str:
+        return data[n.start_byte : n.end_byte].decode("utf-8", "replace")
+
+    def _visit(node: Any, *, in_await: bool) -> None:
+        ntype = node.type
+        if ntype in _COMMENT_NODE_TYPES:
+            return
+        if ntype == "await" and node.is_named:
+            sites.append(
+                {
+                    "kind": "await",
+                    "line": int(node.start_point[0]) + 1,
+                    "text": _collapse_ws(_nt(node), 120),
+                }
+            )
+            for ch in node.children:
+                _visit(ch, in_await=True)
+            return
+        if ntype == "with_statement":
+            is_async = any(c.type == "async" for c in node.children)
+            with_clause = next((c for c in node.children if c.type == "with_clause"), None)
+            body = node.child_by_field_name("body") or next(
+                (c for c in node.children if c.type == "block"), None
+            )
+            if is_async:
+                sites.append(
+                    {
+                        "kind": "async_with",
+                        "line": int(node.start_point[0]) + 1,
+                        "text": _collapse_ws(_nt(with_clause or node), 120),
+                    }
+                )
+                if body is not None:
+                    _visit(body, in_await=False)
+                return
+            clause_kind = (
+                _classify_with_clause_text(_nt(with_clause))
+                if with_clause is not None
+                else None
+            )
+            if clause_kind is not None:
+                sites.append(
+                    {
+                        "kind": clause_kind,
+                        "line": int(node.start_point[0]) + 1,
+                        "text": _collapse_ws(_nt(with_clause), 120),
+                    }
+                )
+                if body is not None:
+                    _visit(body, in_await=False)
+                return
+        if ntype == "for_statement" and any(c.type == "async" for c in node.children):
+            sites.append(
+                {
+                    "kind": "async_for",
+                    "line": int(node.start_point[0]) + 1,
+                    "text": _collapse_ws(_nt(node).splitlines()[0], 120),
+                }
+            )
+        if ntype == "call":
+            func_node = node.child_by_field_name("function")
+            if not in_await and func_node is not None:
+                kind = _classify_callee_yield(_nt(func_node))
+                if kind is not None:
+                    sites.append(
+                        {
+                            "kind": kind,
+                            "line": int(node.start_point[0]) + 1,
+                            "text": _collapse_ws(_nt(node), 120),
+                        }
+                    )
+            for ch in node.children:
+                _visit(ch, in_await=in_await)
+            return
+        for ch in node.children:
+            _visit(ch, in_await=in_await)
+
+    _visit(fn_node, in_await=False)
+    return sites
+
+
+def _extract_py_ast_yields(fn_node: ast.AST) -> list[dict[str, Any]]:
+    """Collect single-counted concurrency/I/O yield sites from stdlib Python AST."""
+    sites: list[dict[str, Any]] = []
+
+    def _visit(node: ast.AST, *, in_await: bool) -> None:
+        if isinstance(node, ast.Await):
+            sites.append(
+                {
+                    "kind": "await",
+                    "line": getattr(node, "lineno", 1),
+                    "text": _collapse_ws(ast.unparse(node), 120),
+                }
+            )
+            _visit(node.value, in_await=True)
+            return
+        if isinstance(node, ast.AsyncWith):
+            sites.append(
+                {
+                    "kind": "async_with",
+                    "line": getattr(node, "lineno", 1),
+                    "text": _collapse_ws(
+                        ", ".join(ast.unparse(it.context_expr) for it in node.items), 120
+                    ),
+                }
+            )
+            for stmt in node.body:
+                _visit(stmt, in_await=False)
+            return
+        if isinstance(node, ast.AsyncFor):
+            sites.append(
+                {
+                    "kind": "async_for",
+                    "line": getattr(node, "lineno", 1),
+                    "text": _collapse_ws(ast.unparse(node.iter), 120),
+                }
+            )
+            _visit(node.iter, in_await=False)
+            for stmt in node.body:
+                _visit(stmt, in_await=False)
+            for stmt in node.orelse:
+                _visit(stmt, in_await=False)
+            return
+        if isinstance(node, ast.With):
+            clause_text = ", ".join(ast.unparse(it.context_expr) for it in node.items)
+            clause_kind = _classify_with_clause_text(clause_text)
+            if clause_kind is not None:
+                sites.append(
+                    {
+                        "kind": clause_kind,
+                        "line": getattr(node, "lineno", 1),
+                        "text": _collapse_ws(clause_text, 120),
+                    }
+                )
+                for stmt in node.body:
+                    _visit(stmt, in_await=False)
+                return
+        if isinstance(node, ast.Call):
+            if not in_await:
+                try:
+                    callee = ast.unparse(node.func)
+                except Exception:  # noqa: BLE001
+                    callee = ""
+                kind = _classify_callee_yield(callee)
+                if kind is not None:
+                    sites.append(
+                        {
+                            "kind": kind,
+                            "line": getattr(node, "lineno", 1),
+                            "text": _collapse_ws(ast.unparse(node), 120),
+                        }
+                    )
+            _visit(node.func, in_await=in_await)
+            for arg in node.args:
+                _visit(arg, in_await=in_await)
+            for kw in node.keywords:
+                _visit(kw.value, in_await=in_await)
+            return
+        for child in ast.iter_child_nodes(node):
+            _visit(child, in_await=in_await)
+
+    _visit(fn_node, in_await=False)
+    return sites
+
+
+def _unique_fn_key(existing: dict[str, Any], key: str) -> str:
+    """Return `key` if unused, otherwise disambiguate with a `#N` suffix."""
+    if key not in existing:
+        return key
+    idx = 2
+    while f"{key}#{idx}" in existing:
+        idx += 1
+    return f"{key}#{idx}"
+
+
+def _is_ts_python_docstring_node(node: Any) -> bool:
+    """Return True if a Python AST block child represents a docstring expression."""
+    if node.type == "string":
+        return True
+    if node.type == "expression_statement":
+        non_comment = [c for c in node.children if c.type not in _COMMENT_NODE_TYPES]
+        return len(non_comment) == 1 and non_comment[0].type in (
+            "string",
+            "concatenated_string",
+        )
+    return False
+
+
+def _canonical_ts_tokens(
+    node: Any,
+    data: bytes,
+    language: str,
+    *,
+    strip_py_docstring: bool = False,
+) -> list[str]:
+    """Serialize a tree-sitter node into canonical tokens, stripping comments and docstrings."""
+    ntype = node.type
+    if ntype in _COMMENT_NODE_TYPES:
+        return []
+
+    children = node.children
+    if not children:
+        raw = data[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+        if ntype in _STRING_CONTENT_NODE_TYPES:
+            return [f"{ntype}:{raw}"]
+        tok = raw.strip()
+        if not tok:
+            return []
+        return [f"{ntype}:{tok}"]
+
+    effective_children = list(children)
+    if ntype in _TRAILING_COMMA_PARENT_TYPES:
+        filtered: list[Any] = []
+        for idx, ch in enumerate(effective_children):
+            if ch.type == ",":
+                next_non_comment = next(
+                    (
+                        nxt
+                        for nxt in effective_children[idx + 1 :]
+                        if nxt.type not in _COMMENT_NODE_TYPES
+                    ),
+                    None,
+                )
+                if next_non_comment is not None and next_non_comment.type == ")":
+                    continue
+            filtered.append(ch)
+        effective_children = filtered
+
+    out: list[str] = [f"({ntype}"]
+    if language == "python" and ntype == "block" and strip_py_docstring:
+        skipped_docstring = False
+        for ch in effective_children:
+            if ch.type in _COMMENT_NODE_TYPES:
+                continue
+            if not skipped_docstring and _is_ts_python_docstring_node(ch):
+                skipped_docstring = True
+                continue
+            skipped_docstring = True
+            out.extend(_canonical_ts_tokens(ch, data, language, strip_py_docstring=True))
+    else:
+        for ch in effective_children:
+            out.extend(
+                _canonical_ts_tokens(
+                    ch,
+                    data,
+                    language,
+                    strip_py_docstring=strip_py_docstring,
+                )
+            )
+    out.append(")")
+    return out
+
+
+def _hash_ts_function(node: Any, data: bytes, language: str) -> str:
+    """Compute normalized 16-byte BLAKE2b hex digest for a tree-sitter function node."""
+    tokens = _canonical_ts_tokens(
+        node, data, language, strip_py_docstring=(language == "python")
+    )
+    payload = " ".join(tokens).encode("utf-8")
+    return hashlib.blake2b(payload, digest_size=16).hexdigest()
+
+
+def _ts_collect_python_functions(
+    root: Any, data: bytes
+) -> list[tuple[str, Any]]:
+    """Collect `(canonical_name, node)` pairs for top-level and class Python functions."""
+    collected: list[tuple[str, Any]] = []
+
+    def _nt(n: Any) -> str:
+        return data[n.start_byte : n.end_byte].decode("utf-8", "replace")
+
+    def _unwrap_decorated(node: Any) -> tuple[Any, Any]:
+        if node.type == "decorated_definition":
+            defn = node.child_by_field_name("definition")
+            if defn is None:
+                for sub in node.children:
+                    if sub.type in ("class_definition", "function_definition"):
+                        defn = sub
+                        break
+            return node, defn
+        return node, node
+
+    def _walk_class(cls_node: Any, prefix: str) -> None:
+        body = cls_node.child_by_field_name("body")
+        if body is None:
+            return
+        for member in body.children:
+            outer, inner = _unwrap_decorated(member)
+            if inner is None:
+                continue
+            if inner.type == "function_definition":
+                nm = inner.child_by_field_name("name")
+                if nm is not None:
+                    collected.append((f"{prefix}.{_nt(nm)}", outer))
+            elif inner.type == "class_definition":
+                nm = inner.child_by_field_name("name")
+                if nm is not None:
+                    _walk_class(inner, f"{prefix}.{_nt(nm)}")
+
+    for child in root.children:
+        outer, inner = _unwrap_decorated(child)
+        if inner is None:
+            continue
+        if inner.type == "function_definition":
+            nm = inner.child_by_field_name("name")
+            if nm is not None:
+                collected.append((_nt(nm), outer))
+        elif inner.type == "class_definition":
+            nm = inner.child_by_field_name("name")
+            if nm is not None:
+                _walk_class(inner, _nt(nm))
+
+    return collected
+
+
+def _ts_collect_js_ts_functions(root: Any, data: bytes) -> list[tuple[str, Any]]:
+    """Collect `(canonical_name, node)` pairs for JS/TS/TSX functions and class methods."""
+    collected: list[tuple[str, Any]] = []
+
+    def _nt(n: Any) -> str:
+        return data[n.start_byte : n.end_byte].decode("utf-8", "replace")
+
+    def _handle_decl(node: Any) -> None:
+        ntype = node.type
+        if ntype in ("class_declaration", "abstract_class_declaration"):
+            name_node = node.child_by_field_name("name")
+            cls_name = _nt(name_node) if name_node is not None else "AnonymousClass"
+            body = node.child_by_field_name("body")
+            if body is not None:
+                for mem in body.children:
+                    if mem.type == "method_definition":
+                        mn = mem.child_by_field_name("name")
+                        if mn is not None:
+                            collected.append((f"{cls_name}.{_nt(mn)}", mem))
+                    elif mem.type in ("public_field_definition", "field_definition"):
+                        mn = mem.child_by_field_name("name")
+                        val = mem.child_by_field_name("value")
+                        if (
+                            mn is not None
+                            and val is not None
+                            and val.type
+                            in (
+                                "arrow_function",
+                                "function_expression",
+                                "function",
+                                "generator_function",
+                            )
+                        ):
+                            collected.append((f"{cls_name}.{_nt(mn)}", val))
+        elif ntype in ("function_declaration", "generator_function_declaration"):
+            name_node = node.child_by_field_name("name")
+            fn_name = _nt(name_node) if name_node is not None else "default"
+            collected.append((fn_name, node))
+        elif ntype in ("lexical_declaration", "variable_declaration"):
+            for sub in node.children:
+                if sub.type == "variable_declarator":
+                    nm = sub.child_by_field_name("name")
+                    val = sub.child_by_field_name("value")
+                    if (
+                        nm is not None
+                        and val is not None
+                        and val.type
+                        in (
+                            "arrow_function",
+                            "function_expression",
+                            "function",
+                            "generator_function",
+                        )
+                    ):
+                        collected.append((_nt(nm), val))
+
+    for child in root.children:
+        if child.type == "export_statement":
+            decl = child.child_by_field_name("declaration")
+            if decl is not None:
+                _handle_decl(decl)
+            else:
+                for sub in child.children:
+                    if sub.type in (
+                        "class_declaration",
+                        "abstract_class_declaration",
+                        "function_declaration",
+                        "generator_function_declaration",
+                        "lexical_declaration",
+                        "variable_declaration",
+                    ):
+                        _handle_decl(sub)
+        else:
+            _handle_decl(child)
+
+    return collected
+
+
+def _ts_rust_type_base(type_node: Any, data: bytes) -> str:
+    """Extract base identifier from a Rust impl target type node."""
+    raw = data[type_node.start_byte : type_node.end_byte].decode("utf-8", "replace")
+    no_generics = _RE_GENERIC_ANGLE.sub("", raw).strip()
+    if "::" in no_generics:
+        no_generics = no_generics.rsplit("::", 1)[-1]
+    return no_generics.strip("&* ") or "Impl"
+
+
+def _ts_collect_rust_functions(root: Any, data: bytes) -> list[tuple[str, Any]]:
+    """Collect `(canonical_name, node)` pairs for Rust functions and impl methods."""
+    collected: list[tuple[str, Any]] = []
+
+    def _nt(n: Any) -> str:
+        return data[n.start_byte : n.end_byte].decode("utf-8", "replace")
+
+    def _walk_items(container: Any) -> None:
+        for child in container.children:
+            ctype = child.type
+            if ctype == "function_item":
+                nm = child.child_by_field_name("name")
+                if nm is not None:
+                    collected.append((_nt(nm), child))
+            elif ctype == "impl_item":
+                type_node = child.child_by_field_name("type")
+                impl_name = _ts_rust_type_base(type_node, data) if type_node is not None else "Impl"
+                body = child.child_by_field_name("body")
+                if body is not None:
+                    for mem in body.children:
+                        if mem.type == "function_item":
+                            nm = mem.child_by_field_name("name")
+                            if nm is not None:
+                                collected.append((f"{impl_name}.{_nt(nm)}", mem))
+            elif ctype == "mod_item":
+                body = child.child_by_field_name("body")
+                if body is not None:
+                    _walk_items(body)
+
+    _walk_items(root)
+    return collected
+
+
+def _ts_go_receiver_type(method_node: Any, data: bytes) -> str:
+    """Extract the receiver struct/type name from a Go method_declaration node."""
+    recv = method_node.child_by_field_name("receiver")
+    if recv is None:
+        return "Receiver"
+    raw = data[recv.start_byte : recv.end_byte].decode("utf-8", "replace")
+    raw_no_generics = re.sub(r"\[[^\]]*\]", "", raw)
+    tokens = _RE_IDENT_TOKENS.findall(raw_no_generics)
+    return tokens[-1] if tokens else "Receiver"
+
+
+def _ts_collect_go_functions(root: Any, data: bytes) -> list[tuple[str, Any]]:
+    """Collect `(canonical_name, node)` pairs for Go functions and methods."""
+    collected: list[tuple[str, Any]] = []
+
+    def _nt(n: Any) -> str:
+        return data[n.start_byte : n.end_byte].decode("utf-8", "replace")
+
+    for child in root.children:
+        ctype = child.type
+        if ctype == "function_declaration":
+            nm = child.child_by_field_name("name")
+            if nm is not None:
+                collected.append((_nt(nm), child))
+        elif ctype == "method_declaration":
+            nm = child.child_by_field_name("name")
+            if nm is not None:
+                recv_name = _ts_go_receiver_type(child, data)
+                collected.append((f"{recv_name}.{_nt(nm)}", child))
+
+    return collected
+
+
+def _extract_ts_brace_lang_yields(fn_node: Any, data: bytes, language: str) -> list[dict[str, Any]]:
+    """Collect single-counted concurrency/I/O yield sites for TS/JS, Rust, or Go."""
+    sites: list[dict[str, Any]] = []
+
+    def _nt(n: Any) -> str:
+        return data[n.start_byte : n.end_byte].decode("utf-8", "replace")
+
+    def _visit(node: Any, *, in_await: bool) -> None:
+        ntype = node.type
+        if ntype in _COMMENT_NODE_TYPES:
+            return
+        if ntype == "await_expression" and node.is_named:
+            sites.append(
+                {
+                    "kind": "await",
+                    "line": int(node.start_point[0]) + 1,
+                    "text": _collapse_ws(_nt(node), 120),
+                }
+            )
+            for ch in node.children:
+                _visit(ch, in_await=True)
+            return
+        if (
+            language in ("typescript", "tsx", "javascript")
+            and ntype == "for_in_statement"
+            and any(c.type == "await" for c in node.children)
+        ):
+            sites.append(
+                {
+                    "kind": "async_for",
+                    "line": int(node.start_point[0]) + 1,
+                    "text": _collapse_ws(_nt(node).splitlines()[0], 120),
+                }
+            )
+        if language == "go":
+            if ntype == "go_statement":
+                sites.append(
+                    {
+                        "kind": "go",
+                        "line": int(node.start_point[0]) + 1,
+                        "text": _collapse_ws(_nt(node), 120),
+                    }
+                )
+                for ch in node.children:
+                    if ch.type == "call_expression":
+                        args = ch.child_by_field_name("arguments")
+                        if args is not None:
+                            _visit(args, in_await=False)
+                    else:
+                        _visit(ch, in_await=False)
+                return
+            if ntype == "send_statement":
+                sites.append(
+                    {
+                        "kind": "channel_send",
+                        "line": int(node.start_point[0]) + 1,
+                        "text": _collapse_ws(_nt(node), 120),
+                    }
+                )
+            elif ntype == "unary_expression":
+                op_node = node.child_by_field_name("operator")
+                if (op_node is not None and op_node.type == "<-") or (
+                    node.children and node.children[0].type == "<-"
+                ):
+                    sites.append(
+                        {
+                            "kind": "channel_recv",
+                            "line": int(node.start_point[0]) + 1,
+                            "text": _collapse_ws(_nt(node), 120),
+                        }
+                    )
+        if ntype == "call_expression":
+            func_node = node.child_by_field_name("function")
+            if not in_await and func_node is not None:
+                kind = _classify_callee_yield(_nt(func_node))
+                if kind is not None:
+                    sites.append(
+                        {
+                            "kind": kind,
+                            "line": int(node.start_point[0]) + 1,
+                            "text": _collapse_ws(_nt(node), 120),
+                        }
+                    )
+            for ch in node.children:
+                _visit(ch, in_await=in_await)
+            return
+        for ch in node.children:
+            _visit(ch, in_await=in_await)
+
+    _visit(fn_node, in_await=False)
+    return sites
+
+
+def _extract_fn_ast_and_yields_from_ts(
+    language: str, root: Any, data: bytes
+) -> tuple[dict[str, str], dict[str, int], dict[str, list[dict[str, Any]]]]:
+    """Extract normalized function AST hashes and yield boundaries from a tree-sitter AST."""
+    fn_hashes: dict[str, str] = {}
+    yield_counts: dict[str, int] = {}
+    yield_sites: dict[str, list[dict[str, Any]]] = {}
+
+    if language == "python":
+        for raw_key, node in _ts_collect_python_functions(root, data):
+            key = _unique_fn_key(fn_hashes, raw_key)
+            fn_hashes[key] = _hash_ts_function(node, data, language)
+            sites = _extract_ts_python_yields(node, data)
+            yield_counts[key] = len(sites)
+            yield_sites[key] = sites
+    elif language in ("typescript", "tsx", "javascript"):
+        for raw_key, node in _ts_collect_js_ts_functions(root, data):
+            key = _unique_fn_key(fn_hashes, raw_key)
+            fn_hashes[key] = _hash_ts_function(node, data, language)
+            sites = _extract_ts_brace_lang_yields(node, data, language)
+            yield_counts[key] = len(sites)
+            yield_sites[key] = sites
+    elif language == "rust":
+        for raw_key, node in _ts_collect_rust_functions(root, data):
+            key = _unique_fn_key(fn_hashes, raw_key)
+            fn_hashes[key] = _hash_ts_function(node, data, language)
+            sites = _extract_ts_brace_lang_yields(node, data, language)
+            yield_counts[key] = len(sites)
+            yield_sites[key] = sites
+    elif language == "go":
+        for raw_key, node in _ts_collect_go_functions(root, data):
+            key = _unique_fn_key(fn_hashes, raw_key)
+            fn_hashes[key] = _hash_ts_function(node, data, language)
+            sites = _extract_ts_brace_lang_yields(node, data, language)
+            yield_counts[key] = len(sites)
+            yield_sites[key] = sites
+
+    return fn_hashes, yield_counts, yield_sites
+
+
+def _strip_py_ast_docstrings(node: ast.AST) -> None:
+    """Remove leading docstring expression statements from Python AST function/class bodies."""
+    for cur in ast.walk(node):
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and cur.body:
+            first = cur.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                cur.body = cur.body[1:]
+
+
+_TWO_CHAR_OPS: frozenset[str] = frozenset(
+    {
+        "<=",
+        ">=",
+        "==",
+        "!=",
+        "=>",
+        "->",
+        "<-",
+        "::",
+        ":=",
+        "&&",
+        "||",
+        "+=",
+        "-=",
+        "*=",
+        "/=",
+        "<<",
+        ">>",
+        "..",
+    }
+)
+_THREE_CHAR_OPS: frozenset[str] = frozenset({"===", "!==", "..=", "..."})
+
+
+def _tokenize_brace_code(text: str, language: str) -> list[tuple[str, str, int]]:
+    """Tokenize JS/TS/Rust/Go source while stripping comments and formatting whitespace."""
+    tokens: list[tuple[str, str, int]] = []
+    n = len(text)
+    i = 0
+    line = 1
+    while i < n:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                nl = text.find("\n", i + 2)
+                if nl == -1:
+                    break
+                line += 1
+                i = nl + 1
+                continue
+            if nxt == "*":
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    break
+                line += text[i + 2 : end].count("\n")
+                i = end + 2
+                continue
+        if ch in ('"', "'", "`"):
+            # Rust lifetime `'a` / `'static` (single quote not followed by closing single quote on char)
+            if (
+                language == "rust"
+                and ch == "'"
+                and i + 1 < n
+                and (text[i + 1].isalpha() or text[i + 1] == "_")
+                and (i + 2 >= n or text[i + 2] != "'")
+            ):
+                j = i + 2
+                while j < n and (text[j].isalnum() or text[j] == "_"):
+                    j += 1
+                tokens.append(("ident", text[i:j], line))
+                i = j
+                continue
+            quote = ch
+            j = i + 1
+            while j < n:
+                c = text[j]
+                if c == "\\" and quote != "`":
+                    j += 2
+                    continue
+                if c == "\n":
+                    line += 1
+                if c == quote:
+                    j += 1
+                    break
+                j += 1
+            tokens.append(("string", text[i:j], line))
+            i = j
+            continue
+        if ch.isalpha() or ch in ("_", "$"):
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] in ("_", "$")):
+                j += 1
+            tokens.append(("ident", text[i:j], line))
+            i = j
+            continue
+        if ch.isdigit():
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] in (".", "_")):
+                j += 1
+            tokens.append(("number", text[i:j], line))
+            i = j
+            continue
+        if text[i : i + 3] in _THREE_CHAR_OPS:
+            tokens.append(("op", text[i : i + 3], line))
+            i += 3
+            continue
+        if text[i : i + 2] in _TWO_CHAR_OPS:
+            tokens.append(("op", text[i : i + 2], line))
+            i += 2
+            continue
+        if ch in "(){}[],.;:":
+            tokens.append(("punct", ch, line))
+        else:
+            tokens.append(("op", ch, line))
+        i += 1
+    return tokens
+
+
+def _find_matching_delim(
+    tokens: list[tuple[str, str, int]], open_idx: int, open_ch: str, close_ch: str
+) -> int:
+    """Return the index of the matching closing delimiter, or len(tokens)-1."""
+    depth = 0
+    for idx in range(open_idx, len(tokens)):
+        val = tokens[idx][1]
+        if val == open_ch:
+            depth += 1
+        elif val == close_ch:
+            depth -= 1
+            if depth == 0:
+                return idx
+    return len(tokens) - 1
+
+
+def _hash_brace_tokens(tokens: list[tuple[str, str, int]]) -> str:
+    """Hash a function's token sequence (ignoring trailing param/arg commas) with BLAKE2b."""
+    normalized: list[str] = []
+    n = len(tokens)
+    for idx, (kind, val, _) in enumerate(tokens):
+        if val == "," and idx + 1 < n and tokens[idx + 1][1] == ")":
+            continue
+        normalized.append(f"{kind}:{val}")
+    return hashlib.blake2b(" ".join(normalized).encode("utf-8"), digest_size=16).hexdigest()
+
+
+def _extract_fallback_brace_yields(
+    tokens: list[tuple[str, str, int]], language: str
+) -> list[dict[str, Any]]:
+    """Single-counted yield extraction over comment-free brace-language tokens."""
+    sites: list[dict[str, Any]] = []
+    n = len(tokens)
+    paren_depth = 0
+    await_depths: list[int] = []
+    suppressed_call_indices: set[int] = set()
+    i = 0
+
+    while i < n:
+        kind, val, line = tokens[i]
+        if val == "(":
+            paren_depth += 1
+            i += 1
+            continue
+        if val == ")":
+            paren_depth = max(0, paren_depth - 1)
+            while await_depths and paren_depth < await_depths[-1]:
+                await_depths.pop()
+            i += 1
+            continue
+        if val == ";":
+            while await_depths and paren_depth <= await_depths[-1]:
+                await_depths.pop()
+            i += 1
+            continue
+
+        if language in ("typescript", "tsx", "javascript") and kind == "ident" and val == "await":
+            sites.append({"kind": "await", "line": line, "text": "await"})
+            await_depths.append(paren_depth)
+            i += 1
+            continue
+
+        if language == "rust" and val == "." and i + 1 < n and tokens[i + 1][1] == "await":
+            sites.append({"kind": "await", "line": line, "text": ".await"})
+            i += 2
+            continue
+
+        if language == "go":
+            if kind == "ident" and val == "go":
+                sites.append({"kind": "go", "line": line, "text": "go"})
+                # Suppress the immediately following call's `(` token so `go db.Write()` == 1
+                j = i + 1
+                while j < n and tokens[j][1] not in ("(", ";", "{"):
+                    j += 1
+                if j < n and tokens[j][1] == "(":
+                    suppressed_call_indices.add(j)
+                i += 1
+                continue
+            if kind == "op" and val == "<-":
+                # Check if `<-` is unary recv (`:= <-ch`, `(<-ch)`, `= <-ch`) vs send (`ch <- x`)
+                prev_val = tokens[i - 1][1] if i > 0 else ""
+                is_recv = prev_val in ("=", ":=", "(", ",", "return", "case", "")
+                sites.append(
+                    {
+                        "kind": "channel_recv" if is_recv else "channel_send",
+                        "line": line,
+                        "text": "<-",
+                    }
+                )
+                i += 1
+                continue
+
+        # Detect function call: ident followed by `(`
+        if (
+            kind == "ident"
+            and i + 1 < n
+            and tokens[i + 1][1] == "("
+            and (i + 1) not in suppressed_call_indices
+        ):
+            close_paren = _find_matching_delim(tokens, i + 1, "(", ")")
+            # In Rust, `<call>(...).await` is awaited, so don't double-count the call
+            rust_is_awaited = (
+                language == "rust"
+                and close_paren + 2 < n
+                and tokens[close_paren + 1][1] == "."
+                and tokens[close_paren + 2][1] == "await"
+            )
+            if not await_depths and not rust_is_awaited:
+                # Reconstruct dotted/:: callee backwards from `i`
+                callee_parts = [val]
+                k = i - 1
+                while k >= 1 and tokens[k][1] in (".", "::") and tokens[k - 1][0] == "ident":
+                    callee_parts.append(tokens[k - 1][1])
+                    k -= 2
+                callee = ".".join(reversed(callee_parts))
+                ykind = _classify_callee_yield(callee)
+                if ykind is not None:
+                    sites.append({"kind": ykind, "line": line, "text": f"{callee}()"})
+
+        i += 1
+
+    return sites
+
+
+def _collect_fallback_brace_functions(
+    tokens: list[tuple[str, str, int]], language: str
+) -> list[tuple[str, list[tuple[str, str, int]], list[tuple[str, str, int]]]]:
+    """Extract `(canonical_name, hash_tokens, body_tokens)` for JS/TS, Rust, and Go."""
+    results: list[tuple[str, list[tuple[str, str, int]], list[tuple[str, str, int]]]] = []
+    n = len(tokens)
+
+    def _scan_js_ts_class_body(cls_name: str, open_brace: int, close_brace: int) -> None:
+        idx = open_brace + 1
+        while idx < close_brace:
+            kind, val, _ = tokens[idx]
+            if val == "{":
+                idx = _find_matching_delim(tokens, idx, "{", "}") + 1
+                continue
+            if (
+                kind == "ident"
+                and val not in _TS_RESERVED_WORDS
+                and val not in ("public", "private", "protected", "static", "readonly", "async", "get", "set")
+                and idx + 1 < close_brace
+                and tokens[idx + 1][1] == "("
+            ):
+                start_idx = idx
+                while start_idx > open_brace + 1 and tokens[start_idx - 1][1] in (
+                    "public",
+                    "private",
+                    "protected",
+                    "static",
+                    "readonly",
+                    "async",
+                    "get",
+                    "set",
+                ):
+                    start_idx -= 1
+                close_paren = _find_matching_delim(tokens, idx + 1, "(", ")")
+                j = close_paren + 1
+                while j < close_brace and tokens[j][1] not in ("{", ";"):
+                    j += 1
+                if j < close_brace and tokens[j][1] == "{":
+                    end_brace = _find_matching_delim(tokens, j, "{", "}")
+                    results.append(
+                        (
+                            f"{cls_name}.{val}",
+                            tokens[start_idx : end_brace + 1],
+                            tokens[j : end_brace + 1],
+                        )
+                    )
+                    idx = end_brace + 1
+                    continue
+            idx += 1
+
+    def _scan_rust_impl_body(impl_name: str, open_brace: int, close_brace: int) -> None:
+        idx = open_brace + 1
+        while idx < close_brace:
+            kind, val, _ = tokens[idx]
+            if val == "{":
+                idx = _find_matching_delim(tokens, idx, "{", "}") + 1
+                continue
+            if kind == "ident" and val == "fn" and idx + 1 < close_brace and tokens[idx + 1][0] == "ident":
+                fn_name = tokens[idx + 1][1]
+                start_idx = idx
+                while start_idx > open_brace + 1 and tokens[start_idx - 1][1] in (
+                    "pub",
+                    "async",
+                    "unsafe",
+                    "const",
+                ):
+                    start_idx -= 1
+                j = idx + 2
+                while j < close_brace and tokens[j][1] not in ("{", ";"):
+                    j += 1
+                if j < close_brace and tokens[j][1] == "{":
+                    end_brace = _find_matching_delim(tokens, j, "{", "}")
+                    results.append(
+                        (
+                            f"{impl_name}.{fn_name}",
+                            tokens[start_idx : end_brace + 1],
+                            tokens[j : end_brace + 1],
+                        )
+                    )
+                    idx = end_brace + 1
+                    continue
+            idx += 1
+
+    i = 0
+    while i < n:
+        kind, val, _ = tokens[i]
+        if language in ("typescript", "tsx", "javascript"):
+            if kind == "ident" and val == "class" and i + 1 < n and tokens[i + 1][0] == "ident":
+                cls_name = tokens[i + 1][1]
+                j = i + 2
+                while j < n and tokens[j][1] != "{":
+                    j += 1
+                if j < n:
+                    end_b = _find_matching_delim(tokens, j, "{", "}")
+                    _scan_js_ts_class_body(cls_name, j, end_b)
+                    i = end_b + 1
+                    continue
+            if kind == "ident" and val == "function":
+                j = i + 1
+                if j < n and tokens[j][1] == "*":
+                    j += 1
+                if j < n and tokens[j][0] == "ident":
+                    fn_name = tokens[j][1]
+                    start_idx = i - 1 if (i > 0 and tokens[i - 1][1] == "async") else i
+                    k = j + 1
+                    while k < n and tokens[k][1] not in ("{", ";"):
+                        k += 1
+                    if k < n and tokens[k][1] == "{":
+                        end_b = _find_matching_delim(tokens, k, "{", "}")
+                        results.append(
+                            (fn_name, tokens[start_idx : end_b + 1], tokens[k : end_b + 1])
+                        )
+                        i = end_b + 1
+                        continue
+            if kind == "ident" and val in ("const", "let", "var") and i + 1 < n and tokens[i + 1][0] == "ident":
+                fn_name = tokens[i + 1][1]
+                eq_idx = i + 2
+                while eq_idx < n and tokens[eq_idx][1] not in ("=", ";", "{"):
+                    eq_idx += 1
+                if eq_idx < n and tokens[eq_idx][1] == "=":
+                    k = eq_idx + 1
+                    while k < n and tokens[k][1] not in ("=>", ";", "{"):
+                        if tokens[k][1] == "(":
+                            k = _find_matching_delim(tokens, k, "(", ")") + 1
+                        else:
+                            k += 1
+                    if k < n and tokens[k][1] == "=>":
+                        body_idx = k + 1
+                        if body_idx < n and tokens[body_idx][1] == "{":
+                            end_b = _find_matching_delim(tokens, body_idx, "{", "}")
+                            results.append(
+                                (
+                                    fn_name,
+                                    tokens[eq_idx + 1 : end_b + 1],
+                                    tokens[body_idx : end_b + 1],
+                                )
+                            )
+                            i = end_b + 1
+                            continue
+        elif language == "rust":
+            if kind == "ident" and val == "impl":
+                j = i + 1
+                last_ident = "Impl"
+                while j < n and tokens[j][1] != "{":
+                    if tokens[j][1] == "<":
+                        j = _find_matching_delim(tokens, j, "<", ">") + 1
+                        continue
+                    if tokens[j][0] == "ident" and tokens[j][1] != "for":
+                        last_ident = tokens[j][1]
+                    j += 1
+                if j < n:
+                    end_b = _find_matching_delim(tokens, j, "{", "}")
+                    _scan_rust_impl_body(last_ident, j, end_b)
+                    i = end_b + 1
+                    continue
+            if kind == "ident" and val == "fn" and i + 1 < n and tokens[i + 1][0] == "ident":
+                fn_name = tokens[i + 1][1]
+                start_idx = i
+                while start_idx > 0 and tokens[start_idx - 1][1] in (
+                    "pub",
+                    "async",
+                    "unsafe",
+                    "const",
+                ):
+                    start_idx -= 1
+                j = i + 2
+                while j < n and tokens[j][1] not in ("{", ";"):
+                    j += 1
+                if j < n and tokens[j][1] == "{":
+                    end_b = _find_matching_delim(tokens, j, "{", "}")
+                    results.append(
+                        (fn_name, tokens[start_idx : end_b + 1], tokens[j : end_b + 1])
+                    )
+                    i = end_b + 1
+                    continue
+        elif language == "go" and kind == "ident" and val == "func" and i + 1 < n:
+            if tokens[i + 1][1] == "(":
+                close_recv = _find_matching_delim(tokens, i + 1, "(", ")")
+                recv_idents = [
+                    tokens[idx][1]
+                    for idx in range(i + 2, close_recv)
+                    if tokens[idx][0] == "ident"
+                ]
+                recv_type = recv_idents[-1] if recv_idents else "Receiver"
+                if close_recv + 1 < n and tokens[close_recv + 1][0] == "ident":
+                    fn_name = f"{recv_type}.{tokens[close_recv + 1][1]}"
+                    j = close_recv + 2
+                    while j < n and tokens[j][1] != "{":
+                        j += 1
+                    if j < n:
+                        end_b = _find_matching_delim(tokens, j, "{", "}")
+                        results.append((fn_name, tokens[i : end_b + 1], tokens[j : end_b + 1]))
+                        i = end_b + 1
+                        continue
+            elif tokens[i + 1][0] == "ident":
+                fn_name = tokens[i + 1][1]
+                j = i + 2
+                while j < n and tokens[j][1] != "{":
+                    j += 1
+                if j < n:
+                    end_b = _find_matching_delim(tokens, j, "{", "}")
+                    results.append((fn_name, tokens[i : end_b + 1], tokens[j : end_b + 1]))
+                    i = end_b + 1
+                    continue
+        if val == "{":
+            i = _find_matching_delim(tokens, i, "{", "}") + 1
+            continue
+        i += 1
+
+    return results
+
+
+def _extract_fn_ast_and_yields_fallback(
+    language: str, text: str
+) -> tuple[dict[str, str], dict[str, int], dict[str, list[dict[str, Any]]]]:
+    """Stdlib AST/regex fallback for per-function AST hashing and yield extraction."""
+    fn_hashes: dict[str, str] = {}
+    yield_counts: dict[str, int] = {}
+    yield_sites: dict[str, list[dict[str, Any]]] = {}
+
+    if language == "python":
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return fn_hashes, yield_counts, yield_sites
+
+        def _visit_py_body(stmts: list[ast.stmt], prefix: str = "") -> None:
+            for stmt in stmts:
+                if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    raw_key = f"{prefix}.{stmt.name}" if prefix else stmt.name
+                    key = _unique_fn_key(fn_hashes, raw_key)
+                    _strip_py_ast_docstrings(stmt)
+                    dumped = ast.dump(stmt, include_attributes=False).encode("utf-8")
+                    fn_hashes[key] = hashlib.blake2b(dumped, digest_size=16).hexdigest()
+                    sites = _extract_py_ast_yields(stmt)
+                    yield_counts[key] = len(sites)
+                    yield_sites[key] = sites
+                elif isinstance(stmt, ast.ClassDef):
+                    cls_prefix = f"{prefix}.{stmt.name}" if prefix else stmt.name
+                    _visit_py_body(stmt.body, cls_prefix)
+
+        _visit_py_body(tree.body)
+        return fn_hashes, yield_counts, yield_sites
+
+    if language in ("typescript", "tsx", "javascript", "rust", "go"):
+        tokens = _tokenize_brace_code(text, language)
+        for raw_key, hash_tokens, body_tokens in _collect_fallback_brace_functions(tokens, language):
+            key = _unique_fn_key(fn_hashes, raw_key)
+            fn_hashes[key] = _hash_brace_tokens(hash_tokens)
+            sites = _extract_fallback_brace_yields(body_tokens, language)
+            yield_counts[key] = len(sites)
+            yield_sites[key] = sites
+
+    return fn_hashes, yield_counts, yield_sites
+
+
+def extract_function_ast_and_yields(
+    language: str,
+    data: bytes,
+    *,
+    use_tree_sitter: bool = True,
+) -> tuple[dict[str, str], dict[str, int], dict[str, list[dict[str, Any]]]]:
+    """Extract normalized per-function BLAKE2b AST hashes and single-counted yield boundaries."""
+    if language not in ("python", "typescript", "tsx", "javascript", "rust", "go"):
+        return {}, {}, {}
+    if use_tree_sitter:
+        parser = _get_thread_ts_parser(language)
+        if parser is not None:
+            tree = parser.parse(data)
+            return _extract_fn_ast_and_yields_from_ts(language, tree.root_node, data)
+    text = data.decode("utf-8", errors="replace")
+    return _extract_fn_ast_and_yields_fallback(language, text)
+
+
+# ---------------------------------------------------------------------------
 # Main Indexer Class
 # ---------------------------------------------------------------------------
 
@@ -1264,41 +2480,64 @@ class AstGistIndexer:
 
     def _extract_content(
         self, rel_path: str, language: str, data: bytes, is_private: bool
-    ) -> tuple[str, list[str], list[tuple[str, list[str]]]]:
+    ) -> tuple[
+        str,
+        list[str],
+        list[tuple[str, list[str]]],
+        dict[str, str],
+        dict[str, int],
+        dict[str, list[dict[str, Any]]],
+    ]:
         if is_private and posixpath.basename(rel_path).lower().startswith(".env"):
-            return "Private environment configuration (air-gapped)", [], []
+            return "Private environment configuration (air-gapped)", [], [], {}, {}, {}
         if language == "dotenv":
-            return "Environment template configuration", [], []
+            return "Environment template configuration", [], [], {}, {}, {}
 
         if self.use_tree_sitter:
             parser = _get_thread_ts_parser(language)
             if parser is not None:
                 tree = parser.parse(data)
                 root = tree.root_node
+                fn_hashes, yield_counts, yield_sites = _extract_fn_ast_and_yields_from_ts(
+                    language, root, data
+                )
                 if language == "python":
-                    return _ts_extract_python(root, data)
+                    gist, symbols, imports = _ts_extract_python(root, data)
+                    return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
                 text = data.decode("utf-8", errors="replace")
                 if language in ("typescript", "tsx", "javascript"):
-                    return _ts_extract_js_ts(root, data, text)
+                    gist, symbols, imports = _ts_extract_js_ts(root, data, text)
+                    return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
                 if language == "rust":
-                    return _ts_extract_rust(root, data, text)
+                    gist, symbols, imports = _ts_extract_rust(root, data, text)
+                    return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
                 if language == "go":
-                    return _ts_extract_go(root, data, text)
+                    gist, symbols, imports = _ts_extract_go(root, data, text)
+                    return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
                 if language == "markdown":
-                    return _ts_extract_markdown(root, data, text)
+                    gist, symbols, imports = _ts_extract_markdown(root, data, text)
+                    return gist, symbols, imports, {}, {}, {}
 
         text = data.decode("utf-8", errors="replace")
+        fn_hashes, yield_counts, yield_sites = _extract_fn_ast_and_yields_fallback(
+            language, text
+        )
         if language == "python":
-            return _fallback_extract_python(text)
+            gist, symbols, imports = _fallback_extract_python(text)
+            return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
         if language in ("typescript", "tsx", "javascript"):
-            return _fallback_extract_js_ts(text)
+            gist, symbols, imports = _fallback_extract_js_ts(text)
+            return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
         if language == "rust":
-            return _fallback_extract_rust(text)
+            gist, symbols, imports = _fallback_extract_rust(text)
+            return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
         if language == "go":
-            return _fallback_extract_go(text)
+            gist, symbols, imports = _fallback_extract_go(text)
+            return gist, symbols, imports, fn_hashes, yield_counts, yield_sites
         if language == "markdown":
-            return _fallback_extract_markdown(text)
-        return _collapse_ws(text, 200), [], []
+            gist, symbols, imports = _fallback_extract_markdown(text)
+            return gist, symbols, imports, {}, {}, {}
+        return _collapse_ws(text, 200), [], [], {}, {}, {}
 
     def _to_rel_posix(self, file_path: Path) -> str:
         candidate = Path(file_path)
@@ -1315,9 +2554,14 @@ class AstGistIndexer:
         content_hash = hashlib.blake2b(data, digest_size=16).hexdigest()
         language = self._detect_language(rel_path)
         is_private = self._is_private_tier1(rel_path, data)
-        gist_text, symbols, raw_imports = self._extract_content(
-            rel_path, language, data, is_private
-        )
+        (
+            gist_text,
+            symbols,
+            raw_imports,
+            fn_hashes,
+            yield_counts,
+            yield_sites,
+        ) = self._extract_content(rel_path, language, data, is_private)
         if not gist_text and symbols:
             gist_text = f"{language} defining {', '.join(symbols[:6])}"
         return _ParsedRecord(
@@ -1329,6 +2573,9 @@ class AstGistIndexer:
             raw_imports=raw_imports,
             mtime_ns=mtime_ns,
             is_private_tier1=is_private,
+            function_hashes=fn_hashes,
+            yield_boundary_count=yield_counts,
+            yield_sites=yield_sites,
         )
 
     def index_file(self, file_path: Path) -> IndexedGist:
@@ -1365,6 +2612,9 @@ class AstGistIndexer:
             fan_in_count=0,
             mtime_ns=rec.mtime_ns,
             is_private_tier1=rec.is_private_tier1,
+            function_hashes=rec.function_hashes,
+            yield_boundary_count=rec.yield_boundary_count,
+            yield_sites=rec.yield_sites,
         )
 
     def _read_go_module_name(self) -> str | None:
@@ -1667,6 +2917,9 @@ class AstGistIndexer:
                 fan_in_count=len(reverse_edges[rel]),
                 mtime_ns=rec.mtime_ns,
                 is_private_tier1=rec.is_private_tier1,
+                function_hashes=rec.function_hashes,
+                yield_boundary_count=rec.yield_boundary_count,
+                yield_sites=rec.yield_sites,
             )
             updated_by_path[rel] = gist
             ordered.append(gist)
@@ -1883,9 +3136,78 @@ class AstGistIndexer:
         return min(1.0, len(impacted) / float(total_files - 1))
 
 
+def diff_function_hashes(old_gist: IndexedGist, new_gist: IndexedGist) -> dict[str, list[str]]:
+    """Compare per-function AST hashes across two IndexedGist snapshots."""
+    old_hashes = old_gist.function_hashes
+    new_hashes = new_gist.function_hashes
+    old_keys = set(old_hashes.keys())
+    new_keys = set(new_hashes.keys())
+
+    unchanged: list[str] = []
+    changed: list[str] = []
+    for fn_name in sorted(old_keys & new_keys):
+        if (
+            old_hashes[fn_name] == new_hashes[fn_name]
+            and old_gist.yield_boundary_count.get(fn_name, 0)
+            == new_gist.yield_boundary_count.get(fn_name, 0)
+        ):
+            unchanged.append(fn_name)
+        else:
+            changed.append(fn_name)
+
+    return {
+        "unchanged": unchanged,
+        "changed": changed,
+        "added": sorted(new_keys - old_keys),
+        "removed": sorted(old_keys - new_keys),
+    }
+
+
+def format_index_diagnostics(gists: Sequence[IndexedGist]) -> dict[str, Any]:
+    """Summarize per-function AST hashes and yield boundaries for CLI diagnostics."""
+    total_functions = 0
+    total_yields = 0
+    functions_with_yields = 0
+    languages: dict[str, int] = {}
+    files: list[dict[str, Any]] = []
+
+    for gist in gists:
+        fn_count = len(gist.function_hashes)
+        yield_total = sum(gist.yield_boundary_count.values())
+        total_functions += fn_count
+        total_yields += yield_total
+        functions_with_yields += sum(
+            1 for count in gist.yield_boundary_count.values() if count > 0
+        )
+        languages[gist.language] = languages.get(gist.language, 0) + 1
+        files.append(
+            {
+                "rel_path": gist.rel_path,
+                "language": gist.language,
+                "function_count": fn_count,
+                "yield_boundary_total": yield_total,
+                "function_hashes": dict(gist.function_hashes),
+                "yield_boundary_count": dict(gist.yield_boundary_count),
+                "yield_sites": dict(gist.yield_sites),
+            }
+        )
+
+    return {
+        "total_files": len(gists),
+        "total_functions": total_functions,
+        "total_yield_boundaries": total_yields,
+        "functions_with_yields": functions_with_yields,
+        "languages": languages,
+        "files": files,
+    }
+
+
 __all__ = [
     "AstGistIndexer",
     "check_text_air_gap",
+    "diff_function_hashes",
+    "extract_function_ast_and_yields",
+    "format_index_diagnostics",
     "is_sensitive_content",
     "is_sensitive_file",
     "is_sensitive_path",

@@ -40,7 +40,7 @@ from quadgate.contracts import (
 )
 from quadgate.drivers.base import ClassifierDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
-from quadgate.index.ast_gists import AstGistIndexer
+from quadgate.index.ast_gists import AstGistIndexer, extract_function_ast_and_yields
 from quadgate.index.cochange import CoChangeGraph
 from quadgate.index.sqlite_fts import (
     SqliteFtsStore,
@@ -49,6 +49,12 @@ from quadgate.index.sqlite_fts import (
     is_sensitive_path,
 )
 from quadgate.kernel.calibration import CalibrationEngine
+from quadgate.pvq.locks import (
+    check_atomicity_yield_parity,
+    load_invariants_lock,
+    refresh_invariants_lock,
+    verify_invariants_lock,
+)
 from quadgate.shim import check_stage2a_deterministic_security
 
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
@@ -104,6 +110,7 @@ _PATH_ARG_KEYS = (
 )
 _EDIT_CONTAINER_KEYS = ("edits", "ReplacementChunks", "changes", "files")
 _DIFF_OR_CONTENT_KEYS = (
+    "Replacement",
     "ReplacementContent",
     "new_string",
     "new_text",
@@ -116,7 +123,7 @@ _DIFF_OR_CONTENT_KEYS = (
     "cmd",
     "script",
 )
-_OLD_CONTENT_KEYS = ("TargetContent", "old_string", "old_text", "target")
+_OLD_CONTENT_KEYS = ("Target", "TargetContent", "old_string", "old_text", "target")
 
 _TOKEN_SPLIT_RE = re.compile(r"[A-Za-z0-9_]+")
 _CAMEL_BOUNDARY_1_RE = re.compile(r"([a-z0-9])([A-Z])")
@@ -1886,6 +1893,280 @@ class GateEngine:
         self._private_tokens_cache[workspace_root] = (now, root_mtime_ns, tokens)
         return tokens
 
+    @staticmethod
+    def _is_formal_spec_target(rel_path: str) -> bool:
+        low = rel_path.lower().replace("\\", "/")
+        if low.endswith("invariants.lock"):
+            return False
+        if low.endswith((".fizz", ".tla", ".qnt")):
+            return True
+        return low.startswith(("specs/", ".formal/")) or "/specs/" in low or "/.formal/" in low
+
+    def _reconstruct_target_text(
+        self,
+        event: GateEvent,
+        raw_target: str,
+        proposed_change: str,
+    ) -> str:
+        ws_path = Path(event.workspace_root or ".")
+        norm_rel = _normalize_rel_posix(raw_target, event.workspace_root)
+        disk_path = Path(raw_target) if Path(raw_target).is_absolute() else (ws_path / norm_rel)
+
+        old_text = ""
+        for ok in _OLD_CONTENT_KEYS:
+            val = event.tool_args.get(ok)
+            if isinstance(val, str) and val:
+                old_text = val
+                break
+        if not old_text:
+            chunks = event.tool_args.get("ReplacementChunks") or event.tool_args.get("edits")
+            if isinstance(chunks, list):
+                for chunk in chunks:
+                    if isinstance(chunk, dict):
+                        for ok in _OLD_CONTENT_KEYS:
+                            val = chunk.get(ok)
+                            if isinstance(val, str) and val:
+                                old_text = val
+                                break
+                    if old_text:
+                        break
+
+        if old_text and disk_path.is_file():
+            try:
+                disk_text = disk_path.read_text(encoding="utf-8", errors="replace")
+                if old_text in disk_text:
+                    new_piece = proposed_change
+                    for nk in ("Replacement", "ReplacementContent", "new_string", "new_text", "replacement"):
+                        nv = event.tool_args.get(nk)
+                        if isinstance(nv, str):
+                            new_piece = nv
+                            break
+                    return disk_text.replace(old_text, new_piece, 1)
+            except OSError:
+                pass
+        return proposed_change
+
+    def _evaluate_gate2_pvq_locks_and_atomicity(
+        self,
+        event: GateEvent,
+        target_paths: list[str],
+        *,
+        has_bypass: bool,
+    ) -> ViolationReceipt | None:
+        ws_path = Path(event.workspace_root or ".")
+        proposed_change = _extract_proposed_change_text(event)
+        lock_map = load_invariants_lock(ws_path)
+
+        if has_bypass:
+            for raw_target in target_paths:
+                norm_t = _normalize_rel_posix(raw_target, event.workspace_root)
+                is_locked_spec = norm_t in lock_map or any(
+                    e.spec_path == norm_t or e.spec_path.rsplit("/", 1)[-1] == norm_t.rsplit("/", 1)[-1]
+                    for e in lock_map.values()
+                )
+                if is_locked_spec or (lock_map and self._is_formal_spec_target(norm_t)):
+                    eff_text = self._reconstruct_target_text(event, raw_target, proposed_change)
+                    if not eff_text and (ws_path / norm_t).is_file():
+                        try:
+                            eff_text = (ws_path / norm_t).read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            eff_text = ""
+                    if eff_text.strip():
+                        target_sp = norm_t
+                        for e in lock_map.values():
+                            if e.spec_path == norm_t or e.spec_path.rsplit("/", 1)[-1] == norm_t.rsplit("/", 1)[-1]:
+                                target_sp = e.spec_path
+                                break
+                        refresh_invariants_lock(ws_path, target_sp, eff_text)
+            return None
+
+        # 1. Verify `.formal/invariants.lock` SHA-256 parity (< 1 ms)
+        if target_paths:
+            for raw_target in target_paths:
+                eff_text = self._reconstruct_target_text(event, raw_target, proposed_change)
+                lock_receipt = verify_invariants_lock(
+                    ws_path,
+                    target_path=raw_target,
+                    proposed_text=eff_text if eff_text else None,
+                    diff_text=event.diff_text,
+                    bypass_gates=False,
+                )
+                if lock_receipt is not None:
+                    return lock_receipt
+        elif proposed_change or event.diff_text:
+            lock_receipt = verify_invariants_lock(
+                ws_path,
+                target_path=None,
+                proposed_text=proposed_change if proposed_change else None,
+                diff_text=event.diff_text,
+                bypass_gates=False,
+            )
+            if lock_receipt is not None:
+                return lock_receipt
+
+        # 2. Check AST yield-boundary atomicity parity (`INV_ATOMICITY_COLLAPSED`)
+        meta_yc = event.metadata.get("yield_count")
+        if meta_yc is None:
+            meta_yc = event.metadata.get("yield_boundary_count")
+        if meta_yc is None:
+            meta_yc = event.tool_args.get("yield_count")
+        if meta_yc is None:
+            meta_yc = event.tool_args.get("yield_boundary_count")
+
+        explicit_target_fn = (
+            event.metadata.get("target_fn")
+            or event.metadata.get("fn_name")
+            or event.tool_args.get("target_fn")
+            or event.tool_args.get("fn_name")
+        )
+        target_fn_str = str(explicit_target_fn).strip() if isinstance(explicit_target_fn, str) else None
+
+        explicit_code_text = (
+            event.metadata.get("code_text")
+            or event.metadata.get("source_code")
+            or event.tool_args.get("code_text")
+        )
+        code_text_str = str(explicit_code_text) if isinstance(explicit_code_text, str) else ""
+
+        explicit_code_path = (
+            event.metadata.get("code_path")
+            or event.metadata.get("source_path")
+            or event.metadata.get("source_file")
+            or event.tool_args.get("code_path")
+            or event.tool_args.get("source_file")
+        )
+        code_path_str = str(explicit_code_path).strip() if isinstance(explicit_code_path, str) else ""
+
+        spec_candidates: list[tuple[str, str]] = []
+        for raw_target in target_paths:
+            norm_t = _normalize_rel_posix(raw_target, event.workspace_root)
+            is_spec = self._is_formal_spec_target(norm_t) or any(
+                e.spec_path == norm_t for e in lock_map.values()
+            )
+            if is_spec:
+                eff_spec = self._reconstruct_target_text(event, raw_target, proposed_change)
+                spec_candidates.append((raw_target, eff_spec))
+
+        if not spec_candidates:
+            meta_spec_path = event.metadata.get("spec_path") or event.tool_args.get("spec_path")
+            meta_spec_text = event.metadata.get("spec_text") or event.tool_args.get("spec_text")
+            if isinstance(meta_spec_path, str) or isinstance(meta_spec_text, str):
+                spec_candidates.append(
+                    (
+                        str(meta_spec_path) if isinstance(meta_spec_path, str) else "specs/model.fizz",
+                        str(meta_spec_text) if isinstance(meta_spec_text, str) else proposed_change,
+                    )
+                )
+
+        if not spec_candidates:
+            return None
+
+        for raw_spec_path, eff_spec_text in spec_candidates:
+            resolved_code_text = code_text_str
+            resolved_yc: int | None = None
+            if isinstance(meta_yc, int) and not isinstance(meta_yc, bool):
+                resolved_yc = meta_yc
+            elif isinstance(meta_yc, dict) and meta_yc:
+                if target_fn_str and target_fn_str in meta_yc:
+                    resolved_yc = int(meta_yc[target_fn_str])
+                else:
+                    resolved_yc = max(int(v) for v in meta_yc.values() if isinstance(v, int))
+
+            # Locate linked code file in target_paths / touched_files / indexer / workspace
+            linked_code_rel = (
+                _normalize_rel_posix(code_path_str, event.workspace_root)
+                if code_path_str
+                else ""
+            )
+            if not linked_code_rel:
+                for p in (*target_paths, *event.touched_files):
+                    np = _normalize_rel_posix(p, event.workspace_root)
+                    if Path(np).suffix.lower() in {".py", ".ts", ".tsx", ".js", ".rs", ".go"} and not self._is_formal_spec_target(np):
+                        linked_code_rel = np
+                        break
+
+            if not linked_code_rel:
+                sp_stem = Path(raw_spec_path.replace("\\", "/")).stem
+                for suf in ("_spec", ".spec", "_model", "_tla", "_fizz"):
+                    if sp_stem.endswith(suf) and len(sp_stem) > len(suf):
+                        sp_stem = sp_stem[: -len(suf)]
+                        break
+                if sp_stem:
+                    for ext in (".py", ".ts", ".tsx", ".js", ".rs", ".go"):
+                        for candidate_rel in (f"src/{sp_stem}{ext}", f"{sp_stem}{ext}"):
+                            if (ws_path / candidate_rel).is_file():
+                                linked_code_rel = candidate_rel
+                                break
+                        if linked_code_rel:
+                            break
+
+            if not resolved_code_text and linked_code_rel and (ws_path / linked_code_rel).is_file():
+                try:
+                    resolved_code_text = (ws_path / linked_code_rel).read_text(
+                        encoding="utf-8", errors="replace"
+                    )
+                except OSError:
+                    resolved_code_text = ""
+
+            if resolved_yc is None and self.indexer is not None:
+                gists_by_path = getattr(self.indexer, "_gists_by_path", None)
+                if not gists_by_path and ws_path.is_dir():
+                    self.indexer.index_workspace(incremental=True)
+                    gists_by_path = getattr(self.indexer, "_gists_by_path", {})
+                if isinstance(gists_by_path, dict) and gists_by_path:
+                    gist = gists_by_path.get(linked_code_rel) if linked_code_rel else None
+                    if gist is None and linked_code_rel:
+                        base_c = linked_code_rel.rsplit("/", 1)[-1]
+                        for gp, g_obj in gists_by_path.items():
+                            if gp == linked_code_rel or gp.rsplit("/", 1)[-1] == base_c:
+                                gist = g_obj
+                                break
+                    if gist is not None and gist.yield_boundary_count:
+                        if target_fn_str and target_fn_str in gist.yield_boundary_count:
+                            resolved_yc = gist.yield_boundary_count[target_fn_str]
+                        else:
+                            mentioned = [
+                                cnt
+                                for fn_k, cnt in gist.yield_boundary_count.items()
+                                if fn_k.split(".")[-1].split("#")[0] in eff_spec_text
+                            ]
+                            resolved_yc = (
+                                max(mentioned)
+                                if mentioned
+                                else max(gist.yield_boundary_count.values())
+                            )
+
+            if resolved_yc is None and resolved_code_text.strip():
+                lang = AstGistIndexer._detect_language(linked_code_rel or "code.py")
+                _, yc_map, _ = extract_function_ast_and_yields(
+                    lang,
+                    resolved_code_text.encode("utf-8"),
+                )
+                if yc_map:
+                    if target_fn_str and target_fn_str in yc_map:
+                        resolved_yc = yc_map[target_fn_str]
+                    else:
+                        mentioned = [
+                            cnt
+                            for fn_k, cnt in yc_map.items()
+                            if fn_k.split(".")[-1].split("#")[0] in eff_spec_text
+                        ]
+                        resolved_yc = max(mentioned) if mentioned else max(yc_map.values())
+
+            atom_receipt = check_atomicity_yield_parity(
+                ws_path,
+                spec_path=raw_spec_path,
+                spec_text=eff_spec_text,
+                yield_count=resolved_yc,
+                code_text=resolved_code_text,
+                target_fn=target_fn_str,
+                bypass_gates=False,
+            )
+            if atom_receipt is not None:
+                return atom_receipt
+
+        return None
+
     async def evaluate_gate2_firewall(self, event: GateEvent) -> GateVerdict:
         """Execute Stage-2A/2B pre-mutation invariant checks and 2-strike escalation."""
         t0 = time.perf_counter()
@@ -1941,12 +2222,18 @@ class GateEngine:
                                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                                 )
 
-        # Stage-2A (0 ms deterministic, NEVER bypassed)
+        # Stage-2A (0 ms deterministic, NEVER bypassed for secrets/cage/destructive rules)
+        has_bypass = bool(event.bypass_gates) or (
+            event.prompt_text is not None and "[bypass-gates]" in event.prompt_text.lower()
+        )
         stage2a_payload: dict[str, object] = {
             "tool_name": event.tool_name,
             "tool_args": dict(event.tool_args),
             "touched_files": list(event.touched_files),
+            "bypass_gates": has_bypass,
         }
+        if event.prompt_text:
+            stage2a_payload["prompt_text"] = event.prompt_text
         if event.diff_text:
             stage2a_payload["diff_text"] = event.diff_text
 
@@ -2022,6 +2309,42 @@ class GateEngine:
                         reason=remediation,
                         latency_ms=(time.perf_counter() - t0) * 1000.0,
                     )
+
+        # Stage-2A PVQ Invariants Lock (.formal/invariants.lock) & AST Yield Atomicity
+        if not read_only:
+            pvq_receipt = self._evaluate_gate2_pvq_locks_and_atomicity(
+                event,
+                target_paths,
+                has_bypass=has_bypass,
+            )
+            if pvq_receipt is not None:
+                rule_id = pvq_receipt.rule_id
+                strike = self._record_gate2_strike(
+                    event.session_id,
+                    rule_id,
+                    event.strike_count,
+                )
+                escalate = strike >= 2
+                remediation = pvq_receipt.remediation
+                if escalate and not remediation.startswith("HUMAN CONFIRMATION REQUIRED"):
+                    remediation = (
+                        f"HUMAN CONFIRMATION REQUIRED (strike {strike} on {rule_id}): "
+                        f"{remediation} Confirm human override before proceeding."
+                    )
+                receipt = pvq_receipt.model_copy(
+                    update={
+                        "remediation": remediation,
+                        "strike_count": strike,
+                        "escalate_to_human": escalate,
+                    }
+                )
+                return GateVerdict(
+                    action=VerdictAction.BLOCK,
+                    gate=GateType.FIREWALL,
+                    violation_receipt=receipt,
+                    reason=remediation,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
 
         # [bypass-gates] bypasses Stage-2B semantic invariants cleanly.
         if event.bypass_gates or (

@@ -30,6 +30,7 @@ _COMMAND_KEYS = frozenset({"CommandLine", "command", "cmd", "script", "shell_com
 _CONTENT_KEYS = frozenset(
     {
         "CodeContent",
+        "Replacement",
         "ReplacementContent",
         "content",
         "new_string",
@@ -1145,6 +1146,1368 @@ def _has_hardcoded_secret(text: str, *, _zwsp_stripped: bool = False) -> bool:
     return False
 
 
+_SHA256_TABLES: tuple[tuple[int, ...], tuple[int, ...]] | None = None
+_SHIM_LOCK_CACHE: dict[str, tuple[int, int, list[dict[str, str]]]] = {}
+_SHIM_READ_ONLY_TOOLS = frozenset(
+    {
+        "read_file",
+        "view_file",
+        "view_file_outline",
+        "view_code_item",
+        "read",
+        "cat",
+        "grep_search",
+        "grep",
+        "list_dir",
+        "ls",
+        "find_by_name",
+        "glob",
+    }
+)
+_OLD_EDIT_KEYS = ("Target", "TargetContent", "old_string", "old_text", "target")
+
+
+def _get_sha256_tables() -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Generate FIPS 180-4 initial vector and round constants from the first 64 primes."""
+    global _SHA256_TABLES
+    if _SHA256_TABLES is not None:
+        return _SHA256_TABLES
+
+    primes: list[int] = []
+    cand = 2
+    while len(primes) < 64:
+        is_p = True
+        d = 2
+        while d * d <= cand:
+            if cand % d == 0:
+                is_p = False
+                break
+            d += 1
+        if is_p:
+            primes.append(cand)
+        cand += 1
+
+    h0_list: list[int] = []
+    for p in primes[:8]:
+        target = p << 64
+        x = 1 << 36
+        while True:
+            nx = (x + target // x) >> 1
+            if nx >= x:
+                break
+            x = nx
+        h0_list.append(x & 0xFFFFFFFF)
+
+    k_list: list[int] = []
+    for p in primes[:64]:
+        target = p << 96
+        x = 1 << 36
+        while True:
+            nx = (2 * x + target // (x * x)) // 3
+            if nx >= x:
+                break
+            x = nx
+        k_list.append(x & 0xFFFFFFFF)
+
+    _SHA256_TABLES = (tuple(h0_list), tuple(k_list))
+    return _SHA256_TABLES
+
+
+def _sha256_hex(data: bytes) -> str:
+    """Compute FIPS 180-4 SHA-256 hex digest in pure Python with zero extra imports."""
+    h0_init, k_table = _get_sha256_tables()
+    h0, h1, h2, h3, h4, h5, h6, h7 = h0_init
+
+    msg_len = len(data)
+    bit_len = msg_len * 8
+    pad_zeros = (56 - (msg_len + 1) % 64) % 64
+    padded = data + b"\x80" + (b"\x00" * pad_zeros) + bit_len.to_bytes(8, "big")
+
+    w = [0] * 64
+    total_len = len(padded)
+    offset = 0
+    while offset < total_len:
+        for i in range(16):
+            base = offset + (i << 2)
+            w[i] = (
+                (padded[base] << 24)
+                | (padded[base + 1] << 16)
+                | (padded[base + 2] << 8)
+                | padded[base + 3]
+            )
+        for i in range(16, 64):
+            v15 = w[i - 15]
+            s0 = (
+                ((v15 >> 7) | (v15 << 25))
+                ^ ((v15 >> 18) | (v15 << 14))
+                ^ (v15 >> 3)
+            ) & 0xFFFFFFFF
+            v2 = w[i - 2]
+            s1 = (
+                ((v2 >> 17) | (v2 << 15))
+                ^ ((v2 >> 19) | (v2 << 13))
+                ^ (v2 >> 10)
+            ) & 0xFFFFFFFF
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xFFFFFFFF
+
+        a, b, c, d, e, f, g, h = h0, h1, h2, h3, h4, h5, h6, h7
+        for i in range(64):
+            s1 = (((e >> 6) | (e << 26)) ^ ((e >> 11) | (e << 21)) ^ ((e >> 25) | (e << 7))) & 0xFFFFFFFF
+            ch = ((e & f) ^ ((~e) & g)) & 0xFFFFFFFF
+            temp1 = (h + s1 + ch + k_table[i] + w[i]) & 0xFFFFFFFF
+            s0 = (((a >> 2) | (a << 30)) ^ ((a >> 13) | (a << 19)) ^ ((a >> 22) | (a << 10))) & 0xFFFFFFFF
+            maj = ((a & b) ^ (a & c) ^ (b & c)) & 0xFFFFFFFF
+            temp2 = (s0 + maj) & 0xFFFFFFFF
+
+            h = g
+            g = f
+            f = e
+            e = (d + temp1) & 0xFFFFFFFF
+            d = c
+            c = b
+            b = a
+            a = (temp1 + temp2) & 0xFFFFFFFF
+
+        h0 = (h0 + a) & 0xFFFFFFFF
+        h1 = (h1 + b) & 0xFFFFFFFF
+        h2 = (h2 + c) & 0xFFFFFFFF
+        h3 = (h3 + d) & 0xFFFFFFFF
+        h4 = (h4 + e) & 0xFFFFFFFF
+        h5 = (h5 + f) & 0xFFFFFFFF
+        h6 = (h6 + g) & 0xFFFFFFFF
+        h7 = (h7 + h) & 0xFFFFFFFF
+        offset += 64
+
+    return f"{h0:08x}{h1:08x}{h2:08x}{h3:08x}{h4:08x}{h5:08x}{h6:08x}{h7:08x}"
+
+
+class _ShimPvqCompiled:
+    """Lazily compiled regexes for Stage-2A invariant lockfile and atomicity checks."""
+
+    def __init__(self) -> None:
+        self.weakening_re = re.compile(
+            r"(?:"
+            r"\bor\s+True\b"
+            r"|\bTrue\s+or\b"
+            r"|\\/\s*TRUE\b"
+            r"|\bTRUE\s*\\/"
+            r"|\|\|\s*true\b"
+            r"|\btrue\s*\|\|"
+            r"|\bor\s+1\s*==\s*1\b"
+            r"|\\/\s*1\s*=\s*1\b"
+            r"|\|\|\s*1\s*===\s*1\b"
+            r"|=>\s*TRUE\b"
+            r")",
+            re.IGNORECASE,
+        )
+        self.fizz_assert_re = re.compile(
+            r"^([ \t]*)"
+            r"(?:(?P<mod1>always\s+eventually|eventually\s+always|always|eventually|canary|exists|non_vacuity)\s+)?"
+            r"assertion\s+(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(?P<inline>.*)$",
+            re.IGNORECASE,
+        )
+        self.fizz_action_re = re.compile(
+            r"^([ \t]*)(?:(?P<atomic>atomic|serial|fair)\s+)*action\s+(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*:",
+            re.IGNORECASE,
+        )
+        self.fizz_step_re = re.compile(
+            r"^([ \t]*)(?:step|transition)\s+(?P<name>[A-Za-z_][A-Za-z0-9_-]*)\s*:",
+            re.IGNORECASE,
+        )
+        self.yaml_sec_re = re.compile(
+            r"^([ \t]*)"
+            r"(?P<section>invariants|safety_invariants|safety|canary|canaries|non_vacuity|"
+            r"non_vacuity_canary|reachability|liveness|liveness_invariants|fairness|weak_fairness|properties)"
+            r"[ \t]*:[ \t]*(?P<inline>.*)$",
+            re.IGNORECASE,
+        )
+        self.yaml_trans_sec_re = re.compile(
+            r"^([ \t]*)(?P<section>transitions|actions|steps)[ \t]*:[ \t]*(?P<inline>.*)$",
+            re.IGNORECASE,
+        )
+        self.yaml_trans_cnt_re = re.compile(
+            r"^[ \t]*(?:transition_count|transitions_count|action_count|num_transitions)[ \t]*:[ \t]*(\d+)\b",
+            re.IGNORECASE | re.MULTILINE,
+        )
+        self.yaml_kv_re = re.compile(
+            r"^([ \t]*)(?P<key>[A-Za-z_][A-Za-z0-9_.-]*)[ \t]*:[ \t]*(?P<val>.*)$"
+        )
+        self.py_assign_re = re.compile(
+            r"^[ \t]*(?P<key>(?:INV|CANARY|LIVE|LIVENESS|SAFETY)_[A-Za-z0-9_]+)[ \t]*=[ \t]*(?P<val>.+)$"
+        )
+        self.py_def_re = re.compile(
+            r"^([ \t]*)(?:async[ \t]+)?def[ \t]+"
+            r"(?P<name>(?:inv|invariant|safety|canary|non_vacuity|liveness|fairness)_[A-Za-z0-9_]+)"
+            r"[ \t]*\([^)]*\)[ \t]*(?:->[^:]+)?:\s*(?P<inline>.*)$",
+            re.IGNORECASE,
+        )
+        self.py_step_re = re.compile(
+            r"^[ \t]*(?:@rule\b|(?:async[ \t]+)?def[ \t]+(?:step|action|transition)_[A-Za-z0-9_]+[ \t]*\()",
+            re.MULTILINE,
+        )
+        self.tla_def_re = re.compile(
+            r"^([ \t]*)(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*(?:\([^)]*\))?[ \t]*==[ \t]*(?P<rhs>.*)$"
+        )
+        self.tla_thm_re = re.compile(
+            r"^[ \t]*(?P<kw>THEOREM|PROPERTY|INVARIANT)[ \t]+"
+            r"(?:(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*==[ \t]*)?(?P<rhs>.+)$"
+        )
+        self.tla_stop_re = re.compile(
+            r"^[ \t]*(?:====+|----+|[A-Za-z_][A-Za-z0-9_]*[ \t]*(?:\([^)]*\))?[ \t]*==|"
+            r"THEOREM\b|PROPERTY\b|INVARIANT\b|VARIABLES?\b|CONSTANTS?\b|ASSUME\b|INSTANCE\b)"
+        )
+        self.tla_primed_re = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*'\s*(?:=|\\in\b)|\bUNCHANGED\b")
+        self.tla_inv_name_re = re.compile(
+            r"^(?:"
+            r"inv(?:_[A-Za-z0-9_]+|[A-Za-z0-9_]*)"
+            r"|invariant[A-Za-z0-9_]*"
+            r"|safety[A-Za-z0-9_]*"
+            r"|typeok|type_ok|typeinv"
+            r"|canary[A-Za-z0-9_]*"
+            r"|non_?vacuity[A-Za-z0-9_]*"
+            r"|reachable[A-Za-z0-9_]*"
+            r"|witness[A-Za-z0-9_]*"
+            r"|live(?:ness)?[A-Za-z0-9_]*"
+            r"|fair(?:ness)?[A-Za-z0-9_]*"
+            r"|eventual[A-Za-z0-9_]*"
+            r"|termination[A-Za-z0-9_]*"
+            r"|[A-Za-z0-9_]+(?:_inv|invariant|_safety|_canary|_liveness)"
+            r")$",
+            re.IGNORECASE,
+        )
+        self.db_guard_re = re.compile(
+            r"(?:"
+            r"\bUNIQUE\b"
+            r"|\bON\s+CONFLICT\b"
+            r"|\bFOR\s+UPDATE\b"
+            r"|\bFOR\s+NO\s+KEY\s+UPDATE\b"
+            r"|\bLOCK\s+IN\s+SHARE\s+MODE\b"
+            r"|\bwith_for_update\s*\("
+            r"|\bselect_for_update\s*\("
+            r"|\bISOLATION\s+LEVEL\s+SERIALIZABLE\b"
+            r"|\bisolation_level\s*=\s*['\"]SERIALIZABLE['\"]"
+            r"|\bSERIALIZABLE\b"
+            r"|\bpg_(?:try_)?advisory_xact_lock\b"
+            r"|\bBEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\b"
+            r"|\b(?:atomic_db_guard|verified_db_guard|db_transaction_lock|db_unique)\s*[:=]\s*(?:true|1|['\"]true['\"])"
+            r"|@(?:atomic_db_guard|verified_atomic_db)\b"
+            r"|\bunique\s*=\s*True\b"
+            r"|\bUniqueConstraint\s*\("
+            r")",
+            re.IGNORECASE,
+        )
+        self.source_ref_re = re.compile(
+            r"(?:"
+            r"@anchor\(\s*([A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|rs|go))"
+            r"|(?:source_file|code_path|source_path|target_file|module)\s*[:=]\s*['\"]?([A-Za-z0-9_./\\-]+\.(?:py|ts|tsx|js|jsx|rs|go))['\"]?"
+            r")",
+            re.IGNORECASE,
+        )
+        self.yield_cnt_re = re.compile(
+            r"(?:yield_boundary_count|yield_count)\s*[:=]\s*(\d+)\b",
+            re.IGNORECASE,
+        )
+        self.code_yield_token_re = re.compile(
+            r"(?:\bawait\b|\.await\b|\basync\s+with\b|\bgo\s+[A-Za-z_]|<-)"
+        )
+
+
+_SHIM_PVQ: _ShimPvqCompiled | None = None
+
+
+def _ensure_pvq_compiled() -> _ShimPvqCompiled:
+    global _SHIM_PVQ
+    if _SHIM_PVQ is None:
+        _SHIM_PVQ = _ShimPvqCompiled()
+    return _SHIM_PVQ
+
+
+def _shim_unquote(raw: str) -> str:
+    s = raw.strip()
+    for q in ('"""', "'''", '"', "'"):
+        if len(s) >= 2 * len(q) and s.startswith(q) and s.endswith(q):
+            inner = s[len(q) : -len(q)]
+            if q not in inner:
+                return inner.strip()
+    return s
+
+
+def _shim_strip_return(expr: str) -> str:
+    s = expr.strip()
+    if s.startswith("return ") and len(s) > 7:
+        return s[7:].strip()
+    if s.startswith("return(") and s.endswith(")"):
+        return s[6:].strip()
+    return s
+
+
+def _shim_canonicalize_invariant_text(text: str) -> str:
+    """Canonicalize invariant text identically to `quadgate.pvq.locks.canonicalize_invariant_text`."""
+    if not text:
+        return ""
+    unquoted = _shim_unquote(text)
+    out: list[str] = []
+    n = len(unquoted)
+    i = 0
+    while i < n:
+        ch = unquoted[i]
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            i += 1
+            while i < n:
+                c = unquoted[i]
+                out.append(c)
+                if c == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(unquoted[i])
+                elif c == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and unquoted[i + 1] == "*":
+            end = unquoted.find("*/", i + 2)
+            if end == -1:
+                break
+            out.append(" ")
+            i = end + 2
+            continue
+        if ch == "(" and i + 1 < n and unquoted[i + 1] == "*":
+            end = unquoted.find("*)", i + 2)
+            if end == -1:
+                break
+            out.append(" ")
+            i = end + 2
+            continue
+        if (
+            (ch == "/" and i + 1 < n and unquoted[i + 1] == "/" and (i == 0 or unquoted[i - 1] != ":"))
+            or (ch == "\\" and i + 1 < n and unquoted[i + 1] == "*")
+            or ch == "#"
+            or (
+                ch == "-"
+                and i + 1 < n
+                and unquoted[i + 1] == "-"
+                and (i + 2 >= n or unquoted[i + 2] != ">")
+                and (i == 0 or unquoted[i - 1].isspace())
+            )
+        ):
+            nl = unquoted.find("\n", i + 1)
+            if nl == -1:
+                break
+            out.append(" ")
+            i = nl + 1
+            continue
+        out.append(ch)
+        i += 1
+    return _shim_unquote(" ".join("".join(out).split()))
+
+
+def _shim_infer_kind(name: str, formula: str = "", default: str = "safety") -> str:
+    low_name = name.lower()
+    low_formula = formula.lower()
+    if any(tok in low_name for tok in ("canary", "vacuity", "reachable", "witness")):
+        return "canary"
+    if any(tok in low_name for tok in ("live", "fair", "eventual", "termination", "settle")):
+        return "liveness"
+    if any(tok in formula for tok in ("<>", "~>", "WF_", "SF_")) or "eventually" in low_formula:
+        return "liveness"
+    return default
+
+
+def _shim_extract_spec_invariants(spec_text: str, spec_path: str = "") -> list[dict[str, str]]:
+    """Extract invariant entries in pure Python matching `quadgate.pvq.locks.extract_spec_invariants`."""
+    import json
+
+    pvq = _ensure_pvq_compiled()
+    norm_path = spec_path.replace("\\", "/").lstrip("./") if spec_path else ""
+    stripped = spec_text.strip()
+    if not stripped:
+        return []
+
+    results: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(inv_id: str, raw_expr: str, kind: str) -> None:
+        cleaned = _shim_strip_return(_shim_unquote(raw_expr))
+        canonical = _shim_canonicalize_invariant_text(cleaned)
+        if not canonical:
+            return
+        final_id = inv_id.strip() or f"{kind}_1"
+        key = (final_id, kind)
+        if key not in seen:
+            seen.add(key)
+            results.append(
+                {
+                    "spec_path": norm_path,
+                    "invariant_id": final_id,
+                    "kind": kind,
+                    "canonical_text": canonical,
+                    "sha256": _sha256_hex(canonical.encode("utf-8")),
+                }
+            )
+
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                for sec_k, sec_kind in (
+                    ("invariants", "safety"),
+                    ("safety", "safety"),
+                    ("safety_invariants", "safety"),
+                    ("invariant", "safety"),
+                    ("canary", "canary"),
+                    ("canaries", "canary"),
+                    ("non_vacuity", "canary"),
+                    ("liveness", "liveness"),
+                    ("fairness", "liveness"),
+                    ("properties", "liveness"),
+                ):
+                    sec_v = parsed.get(sec_k)
+                    if isinstance(sec_v, str):
+                        _add(sec_k.upper(), sec_v, sec_kind)
+                    elif isinstance(sec_v, dict):
+                        for k, v in sec_v.items():
+                            if isinstance(v, str):
+                                _add(str(k), v, _shim_infer_kind(str(k), v, sec_kind))
+                            elif isinstance(v, dict):
+                                expr = (
+                                    v.get("canonical_text")
+                                    or v.get("formula")
+                                    or v.get("expression")
+                                    or v.get("predicate")
+                                    or v.get("text")
+                                )
+                                if isinstance(expr, str):
+                                    _add(str(k), expr, str(v.get("kind") or sec_kind))
+                    elif isinstance(sec_v, list):
+                        for idx, elem in enumerate(sec_v, start=1):
+                            if isinstance(elem, str):
+                                _add(f"{sec_kind.upper()}_{idx}", elem, sec_kind)
+                            elif isinstance(elem, dict):
+                                eid = str(
+                                    elem.get("invariant_id")
+                                    or elem.get("id")
+                                    or elem.get("name")
+                                    or f"{sec_kind.upper()}_{idx}"
+                                )
+                                expr = (
+                                    elem.get("canonical_text")
+                                    or elem.get("formula")
+                                    or elem.get("expression")
+                                    or elem.get("predicate")
+                                    or elem.get("text")
+                                )
+                                if isinstance(expr, str):
+                                    _add(eid, expr, str(elem.get("kind") or sec_kind))
+                if results:
+                    return results
+        except ValueError:
+            pass
+
+    lines = spec_text.splitlines()
+    n = len(lines)
+    i = 0
+    while i < n:
+        raw_line = lines[i]
+        s_line = raw_line.strip()
+        if not s_line or s_line.startswith(("#", "//", "\\*", "(*", "/*")):
+            i += 1
+            continue
+
+        m_fizz = pvq.fizz_assert_re.match(raw_line)
+        if m_fizz is not None:
+            base_indent = len(m_fizz.group(1).expandtabs(4))
+            mod1 = (m_fizz.group("mod1") or "").strip().lower()
+            name = m_fizz.group("name").strip()
+            inline_part = _shim_canonicalize_invariant_text(m_fizz.group("inline"))
+            if "eventually" in mod1:
+                kind = "liveness"
+            elif mod1 in {"canary", "exists", "non_vacuity"}:
+                kind = "canary"
+            else:
+                kind = _shim_infer_kind(name, inline_part, "safety")
+            if inline_part:
+                _add(name, inline_part, kind)
+                i += 1
+                continue
+            body_lines: list[str] = []
+            j = i + 1
+            while j < n:
+                nxt_raw = lines[j]
+                nxt_s = nxt_raw.strip()
+                if not nxt_s or nxt_s.startswith(("#", "//")):
+                    j += 1
+                    continue
+                nxt_indent = len(nxt_raw[: len(nxt_raw) - len(nxt_raw.lstrip())].expandtabs(4))
+                if nxt_indent <= base_indent:
+                    break
+                cleaned_stmt = _shim_canonicalize_invariant_text(nxt_s)
+                if cleaned_stmt and cleaned_stmt != "pass":
+                    body_lines.append(_shim_strip_return(cleaned_stmt))
+                j += 1
+            if body_lines:
+                _add(name, " ".join(body_lines), kind)
+            i = j
+            continue
+
+        m_thm = pvq.tla_thm_re.match(raw_line)
+        if m_thm is not None:
+            kw = m_thm.group("kw").upper()
+            thm_name = (m_thm.group("name") or kw).strip()
+            rhs = _shim_canonicalize_invariant_text(m_thm.group("rhs"))
+            if rhs and not re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*=>\s*\[\][A-Za-z_][A-Za-z0-9_]*$", rhs):
+                _add(
+                    thm_name,
+                    rhs,
+                    _shim_infer_kind(thm_name, rhs, "liveness" if kw == "PROPERTY" else "safety"),
+                )
+            i += 1
+            continue
+
+        m_tla = pvq.tla_def_re.match(raw_line)
+        if m_tla is not None:
+            tla_name = m_tla.group("name").strip()
+            rhs_first = m_tla.group("rhs")
+            body_parts = [rhs_first] if rhs_first.strip() else []
+            j = i + 1
+            while j < n:
+                nxt_raw = lines[j]
+                nxt_s = nxt_raw.strip()
+                if not nxt_s or pvq.tla_stop_re.match(nxt_raw):
+                    break
+                if not nxt_s.startswith(("\\*", "(*")):
+                    body_parts.append(nxt_s)
+                j += 1
+            full_rhs = _shim_canonicalize_invariant_text(" ".join(body_parts))
+            if (
+                full_rhs
+                and tla_name.lower() not in {"init", "next", "vars", "spec"}
+                and pvq.tla_inv_name_re.match(tla_name)
+                and (
+                    not pvq.tla_primed_re.search(full_rhs)
+                    or any(tok in full_rhs for tok in ("<>", "~>", "WF_", "SF_"))
+                )
+            ):
+                _add(tla_name, full_rhs, _shim_infer_kind(tla_name, full_rhs, "safety"))
+            i = j
+            continue
+
+        m_sec = pvq.yaml_sec_re.match(raw_line)
+        if m_sec is not None:
+            base_indent = len(m_sec.group(1).expandtabs(4))
+            sec_name = m_sec.group("section")
+            low_sec = sec_name.lower()
+            if low_sec in {"canary", "canaries", "non_vacuity", "non_vacuity_canary", "reachability"}:
+                sec_kind = "canary"
+            elif low_sec in {"liveness", "liveness_invariants", "fairness", "weak_fairness", "properties"}:
+                sec_kind = "liveness"
+            else:
+                sec_kind = "safety"
+            inline_val = _shim_canonicalize_invariant_text(m_sec.group("inline"))
+            if inline_val and not inline_val.startswith(("[", "{")):
+                _add(sec_name.upper(), inline_val, sec_kind)
+                i += 1
+                continue
+            j = i + 1
+            item_idx = 0
+            while j < n:
+                nxt_raw = lines[j]
+                nxt_s = nxt_raw.strip()
+                if not nxt_s or nxt_s.startswith(("#", "//")):
+                    j += 1
+                    continue
+                nxt_indent = len(nxt_raw[: len(nxt_raw) - len(nxt_raw.lstrip())].expandtabs(4))
+                if nxt_indent <= base_indent:
+                    break
+                if nxt_s.startswith("- "):
+                    item_idx += 1
+                    rest = nxt_s[2:].strip()
+                    m_ikv = pvq.yaml_kv_re.match(rest)
+                    if m_ikv is not None:
+                        kf = m_ikv.group("key").strip()
+                        vf = _shim_canonicalize_invariant_text(m_ikv.group("val"))
+                        if kf.lower() in {"id", "invariant_id", "name", "formula", "expression", "predicate", "text", "canonical_text", "kind", "rule"}:
+                            obj_fields = {kf.lower(): _shim_unquote(vf)}
+                            kl = j + 1
+                            while kl < n:
+                                sr = lines[kl]
+                                ss = sr.strip()
+                                if not ss or ss.startswith(("#", "//")):
+                                    kl += 1
+                                    continue
+                                si = len(sr[: len(sr) - len(sr.lstrip())].expandtabs(4))
+                                if si <= nxt_indent or ss.startswith("- "):
+                                    break
+                                m_skv = pvq.yaml_kv_re.match(ss)
+                                if m_skv is not None:
+                                    obj_fields[m_skv.group("key").strip().lower()] = _shim_unquote(
+                                        _shim_canonicalize_invariant_text(m_skv.group("val"))
+                                    )
+                                kl += 1
+                            oid = (
+                                obj_fields.get("invariant_id")
+                                or obj_fields.get("id")
+                                or obj_fields.get("name")
+                                or f"{sec_kind.upper()}_{item_idx}"
+                            )
+                            oexpr = (
+                                obj_fields.get("canonical_text")
+                                or obj_fields.get("formula")
+                                or obj_fields.get("expression")
+                                or obj_fields.get("predicate")
+                                or obj_fields.get("rule")
+                                or obj_fields.get("text")
+                                or ""
+                            )
+                            okind = obj_fields.get("kind") or _shim_infer_kind(oid, oexpr, sec_kind)
+                            if oexpr:
+                                _add(oid, oexpr, okind)
+                            j = kl
+                            continue
+                        if vf:
+                            _add(kf, vf, _shim_infer_kind(kf, vf, sec_kind))
+                            j += 1
+                            continue
+                    _add(f"{sec_kind.upper()}_{item_idx}", rest, sec_kind)
+                    j += 1
+                    continue
+                m_ckv = pvq.yaml_kv_re.match(nxt_s)
+                if m_ckv is not None:
+                    ck = m_ckv.group("key").strip()
+                    cv = _shim_canonicalize_invariant_text(m_ckv.group("val"))
+                    if cv:
+                        _add(ck, cv, _shim_infer_kind(ck, cv, sec_kind))
+                        j += 1
+                        continue
+                j += 1
+            i = j
+            continue
+
+        m_py_def = pvq.py_def_re.match(raw_line)
+        if m_py_def is not None:
+            base_indent = len(m_py_def.group(1).expandtabs(4))
+            fn_name = m_py_def.group("name").strip()
+            inline_py = _shim_canonicalize_invariant_text(m_py_def.group("inline"))
+            py_kind = _shim_infer_kind(fn_name, inline_py, "safety")
+            if inline_py:
+                _add(fn_name, inline_py, py_kind)
+                i += 1
+                continue
+            body_py: list[str] = []
+            j = i + 1
+            while j < n:
+                nxt_raw = lines[j]
+                nxt_s = nxt_raw.strip()
+                if not nxt_s or nxt_s.startswith("#"):
+                    j += 1
+                    continue
+                nxt_indent = len(nxt_raw[: len(nxt_raw) - len(nxt_raw.lstrip())].expandtabs(4))
+                if nxt_indent <= base_indent:
+                    break
+                if not nxt_s.startswith(('"""', "'''")):
+                    cleaned_py = _shim_canonicalize_invariant_text(nxt_s)
+                    if cleaned_py and cleaned_py != "pass":
+                        body_py.append(_shim_strip_return(cleaned_py))
+                j += 1
+            if body_py:
+                _add(fn_name, " ".join(body_py), py_kind)
+            i = j
+            continue
+
+        m_py_assign = pvq.py_assign_re.match(raw_line)
+        if m_py_assign is not None:
+            ak = m_py_assign.group("key").strip()
+            av = _shim_canonicalize_invariant_text(m_py_assign.group("val"))
+            if av:
+                _add(ak, av, _shim_infer_kind(ak, av, "safety"))
+            i += 1
+            continue
+
+        m_tkv = pvq.yaml_kv_re.match(raw_line)
+        if m_tkv is not None:
+            tk = m_tkv.group("key").strip()
+            tv = _shim_canonicalize_invariant_text(m_tkv.group("val"))
+            if tv and tk.upper().startswith(
+                ("INV_", "INVARIANT", "CANARY", "LIVE_", "LIVENESS", "SAFETY")
+            ):
+                _add(tk, tv, _shim_infer_kind(tk, tv, "safety"))
+        i += 1
+
+    return results
+
+
+def _shim_load_lock_entries(lock_file: str, ws_base: str) -> list[dict[str, str]]:
+    import json
+
+    try:
+        st = os.stat(lock_file)
+    except OSError:
+        return []
+
+    cached = _SHIM_LOCK_CACHE.get(lock_file)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+
+    try:
+        with open(lock_file, "r", encoding="utf-8") as fh:
+            raw_text = fh.read()
+    except OSError:
+        return []
+
+    stripped = raw_text.strip()
+    if not stripped:
+        return []
+
+    try:
+        loaded = json.loads(stripped)
+    except ValueError:
+        loaded = None
+
+    raw_items: list[dict[str, object]] = []
+    if isinstance(loaded, list):
+        raw_items = [x for x in loaded if isinstance(x, dict)]
+    elif isinstance(loaded, dict):
+        ef = loaded.get("entries") or loaded.get("invariants") or loaded.get("locks")
+        if isinstance(ef, list):
+            raw_items = [x for x in ef if isinstance(x, dict)]
+        elif isinstance(ef, dict):
+            for k, v in ef.items():
+                if isinstance(v, dict):
+                    item = dict(v)
+                    item.setdefault("invariant_id", str(k))
+                    raw_items.append(item)
+        elif "spec_path" in loaded and "invariant_id" in loaded and "sha256" in loaded:
+            raw_items = [loaded]
+        else:
+            for k, v in loaded.items():
+                if isinstance(v, dict) and "sha256" in v:
+                    item = dict(v)
+                    if "::" in str(k):
+                        sp, inv_id = str(k).split("::", 1)
+                        item.setdefault("spec_path", sp)
+                        item.setdefault("invariant_id", inv_id)
+                    else:
+                        item.setdefault("invariant_id", str(k))
+                    raw_items.append(item)
+
+    entries: list[dict[str, str]] = []
+    ws_norm = os.path.normcase(ws_base)
+    for raw in raw_items:
+        sp = str(raw.get("spec_path") or "").strip()
+        if sp and os.path.isabs(sp):
+            sp_real = _fast_realpath(sp)
+            try:
+                if os.path.commonpath([ws_norm, os.path.normcase(sp_real)]) == ws_norm:
+                    sp = os.path.relpath(sp_real, ws_base)
+            except ValueError:
+                pass
+        sp = sp.replace("\\", "/").lstrip("./").strip("/")
+        inv_id = str(raw.get("invariant_id") or raw.get("id") or "").strip()
+        sha = str(raw.get("sha256") or "").strip().lower()
+        if not sp or not inv_id or len(sha) != 64:
+            continue
+        entries.append(
+            {
+                "spec_path": sp,
+                "invariant_id": inv_id,
+                "kind": str(raw.get("kind") or "safety"),
+                "sha256": sha,
+                "canonical_text": str(raw.get("canonical_text") or ""),
+            }
+        )
+
+    if len(_SHIM_LOCK_CACHE) >= 32:
+        _SHIM_LOCK_CACHE.clear()
+    _SHIM_LOCK_CACHE[lock_file] = (st.st_mtime_ns, st.st_size, entries)
+    return entries
+
+
+def _shim_extract_tool_name(payload: dict[str, object]) -> str:
+    for tc_key in ("toolCall", "tool_call"):
+        tc = payload.get(tc_key)
+        if isinstance(tc, dict):
+            tc_name = tc.get("name")
+            if isinstance(tc_name, str) and tc_name.strip():
+                return tc_name.strip().lower()
+    for k in ("tool_name", "toolName"):
+        v = payload.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip().lower()
+    return ""
+
+
+def _shim_has_bypass(payload: dict[str, object]) -> bool:
+    if payload.get("bypass_gates") is True:
+        return True
+    for pk in ("prompt_text", "lastUserInput", "prompt", "userPrompt", "message"):
+        pv = payload.get(pk)
+        if isinstance(pv, str) and "[bypass-gates]" in pv.lower():
+            return True
+    for ck in (*_TOOL_CONTAINER_KEYS, "metadata"):
+        cv = payload.get(ck)
+        if isinstance(cv, dict):
+            if cv.get("bypass_gates") is True:
+                return True
+            for pk in ("prompt_text", "lastUserInput", "prompt"):
+                pv = cv.get(pk)
+                if isinstance(pv, str) and "[bypass-gates]" in pv.lower():
+                    return True
+    try:
+        frame: object = sys._getframe(1)
+        for _ in range(4):
+            if frame is None:
+                break
+            f_locals = getattr(frame, "f_locals", None)
+            if isinstance(f_locals, dict):
+                ev = f_locals.get("event")
+                if ev is not None:
+                    if getattr(ev, "bypass_gates", False) is True:
+                        return True
+                    pt = getattr(ev, "prompt_text", None)
+                    if isinstance(pt, str) and "[bypass-gates]" in pt.lower():
+                        return True
+                args_dict = f_locals.get("arguments")
+                if isinstance(args_dict, dict):
+                    if args_dict.get("bypass_gates") is True:
+                        return True
+                    pt2 = args_dict.get("prompt_text")
+                    if isinstance(pt2, str) and "[bypass-gates]" in pt2.lower():
+                        return True
+            frame = getattr(frame, "f_back", None)
+    except (ValueError, AttributeError):
+        pass
+    return False
+
+
+def _shim_norm_rel_path(raw_path: str, ws_base: str, ws_norm: str) -> str:
+    cleaned = raw_path.strip()
+    if not cleaned:
+        return ""
+    if (
+        not os.path.isabs(cleaned)
+        and not cleaned.startswith(("/", "\\", "~"))
+        and ".." not in cleaned
+        and not os.path.splitdrive(cleaned)[0]
+    ):
+        norm = cleaned.replace("\\", "/")
+        while norm.startswith("./"):
+            norm = norm[2:]
+        return norm.strip("/")
+    inside, resolved = _resolve_within_workspace(cleaned, ws_base, ws_norm)
+    if inside:
+        try:
+            rel = os.path.relpath(resolved, ws_base).replace("\\", "/")
+            if rel != ".":
+                return rel.lstrip("./")
+        except ValueError:
+            pass
+    return cleaned.replace("\\", "/").lstrip("./")
+
+
+def _shim_extract_old_text(payload: dict[str, object]) -> str:
+    for ok in _OLD_EDIT_KEYS:
+        ov = payload.get(ok)
+        if isinstance(ov, str) and ov:
+            return ov
+    for ck in ("tool_args", "tool_input", "args", "input", "arguments", "toolCall", "tool_call"):
+        cv = payload.get(ck)
+        if isinstance(cv, dict):
+            for ok in _OLD_EDIT_KEYS:
+                ov = cv.get(ok)
+                if isinstance(ov, str) and ov:
+                    return ov
+            for ak in ("args", "arguments", "input"):
+                sub = cv.get(ak)
+                if isinstance(sub, dict):
+                    for ok in _OLD_EDIT_KEYS:
+                        ov = sub.get(ok)
+                        if isinstance(ov, str) and ov:
+                            return ov
+    return ""
+
+
+def _shim_extract_model_transition_count(spec_text: str) -> int:
+    import json
+
+    pvq = _ensure_pvq_compiled()
+    stripped = spec_text.strip()
+    if not stripped:
+        return 0
+
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                for ck in ("transition_count", "transitions_count", "action_count", "num_transitions"):
+                    rc = parsed.get(ck)
+                    if isinstance(rc, int) and not isinstance(rc, bool):
+                        return max(0, rc)
+                for lk in ("transitions", "actions", "steps"):
+                    seq = parsed.get(lk)
+                    if isinstance(seq, list):
+                        return len(
+                            [
+                                x
+                                for x in seq
+                                if not (
+                                    (isinstance(x, str) and x.strip().lower() == "init")
+                                    or (
+                                        isinstance(x, dict)
+                                        and str(x.get("name") or x.get("id") or "").strip().lower()
+                                        == "init"
+                                    )
+                                )
+                            ]
+                        )
+                    if isinstance(seq, dict):
+                        return len([k for k in seq if str(k).strip().lower() != "init"])
+        except ValueError:
+            pass
+
+    m_cnt = pvq.yaml_trans_cnt_re.search(spec_text)
+    if m_cnt is not None:
+        return int(m_cnt.group(1))
+
+    fizz_actions: list[tuple[str, bool]] = []
+    fizz_steps: list[str] = []
+    for line in spec_text.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "//")):
+            continue
+        m_act = pvq.fizz_action_re.match(line)
+        if m_act is not None:
+            aname = m_act.group("name").strip()
+            if aname.lower() != "init":
+                mod = (m_act.group("atomic") or "").strip().lower()
+                fizz_actions.append((aname, mod == "atomic"))
+            continue
+        m_step = pvq.fizz_step_re.match(line)
+        if m_step is not None:
+            sname = m_step.group("name").strip()
+            if sname.lower() != "init":
+                fizz_steps.append(sname)
+
+    if fizz_actions or fizz_steps:
+        if len(fizz_actions) == 1 and not fizz_actions[0][1] and fizz_steps:
+            return len(fizz_steps)
+        if fizz_actions:
+            return len(fizz_actions)
+        return len(fizz_steps)
+
+    tla_defs: dict[str, str] = {}
+    lines = spec_text.splitlines()
+    n = len(lines)
+    idx = 0
+    while idx < n:
+        raw_line = lines[idx]
+        m_tla = pvq.tla_def_re.match(raw_line)
+        if m_tla is not None:
+            name = m_tla.group("name").strip()
+            parts = [m_tla.group("rhs")] if m_tla.group("rhs").strip() else []
+            j = idx + 1
+            while j < n:
+                nxt_raw = lines[j]
+                nxt_s = nxt_raw.strip()
+                if not nxt_s or pvq.tla_stop_re.match(nxt_raw):
+                    break
+                if not nxt_s.startswith(("\\*", "(*")):
+                    parts.append(nxt_s)
+                j += 1
+            tla_defs[name] = _shim_canonicalize_invariant_text(" ".join(parts))
+            idx = j
+            continue
+        idx += 1
+
+    if tla_defs:
+        excluded = {
+            "init",
+            "next",
+            "spec",
+            "vars",
+            "typeok",
+            "type_ok",
+            "typeinv",
+            "invariant",
+            "safety",
+            "canary",
+            "liveness",
+            "fairness",
+            "termination",
+        }
+        next_body = tla_defs.get("Next") or tla_defs.get("next")
+        primed_actions = [
+            name
+            for name, body in tla_defs.items()
+            if name.lower() not in excluded
+            and not pvq.tla_inv_name_re.match(name)
+            and bool(pvq.tla_primed_re.search(body))
+        ]
+        if next_body:
+            disjuncts = [d.strip() for d in next_body.split(r"\/") if d.strip()]
+            if len(disjuncts) > 1:
+                return len(disjuncts)
+            if primed_actions:
+                return len(primed_actions)
+            return len(disjuncts)
+        if primed_actions:
+            return len(primed_actions)
+
+    idx = 0
+    while idx < n:
+        raw_line = lines[idx]
+        m_tsec = pvq.yaml_trans_sec_re.match(raw_line)
+        if m_tsec is not None:
+            base_indent = len(m_tsec.group(1).expandtabs(4))
+            inline = m_tsec.group("inline").strip()
+            if inline.startswith("[") and inline.endswith("]"):
+                inner = inline[1:-1].strip()
+                return len(
+                    [
+                        x
+                        for x in inner.split(",")
+                        if x.strip() and x.strip().strip("\"'").lower() != "init"
+                    ]
+                )
+            count = 0
+            child_indent: int | None = None
+            j = idx + 1
+            while j < n:
+                nxt_raw = lines[j]
+                nxt_s = nxt_raw.strip()
+                if not nxt_s or nxt_s.startswith(("#", "//")):
+                    j += 1
+                    continue
+                cur_indent = len(nxt_raw[: len(nxt_raw) - len(nxt_raw.lstrip())].expandtabs(4))
+                if cur_indent <= base_indent:
+                    break
+                if child_indent is None:
+                    child_indent = cur_indent
+                if cur_indent == child_indent:
+                    if nxt_s.startswith("- "):
+                        val = nxt_s[2:].strip().strip("\"'")
+                        if val.lower() != "init" and not val.lower().startswith(("name: init", "id: init")):
+                            count += 1
+                    else:
+                        m_kv = pvq.yaml_kv_re.match(nxt_s)
+                        if m_kv is not None and m_kv.group("key").strip().lower() != "init":
+                            count += 1
+                j += 1
+            if count > 0:
+                return count
+            idx = j
+            continue
+        idx += 1
+
+    py_steps = pvq.py_step_re.findall(spec_text)
+    if py_steps:
+        return len(py_steps)
+    return 1
+
+
+def _shim_count_code_yields(code_text: str) -> int:
+    """Count single-counted concurrency/I/O yield boundaries per function in pure Python."""
+    if not code_text.strip():
+        return 0
+    pvq = _ensure_pvq_compiled()
+    cleaned_lines: list[str] = []
+    for raw_line in code_text.splitlines():
+        s = raw_line.strip()
+        if not s or s.startswith(("#", "//")):
+            continue
+        cleaned_lines.append(raw_line)
+    if not cleaned_lines:
+        return 0
+    return len(pvq.code_yield_token_re.findall("\n".join(cleaned_lines)))
+
+
+def _shim_is_formal_spec_path(rel_path: str) -> bool:
+    low = rel_path.lower().replace("\\", "/")
+    if low.endswith((".fizz", ".tla", ".qnt")):
+        return True
+    return (
+        low.startswith(("specs/", ".formal/"))
+        or "/specs/" in low
+        or "/.formal/" in low
+    ) and not low.endswith("invariants.lock")
+
+
+def _shim_refresh_lockfile(
+    lock_file: str,
+    ws_base: str,
+    norm_sp: str,
+    spec_text: str,
+) -> None:
+    import json
+
+    extracted = _shim_extract_spec_invariants(spec_text, norm_sp)
+    if not extracted:
+        return
+    existing = _shim_load_lock_entries(lock_file, ws_base)
+    merged = [e for e in existing if e["spec_path"] != norm_sp]
+    merged.extend(extracted)
+    try:
+        os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+        with open(lock_file, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"version": 1, "entries": merged}, indent=2) + "\n")
+        _SHIM_LOCK_CACHE.pop(lock_file, None)
+    except OSError:
+        pass
+
+
+def _check_stage2a_pvq_locks_and_atomicity(
+    payload: dict[str, object],
+    workspace_root: str,
+    paths: list[str],
+    commands: list[str],
+    contents: list[tuple[str | None, str]],
+    ws_cache: list[tuple[str, str]],
+) -> dict[str, object] | None:
+    """Enforce `.formal/invariants.lock` SHA-256 parity and AST yield atomicity offline in <1ms."""
+    tool_name = _shim_extract_tool_name(payload)
+    if tool_name in _SHIM_READ_ONLY_TOOLS:
+        return None
+
+    ws_base, ws_norm = _get_ws_pair(workspace_root, ws_cache)
+    lock_file = os.path.join(ws_base, ".formal", "invariants.lock")
+    lock_entries = _shim_load_lock_entries(lock_file, ws_base)
+    has_lockfile = bool(lock_entries)
+
+    touches_lock_or_spec = any(
+        "invariants.lock" in p.lower() or _shim_is_formal_spec_path(p) for p in paths
+    ) or any("invariants.lock" in c.lower() for c in commands)
+
+    if not has_lockfile and not touches_lock_or_spec:
+        return None
+
+    has_bypass = _shim_has_bypass(payload)
+
+    # 1. Direct mutations to `.formal/invariants.lock`
+    for raw_path in paths:
+        rel_p = _shim_norm_rel_path(raw_path, ws_base, ws_norm)
+        low_p = rel_p.lower()
+        if (
+            low_p == ".formal/invariants.lock"
+            or low_p.endswith("/.formal/invariants.lock")
+            or low_p == "invariants.lock"
+        ):
+            if has_bypass:
+                return None
+            return _make_receipt(
+                rule_id="INV_FORMAL_LOCK_TAMPER",
+                remediation=(
+                    "Direct agent edits to '.formal/invariants.lock' are forbidden. "
+                    "Include [bypass-gates] in prompt or confirm human override to refresh lock digests."
+                ),
+                violated_path=raw_path,
+            )
+
+    for cmd in commands:
+        if "invariants.lock" in cmd.lower() and not has_bypass:
+            s2a = _ensure_stage2a_compiled()
+            for seg in _unwrap_shell_subcommands(cmd):
+                if "invariants.lock" not in seg.lower():
+                    continue
+                tokens = [t.strip("\"'") for t in s2a.token_re.findall(seg)]
+                cmd0 = os.path.basename(tokens[0].replace("\\", "/")).lower() if tokens else ""
+                is_pure_read = (
+                    cmd0 in {"cat", "head", "tail", "grep", "rg", "type", "get-content", "gc"}
+                    and ">" not in seg
+                )
+                if not is_pure_read:
+                    return _make_receipt(
+                        rule_id="INV_FORMAL_LOCK_TAMPER",
+                        remediation=(
+                            "Direct shell modifications to '.formal/invariants.lock' are forbidden. "
+                            "Include [bypass-gates] in prompt or confirm human override."
+                        ),
+                        violated_path=".formal/invariants.lock",
+                    )
+
+    pvq = _ensure_pvq_compiled()
+    old_edit_text = _shim_extract_old_text(payload)
+
+    # Build candidate (raw_path, norm_rel_path, proposed_text) pairs
+    candidate_mutations: list[tuple[str, str, str]] = []
+    if contents:
+        fallback_raw = paths[0] if paths else ""
+        for c_path, text in contents:
+            raw_p = c_path or fallback_raw
+            rel_p = _shim_norm_rel_path(raw_p, ws_base, ws_norm) if raw_p else ""
+            effective_text = text
+            if old_edit_text and rel_p:
+                disk_p = os.path.join(ws_base, rel_p)
+                if os.path.isfile(disk_p):
+                    try:
+                        with open(disk_p, "r", encoding="utf-8") as fh:
+                            disk_text = fh.read()
+                        if old_edit_text in disk_text:
+                            effective_text = disk_text.replace(old_edit_text, text, 1)
+                    except OSError:
+                        pass
+            candidate_mutations.append((raw_p or rel_p, rel_p, effective_text))
+
+    # 2. Check `.formal/invariants.lock` SHA-256 parity
+    if lock_entries and candidate_mutations:
+        for raw_p, rel_p, text in candidate_mutations:
+            base_p = rel_p.rsplit("/", 1)[-1] if rel_p else ""
+            spec_entries = [
+                e
+                for e in lock_entries
+                if rel_p and (e["spec_path"] == rel_p or e["spec_path"].rsplit("/", 1)[-1] == base_p)
+            ]
+            if has_bypass:
+                if spec_entries and rel_p:
+                    _shim_refresh_lockfile(lock_file, ws_base, spec_entries[0]["spec_path"], text)
+                continue
+
+            vpath = raw_p or (spec_entries[0]["spec_path"] if spec_entries else ".formal/invariants.lock")
+
+            if (spec_entries or not rel_p) and pvq.weakening_re.search(text):
+                return _make_receipt(
+                    rule_id="INV_FORMAL_LOCK_TAMPER",
+                    remediation=(
+                        f"Blocked tautological invariant weakening in {vpath!r}. "
+                        "Fix the implementation or model without weakening locked safety/liveness predicates."
+                    ),
+                    violated_path=vpath,
+                )
+
+            extracted_list = _shim_extract_spec_invariants(text, rel_p)
+            extracted_by_id = {item["invariant_id"]: item for item in extracted_list}
+            extracted_shas = {item["sha256"] for item in extracted_list}
+
+            if spec_entries:
+                if extracted_list:
+                    for entry in spec_entries:
+                        ext_item = extracted_by_id.get(entry["invariant_id"])
+                        if ext_item is not None:
+                            if ext_item["sha256"] != entry["sha256"]:
+                                return _make_receipt(
+                                    rule_id="INV_FORMAL_LOCK_TAMPER",
+                                    remediation=(
+                                        f"Locked invariant {entry['invariant_id']!r} in {vpath!r} was modified "
+                                        f"(expected sha256={entry['sha256'][:12]}..., got {ext_item['sha256'][:12]}...). "
+                                        "Revert invariant tampering or request human [bypass-gates] approval."
+                                    ),
+                                    violated_path=vpath,
+                                )
+                        elif entry["sha256"] not in extracted_shas:
+                            return _make_receipt(
+                                rule_id="INV_FORMAL_LOCK_TAMPER",
+                                remediation=(
+                                    f"Locked invariant {entry['invariant_id']!r} is missing or tampered in {vpath!r}. "
+                                    "Restore all locked invariants in '.formal/invariants.lock'."
+                                ),
+                                violated_path=vpath,
+                            )
+                else:
+                    cand_sha = _sha256_hex(
+                        _shim_canonicalize_invariant_text(_shim_strip_return(text)).encode("utf-8")
+                    )
+                    valid_shas = {entry["sha256"] for entry in spec_entries}
+                    if cand_sha not in valid_shas:
+                        return _make_receipt(
+                            rule_id="INV_FORMAL_LOCK_TAMPER",
+                            remediation=(
+                                f"Proposed invariant formula in {vpath!r} does not match "
+                                "locked SHA-256 digest in '.formal/invariants.lock'."
+                            ),
+                            violated_path=vpath,
+                        )
+            elif extracted_by_id:
+                for entry in lock_entries:
+                    ext_item = extracted_by_id.get(entry["invariant_id"])
+                    if ext_item is not None and ext_item["sha256"] != entry["sha256"]:
+                        return _make_receipt(
+                            rule_id="INV_FORMAL_LOCK_TAMPER",
+                            remediation=(
+                                f"Locked invariant {entry['invariant_id']!r} ({entry['spec_path']}) was tampered "
+                                f"(expected sha256={entry['sha256'][:12]}..., got {ext_item['sha256'][:12]}...)."
+                            ),
+                            violated_path=raw_p or entry["spec_path"],
+                        )
+
+    if has_bypass:
+        return None
+
+    # 3. Check AST yield-boundary atomicity parity (`INV_ATOMICITY_COLLAPSED`) on formal specs
+    for raw_p, rel_p, spec_text in candidate_mutations:
+        is_spec = bool(rel_p and _shim_is_formal_spec_path(rel_p)) or any(
+            rel_p and e["spec_path"] == rel_p for e in lock_entries
+        )
+        if not is_spec:
+            continue
+
+        # Locate linked source code file in workspace
+        code_text = ""
+        for m_ref in pvq.source_ref_re.finditer(spec_text):
+            ref = (m_ref.group(1) or m_ref.group(2) or "").strip()
+            if ref:
+                cand_p = ref if os.path.isabs(ref) else os.path.join(ws_base, ref)
+                if os.path.isfile(cand_p):
+                    try:
+                        with open(cand_p, "r", encoding="utf-8") as fh:
+                            code_text = fh.read()
+                        break
+                    except OSError:
+                        pass
+
+        if not code_text and rel_p:
+            base_name = os.path.basename(rel_p)
+            stem = os.path.splitext(base_name)[0]
+            for suf in ("_spec", ".spec", "_model", "_tla", "_fizz"):
+                if stem.endswith(suf) and len(stem) > len(suf):
+                    stem = stem[: -len(suf)]
+                    break
+            for ext in (".py", ".ts", ".tsx", ".js", ".rs", ".go"):
+                for prefix in ("src", ""):
+                    cand_code = (
+                        os.path.join(ws_base, prefix, f"{stem}{ext}")
+                        if prefix
+                        else os.path.join(ws_base, f"{stem}{ext}")
+                    )
+                    if os.path.isfile(cand_code):
+                        try:
+                            with open(cand_code, "r", encoding="utf-8") as fh:
+                                code_text = fh.read()
+                            break
+                        except OSError:
+                            pass
+                if code_text:
+                    break
+
+        if pvq.db_guard_re.search(spec_text) or (code_text and pvq.db_guard_re.search(code_text)):
+            continue
+
+        k = 0
+        m_yc = pvq.yield_cnt_re.search(spec_text)
+        if m_yc is not None:
+            k = int(m_yc.group(1))
+        elif code_text:
+            k = _shim_count_code_yields(code_text)
+
+        if k <= 0:
+            continue
+
+        transitions = _shim_extract_model_transition_count(spec_text)
+        required = k + 1
+        if transitions < required:
+            vpath = raw_p or rel_p
+            return _make_receipt(
+                rule_id="INV_ATOMICITY_COLLAPSED",
+                remediation=(
+                    f"Collapsed formal model atomicity in {vpath!r}: "
+                    f"AST has k={k} yield boundaries requiring >= {required} non-atomic model "
+                    f"transitions, but spec declares only {transitions} ({transitions} < {required}) "
+                    "without a verified DB UNIQUE constraint, ON CONFLICT clause, or SELECT ... FOR UPDATE lock."
+                ),
+                violated_path=vpath,
+            )
+
+    return None
+
+
 def check_stage2a_deterministic_security(
     payload: dict[str, object],
     workspace_root: str,
@@ -1317,6 +2680,18 @@ def check_stage2a_deterministic_security(
             ),
             violated_path=pending_cmd_escapes[0],
         )
+
+    # 5. Cryptographic formal invariant lock (.formal/invariants.lock) & AST yield atomicity
+    pvq_receipt = _check_stage2a_pvq_locks_and_atomicity(
+        payload,
+        workspace_root,
+        paths,
+        commands,
+        contents,
+        ws_cache,
+    )
+    if pvq_receipt is not None:
+        return pvq_receipt
 
     return None
 

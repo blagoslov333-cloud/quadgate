@@ -60,6 +60,64 @@ class HeadCategory(StrEnum):
     CANDIDATE = "candidate"
 
 
+class QuestionType(StrEnum):
+    """Supported Gemini Decision 1 question schemas."""
+
+    NOUL = "noul"
+    CHOICE = "choice"
+    SCORE = "score"
+
+
+class SolverBackend(StrEnum):
+    """Supported synchronous and asynchronous formal verification backends."""
+
+    Z3 = "z3"
+    FIZZBEE = "fizzbee"
+    FAST_CHECK = "fast_check"
+    HYPOTHESIS = "hypothesis"
+    TLC = "tlc"
+    QUINT = "quint"
+    KANI = "kani"
+    LEAN4 = "lean4"
+    PYTHON_BFS = "python_bfs"
+
+
+class VerificationTier(StrEnum):
+    """Execution budget tier for PVQ formal verification runs."""
+
+    SYNC_TIER1 = "sync_tier1"
+    ASYNC_TIER2 = "async_tier2"
+
+
+class VerificationStatus(StrEnum):
+    """Lifecycle status of a PVQ verification receipt."""
+
+    QUEUED = "queued"
+    PROVISIONAL_PASS = "provisional_pass"
+    SEALED = "sealed"
+    FAILED = "failed"
+    ERROR = "error"
+
+
+class CounterexampleRootCause(StrEnum):
+    """Decision 1 counterexample triage classifications."""
+
+    SYNTAX_OR_TYPE_ERR = "SYNTAX_OR_TYPE_ERR"
+    MODEL_FIDELITY_BUG = "MODEL_FIDELITY_BUG"
+    REAL_CODE_BUG = "REAL_CODE_BUG"
+    VACUOUS_DEADLOCK = "VACUOUS_DEADLOCK"
+    STATE_EXPLOSION = "STATE_EXPLOSION"
+
+
+class DriftClass(StrEnum):
+    """AST and specification maintenance drift categories."""
+
+    COSMETIC = "cosmetic"
+    LOCAL_REFACTOR = "local_refactor"
+    SEMANTIC_CHANGE = "semantic_change"
+    INVARIANT_BREAKING = "invariant_breaking"
+
+
 class ViolationReceipt(BaseModel):
     """Actionable receipt returned when Gate 2 blocks a mutation or command."""
 
@@ -154,7 +212,38 @@ class ClassifierHead(BaseModel):
     candidate_text: str = Field(min_length=1)
     category: HeadCategory = HeadCategory.CANDIDATE
     slot_index: int | None = Field(default=None, ge=1, le=1000)
+    question_type: QuestionType = QuestionType.NOUL
+    criteria: dict[str, str] | list[str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_question_criteria(self) -> ClassifierHead:
+        if self.question_type == QuestionType.NOUL:
+            if self.criteria is not None:
+                raise ValueError("ClassifierHead with question_type='noul' requires criteria=None.")
+        elif self.question_type == QuestionType.CHOICE:
+            if not isinstance(self.criteria, dict):
+                raise ValueError(
+                    "ClassifierHead with question_type='choice' requires criteria as dict[str, str]."
+                )
+            if not 2 <= len(self.criteria) <= 255:
+                raise ValueError("choice criteria must contain between 2 and 255 options.")
+            for key, val in self.criteria.items():
+                if not isinstance(key, str) or not key.strip():
+                    raise ValueError("choice criteria keys must be non-empty strings.")
+                if not isinstance(val, str) or not val.strip():
+                    raise ValueError("choice criteria values must be non-empty strings.")
+        elif self.question_type == QuestionType.SCORE:
+            if not isinstance(self.criteria, list):
+                raise ValueError(
+                    "ClassifierHead with question_type='score' requires criteria as list[str]."
+                )
+            if not 2 <= len(self.criteria) <= 255:
+                raise ValueError("score criteria must contain between 2 and 255 ordered levels.")
+            for item in self.criteria:
+                if not isinstance(item, str) or not item.strip():
+                    raise ValueError("score criteria levels must be non-empty strings.")
+        return self
 
 
 class ClassifierRequest(BaseModel):
@@ -188,6 +277,10 @@ class ClassifierResponse(BaseModel):
     head_ids: list[str] = Field(default_factory=list)
     raw_scores: dict[str, float]
     calibrated_probabilities: dict[str, float]
+    confidence: dict[str, float] = Field(default_factory=dict)
+    choices: dict[str, str] = Field(default_factory=dict)
+    choice_probabilities: dict[str, dict[str, float]] = Field(default_factory=dict)
+    legends: dict[str, dict[str, str]] = Field(default_factory=dict)
     driver_latency_ms: float = Field(ge=0.0)
     is_calibrated: bool = False
     tokens_used: int = Field(default=0, ge=0)
@@ -209,6 +302,26 @@ class ClassifierResponse(BaseModel):
                 raise ValueError(
                     f"calibrated_probabilities[{head_id!r}]={prob} must lie in [0.0, 1.0]."
                 )
+        for field_name, mapping in (
+            ("confidence", self.confidence),
+            ("choices", self.choices),
+            ("choice_probabilities", self.choice_probabilities),
+            ("legends", self.legends),
+        ):
+            if not set(mapping.keys()).issubset(expected):
+                raise ValueError(f"{field_name} keys must be a subset of head_ids.")
+        for head_id, conf in self.confidence.items():
+            if not 0.0 <= conf <= 1.0:
+                raise ValueError(
+                    f"confidence[{head_id!r}]={conf} must lie in [0.0, 1.0]."
+                )
+        for head_id, dist in self.choice_probabilities.items():
+            for opt_key, prob in dist.items():
+                if not 0.0 <= prob <= 1.0:
+                    raise ValueError(
+                        f"choice_probabilities[{head_id!r}][{opt_key!r}]={prob} "
+                        "must lie in [0.0, 1.0]."
+                    )
         return self
 
 
@@ -227,6 +340,9 @@ class IndexedGist(BaseModel):
     fan_in_count: int = Field(default=0, ge=0)
     mtime_ns: int = Field(default=0, ge=0)
     is_private_tier1: bool = False
+    function_hashes: dict[str, str] = Field(default_factory=dict)
+    yield_boundary_count: dict[str, int] = Field(default_factory=dict)
+    yield_sites: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 
 
 class ContextUnitSpec(BaseModel):
@@ -260,6 +376,10 @@ class TruthOracleSpec(BaseModel):
     commands_by_extension: dict[str, list[str]] = Field(default_factory=dict)
     checks: list[str] = Field(default_factory=list)
     check_clause_completeness: bool = True
+    pvq_enabled: bool = False
+    pvq_sync_budget_ms: int = Field(default=500, ge=50, le=5000)
+    pvq_async_enabled: bool = True
+    require_spec_audit_card: bool = False
 
 
 class CartridgeSpec(BaseModel):
@@ -275,21 +395,116 @@ class CartridgeSpec(BaseModel):
     truth_oracle: TruthOracleSpec
 
 
+class TriadCheckResult(BaseModel):
+    """Mandatory Triad (Safety + Non-Vacuity Canary + Weak-Fairness Liveness) result."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spec_id: str = Field(min_length=1)
+    safety_passed: bool
+    non_vacuity_passed: bool
+    liveness_passed: bool
+    states_explored: int = Field(default=0, ge=0)
+    latency_ms: float = Field(default=0.0, ge=0.0)
+    counterexample_trace: list[dict[str, Any]] = Field(default_factory=list)
+    failure_reason: str | None = None
+    state_graph: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def all_passed(self) -> bool:
+        """Return True iff safety, non-vacuity canary, and liveness all passed."""
+        return self.safety_passed and self.non_vacuity_passed and self.liveness_passed
+
+
+class InvariantLockEntry(BaseModel):
+    """Cryptographic SHA-256 invariant lock entry stored in .formal/invariants.lock."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    spec_path: str = Field(min_length=1)
+    invariant_id: str = Field(min_length=1)
+    kind: Literal["safety", "canary", "liveness"] = "safety"
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    canonical_text: str = ""
+    updated_at_iso: str | None = None
+
+
+class VerificationReceipt(BaseModel):
+    """Sealed or provisional formal verification receipt stored by the QuadGate daemon."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    receipt_id: str = Field(min_length=1)
+    workspace_hash: str = Field(min_length=1)
+    fn_name: str = Field(min_length=1)
+    fn_ast_hash: str = Field(min_length=1)
+    commit_sha: str = ""
+    solver: SolverBackend
+    tier: VerificationTier
+    status: VerificationStatus
+    triad: TriadCheckResult | None = None
+    latency_ms: float = Field(default=0.0, ge=0.0)
+    seed: int | None = None
+    receipt_sha256: str = ""
+    branch_dirty: bool = False
+    error: str | None = None
+    created_at_iso: str | None = None
+
+
+class SpecAuditCard(BaseModel):
+    """Compact 3-line human review card emitted into SPEC_AUDIT.md."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    module_name: str = Field(min_length=1)
+    fn_name: str = Field(min_length=1)
+    fn_ast_hash: str = Field(min_length=1)
+    lock_status: str = Field(min_length=1)
+    proven_law: str = Field(min_length=1)
+    assumed_preconditions: str = Field(min_length=1)
+    out_of_scope_and_receipt: str = Field(min_length=1)
+    states_checked: int = Field(default=0, ge=0)
+    external_vendor_assumptions: list[str] = Field(default_factory=list)
+
+
+def deterministic_domination_allows(
+    oracle_passed: bool,
+    classifier_accept_prob: float = 1.0,
+    *,
+    min_accept_prob: float = 0.0,
+) -> bool:
+    """Enforce the Deterministic Domination Axiom: P(Accept | Oracle Fails) == 0."""
+    if not oracle_passed:
+        return False
+    return float(classifier_accept_prob) >= float(min_accept_prob)
+
+
 __all__ = [
     "CartridgeSpec",
     "ClassifierHead",
     "ClassifierRequest",
     "ClassifierResponse",
     "ContextUnitSpec",
+    "CounterexampleRootCause",
+    "DriftClass",
     "GateEvent",
     "GateType",
     "GateVerdict",
     "HarnessType",
     "HeadCategory",
     "IndexedGist",
+    "InvariantLockEntry",
     "InvariantSpec",
     "ModelTier",
+    "QuestionType",
+    "SolverBackend",
+    "SpecAuditCard",
+    "TriadCheckResult",
     "TruthOracleSpec",
     "VerdictAction",
+    "VerificationReceipt",
+    "VerificationStatus",
+    "VerificationTier",
     "ViolationReceipt",
+    "deterministic_domination_allows",
 ]

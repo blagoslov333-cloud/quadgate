@@ -20,14 +20,27 @@ from quadgate.contracts import (
     ClassifierHead,
     ClassifierRequest,
     ClassifierResponse,
+    CounterexampleRootCause,
+    DriftClass,
     GateEvent,
     GateType,
     GateVerdict,
     HarnessType,
     HeadCategory,
+    IndexedGist,
+    InvariantLockEntry,
     ModelTier,
+    QuestionType,
+    SolverBackend,
+    SpecAuditCard,
+    TriadCheckResult,
+    TruthOracleSpec,
     VerdictAction,
+    VerificationReceipt,
+    VerificationStatus,
+    VerificationTier,
     ViolationReceipt,
+    deterministic_domination_allows,
 )
 from quadgate.drivers.base import (
     CalibrationMethod,
@@ -393,9 +406,360 @@ def test_all_repository_modules_import_cleanly() -> None:
             discovered.append(mod_name)
             importlib.import_module(mod_name)
     assert "quadgate.contracts" in discovered
+    assert "quadgate.pvq" in discovered
     assert "quadgate.drivers.base" in discovered
     assert "quadgate.shim" in discovered
     assert "benchmarks.runner" in discovered
+
+
+def test_pvq_enums_and_package_reexports() -> None:
+    from quadgate import pvq
+
+    assert [q.value for q in QuestionType] == ["noul", "choice", "score"]
+    assert [s.value for s in SolverBackend] == [
+        "z3",
+        "fizzbee",
+        "fast_check",
+        "hypothesis",
+        "tlc",
+        "quint",
+        "kani",
+        "lean4",
+        "python_bfs",
+    ]
+    assert [t.value for t in VerificationTier] == ["sync_tier1", "async_tier2"]
+    assert [st.value for st in VerificationStatus] == [
+        "queued",
+        "provisional_pass",
+        "sealed",
+        "failed",
+        "error",
+    ]
+    assert [rc.value for rc in CounterexampleRootCause] == [
+        "SYNTAX_OR_TYPE_ERR",
+        "MODEL_FIDELITY_BUG",
+        "REAL_CODE_BUG",
+        "VACUOUS_DEADLOCK",
+        "STATE_EXPLOSION",
+    ]
+    assert [dc.value for dc in DriftClass] == [
+        "cosmetic",
+        "local_refactor",
+        "semantic_change",
+        "invariant_breaking",
+    ]
+    expected_exports = {
+        "CounterexampleRootCause",
+        "DriftClass",
+        "InvariantLockEntry",
+        "QuestionType",
+        "SolverBackend",
+        "SpecAuditCard",
+        "TriadCheckResult",
+        "VerificationReceipt",
+        "VerificationStatus",
+        "VerificationTier",
+        "deterministic_domination_allows",
+    }
+    assert set(pvq.__all__) == expected_exports
+    for sym in expected_exports:
+        assert getattr(pvq, sym) is not None
+
+
+def test_classifier_head_question_type_and_criteria_validation() -> None:
+    noul_head = ClassifierHead(head_id="n1", candidate_text="Does code leak secrets?")
+    assert noul_head.question_type == QuestionType.NOUL
+    assert noul_head.criteria is None
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="n_bad",
+            candidate_text="bad noul",
+            question_type=QuestionType.NOUL,
+            criteria=["0: no", "1: yes"],
+        )
+
+    choice_head = ClassifierHead(
+        head_id="c1",
+        candidate_text="Select optimal solver backend",
+        question_type=QuestionType.CHOICE,
+        criteria={"z3": "Arithmetic SMT", "fizzbee": "Bounded model checker"},
+    )
+    assert choice_head.question_type == QuestionType.CHOICE
+    assert isinstance(choice_head.criteria, dict)
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="c_list",
+            candidate_text="choice rejects list",
+            question_type=QuestionType.CHOICE,
+            criteria=["z3", "fizzbee"],
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="c_too_few",
+            candidate_text="choice requires >=2 keys",
+            question_type=QuestionType.CHOICE,
+            criteria={"z3": "only one"},
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="c_too_many",
+            candidate_text="choice requires <=255 keys",
+            question_type=QuestionType.CHOICE,
+            criteria={f"k{i}": "desc" for i in range(256)},
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="c_empty_val",
+            candidate_text="choice rejects blank value",
+            question_type=QuestionType.CHOICE,
+            criteria={"a": "valid", "b": "   "},
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="c_empty_key",
+            candidate_text="choice rejects blank key",
+            question_type=QuestionType.CHOICE,
+            criteria={"": "valid", "b": "valid"},
+        )
+
+    score_head = ClassifierHead(
+        head_id="s1",
+        candidate_text="Rate concurrency hazard severity",
+        question_type=QuestionType.SCORE,
+        criteria=["0: pure synchronous", "1: bounded async", "2: distributed TOCTOU"],
+    )
+    assert score_head.question_type == QuestionType.SCORE
+    assert isinstance(score_head.criteria, list)
+
+    # Strictly reject dict for score.criteria (Decision 1 HTTP 400 prevention)
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="s_dict_rejected",
+            candidate_text="score strictly rejects dict",
+            question_type=QuestionType.SCORE,
+            criteria={"0": "low", "1": "high"},
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="s_too_few",
+            candidate_text="score requires >=2 levels",
+            question_type=QuestionType.SCORE,
+            criteria=["0: single level"],
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="s_too_many",
+            candidate_text="score requires <=255 levels",
+            question_type=QuestionType.SCORE,
+            criteria=[f"{i}: level" for i in range(256)],
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierHead(
+            head_id="s_blank",
+            candidate_text="score rejects blank string",
+            question_type=QuestionType.SCORE,
+            criteria=["0: low", "  "],
+        )
+
+
+def test_classifier_response_pvq_extensions_and_bounds() -> None:
+    resp = ClassifierResponse(
+        driver_id="decision1",
+        head_ids=["h_noul", "h_choice", "h_score"],
+        raw_scores={"h_noul": 0.9, "h_choice": 1.0, "h_score": 1.6},
+        calibrated_probabilities={"h_noul": 0.9, "h_choice": 0.85, "h_score": 0.8},
+        confidence={"h_noul": 0.94, "h_choice": 0.88, "h_score": 0.91},
+        choices={"h_choice": "fizzbee"},
+        choice_probabilities={
+            "h_choice": {"z3": 0.15, "fizzbee": 0.85},
+            "h_score": {"0": 0.1, "1": 0.2, "2": 0.7},
+        },
+        legends={"h_score": {"0": "low", "1": "mid", "2": "high"}},
+        driver_latency_ms=112.4,
+        is_calibrated=True,
+    )
+    assert resp.choices["h_choice"] == "fizzbee"
+    assert resp.confidence["h_noul"] == pytest.approx(0.94)
+    assert resp.legends["h_score"]["2"] == "high"
+
+    # Unknown head_id in confidence / choices / choice_probabilities / legends
+    with pytest.raises(ValidationError):
+        ClassifierResponse(
+            driver_id="decision1",
+            head_ids=["h1"],
+            raw_scores={"h1": 0.5},
+            calibrated_probabilities={"h1": 0.5},
+            confidence={"unknown": 0.5},
+            driver_latency_ms=1.0,
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierResponse(
+            driver_id="decision1",
+            head_ids=["h1"],
+            raw_scores={"h1": 0.5},
+            calibrated_probabilities={"h1": 0.5},
+            choices={"unknown": "opt"},
+            driver_latency_ms=1.0,
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierResponse(
+            driver_id="decision1",
+            head_ids=["h1"],
+            raw_scores={"h1": 0.5},
+            calibrated_probabilities={"h1": 0.5},
+            choice_probabilities={"unknown": {"a": 0.5}},
+            driver_latency_ms=1.0,
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierResponse(
+            driver_id="decision1",
+            head_ids=["h1"],
+            raw_scores={"h1": 0.5},
+            calibrated_probabilities={"h1": 0.5},
+            legends={"unknown": {"0": "a"}},
+            driver_latency_ms=1.0,
+        )
+
+    # Out-of-bounds confidence and choice_probabilities
+    with pytest.raises(ValidationError):
+        ClassifierResponse(
+            driver_id="decision1",
+            head_ids=["h1"],
+            raw_scores={"h1": 0.5},
+            calibrated_probabilities={"h1": 0.5},
+            confidence={"h1": 1.05},
+            driver_latency_ms=1.0,
+        )
+
+    with pytest.raises(ValidationError):
+        ClassifierResponse(
+            driver_id="decision1",
+            head_ids=["h1"],
+            raw_scores={"h1": 0.5},
+            calibrated_probabilities={"h1": 0.5},
+            choice_probabilities={"h1": {"a": -0.01, "b": 1.0}},
+            driver_latency_ms=1.0,
+        )
+
+
+def test_indexed_gist_and_truth_oracle_pvq_fields() -> None:
+    gist = IndexedGist(
+        workspace_hash="ws123",
+        rel_path="src/ledger.py",
+        content_hash="abc123",
+        language="python",
+        semantic_gist="transfer(amount)",
+        function_hashes={"transfer": "b2b_deadbeef"},
+        yield_boundary_count={"transfer": 2},
+        yield_sites={"transfer": [{"kind": "await", "line": 14}, {"kind": "await", "line": 19}]},
+    )
+    assert gist.function_hashes["transfer"] == "b2b_deadbeef"
+    assert gist.yield_boundary_count["transfer"] == 2
+    assert len(gist.yield_sites["transfer"]) == 2
+
+    oracle = TruthOracleSpec(
+        pvq_enabled=True,
+        pvq_sync_budget_ms=450,
+        pvq_async_enabled=False,
+        require_spec_audit_card=True,
+    )
+    assert oracle.pvq_enabled is True
+    assert oracle.pvq_sync_budget_ms == 450
+    assert oracle.pvq_async_enabled is False
+    assert oracle.require_spec_audit_card is True
+
+    with pytest.raises(ValidationError):
+        TruthOracleSpec(pvq_sync_budget_ms=10)
+
+    with pytest.raises(ValidationError):
+        TruthOracleSpec(pvq_sync_budget_ms=6000)
+
+
+def test_triad_lock_receipt_audit_card_and_deterministic_domination() -> None:
+    triad_ok = TriadCheckResult(
+        spec_id="ledger_transfer",
+        safety_passed=True,
+        non_vacuity_passed=True,
+        liveness_passed=True,
+        states_explored=142,
+        latency_ms=18.5,
+    )
+    assert triad_ok.all_passed is True
+
+    triad_vacuous = TriadCheckResult(
+        spec_id="ledger_transfer",
+        safety_passed=True,
+        non_vacuity_passed=False,
+        liveness_passed=True,
+        failure_reason="Canary terminal state unreachable",
+    )
+    assert triad_vacuous.all_passed is False
+
+    lock = InvariantLockEntry(
+        spec_path="specs/ledger.py",
+        invariant_id="INV_NO_OVERDRAFT",
+        kind="safety",
+        sha256="a" * 64,
+        canonical_text="balance >= 0",
+    )
+    assert lock.sha256 == "a" * 64
+
+    with pytest.raises(ValidationError):
+        InvariantLockEntry(
+            spec_path="specs/ledger.py",
+            invariant_id="INV_BAD",
+            sha256="not-a-sha256",
+        )
+
+    receipt = VerificationReceipt(
+        receipt_id="rcpt-001",
+        workspace_hash="ws-001",
+        fn_name="transfer",
+        fn_ast_hash="ast-999",
+        commit_sha="1234567",
+        solver=SolverBackend.FIZZBEE,
+        tier=VerificationTier.SYNC_TIER1,
+        status=VerificationStatus.SEALED,
+        triad=triad_ok,
+        latency_ms=22.1,
+        seed=42,
+        receipt_sha256="b" * 64,
+    )
+    assert receipt.triad is not None
+    assert receipt.triad.all_passed is True
+    assert VerificationReceipt.model_validate_json(receipt.model_dump_json()) == receipt
+
+    card = SpecAuditCard(
+        module_name="src/ledger.py",
+        fn_name="transfer",
+        fn_ast_hash="ast-999",
+        lock_status="LOCKED (sha256:aaaa...)",
+        proven_law="balance >= 0 and charges <= 1 across 142 reachable states",
+        assumed_preconditions="PostgreSQL SERIALIZABLE isolation or row lock held",
+        out_of_scope_and_receipt="Network partition recovery out of scope; receipt rcpt-001",
+        states_checked=142,
+        external_vendor_assumptions=["Stripe idempotency key TTL >= 24h"],
+    )
+    assert card.states_checked == 142
+    assert len(card.external_vendor_assumptions) == 1
+
+    # Deterministic Domination Axiom: P(Accept | Oracle Fails) == 0
+    assert deterministic_domination_allows(False, 1.0) is False
+    assert deterministic_domination_allows(False, 0.99, min_accept_prob=0.0) is False
+    assert deterministic_domination_allows(True, 0.85, min_accept_prob=0.80) is True
+    assert deterministic_domination_allows(True, 0.75, min_accept_prob=0.80) is False
 
 
 def test_cli_parser_and_unbuilt_command_contract(

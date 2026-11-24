@@ -17,7 +17,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml  # type: ignore[import-untyped]
 from aiohttp import web
@@ -30,7 +30,11 @@ from quadgate.contracts import (
     GateEvent,
     GateType,
     GateVerdict,
+    SolverBackend,
+    SpecAuditCard,
+    TriadCheckResult,
     VerdictAction,
+    VerificationStatus,
 )
 from quadgate.drivers.base import ClassifierDriver
 from quadgate.drivers.decision1 import Decision1Driver
@@ -44,6 +48,20 @@ from quadgate.index.sqlite_fts import SqliteFtsStore
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.gates import GateEngine, ThresholdConfig, TierModelConfig
 from quadgate.kernel.healing import SelfHealingEngine
+from quadgate.pvq.healing_loop import CounterexampleHealer
+from quadgate.pvq.locks import check_atomicity_yield_parity, verify_invariants_lock
+from quadgate.pvq.property_shims import (
+    FastCheckSchedulerRunner,
+    evaluate_property_verdict,
+    probe_property_runtimes,
+)
+from quadgate.pvq.solvers import SyncTier1Runner
+from quadgate.pvq.solvers import check_prereqs as check_tier1_prereqs
+from quadgate.pvq.spec_audit import validate_spec_audit_card
+from quadgate.pvq.statechart import render_mermaid_statechart
+from quadgate.pvq.tier2_adapters import Tier2JobSpec, check_tier2_prereqs, run_tier2_job
+from quadgate.pvq.tier2_queue import Tier2VerificationQueue
+from quadgate.pvq.triage import PvqTriageEngine
 
 DAEMON_VERSION = __version__
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
@@ -366,6 +384,7 @@ class QuadGateDaemon:
 
         self._fts_store = SqliteFtsStore(self.home_dir / "pass0.db")
         self._fts_initialized: bool = False
+        self.tier2_queue = Tier2VerificationQueue(db_path=self.home_dir / "pvq_receipts.db")
         self._workspaces: dict[str, _WorkspaceContext] = {}
 
         # Telemetry metrics
@@ -635,6 +654,7 @@ class QuadGateDaemon:
                 indexer=indexer,
                 cochange=cochange,
                 healing=healing,
+                tier2_queue=self.tier2_queue,
             )
             sync_mono = time.monotonic()
             ctx = _WorkspaceContext(
@@ -709,6 +729,344 @@ class QuadGateDaemon:
             self._shutdown_task = asyncio.create_task(self._delayed_stop())
         return web.json_response({"status": "shutting_down"}, status=200)
 
+    async def _read_auth_json_body(
+        self,
+        request: web.Request,
+    ) -> tuple[dict[str, Any] | None, web.Response | None]:
+        if not self._verify_bearer_header(request):
+            return None, web.json_response({"error": "Unauthorized"}, status=401)
+        try:
+            raw = await request.read()
+            body = json.loads(raw) if raw.strip() else {}
+        except Exception as exc:  # noqa: BLE001
+            return None, web.json_response({"error": f"Invalid JSON payload: {exc}"}, status=400)
+        if not isinstance(body, dict):
+            return None, web.json_response({"error": "Request body must be a JSON object"}, status=400)
+        return body, None
+
+    async def _http_pvq_verify_status(self, request: web.Request) -> web.Response:
+        if not self._verify_bearer_header(request):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        ws_root = request.query.get("workspace_root")
+        ws_hash = request.query.get("workspace_hash")
+        if not ws_hash and ws_root:
+            _, ws_hash = _workspace_hash_for_path(ws_root)
+
+        self.tier2_queue.store.initialize()
+        status_summary = self.tier2_queue.status_summary(workspace_hash=ws_hash)
+        receipts = [
+            r.model_dump()
+            for r in self.tier2_queue.store.list_receipts(workspace_hash=ws_hash)
+        ]
+        dirty_branches = status_summary.get("dirty_branches", {})
+        alerts = [
+            a.model_dump()
+            for a in self.tier2_queue.alerts
+            if ws_hash is None or a.workspace_hash == ws_hash
+        ]
+        prereqs = {
+            "tier1": check_tier1_prereqs(),
+            "property_runtimes": probe_property_runtimes(ws_root),
+            "tier2": check_tier2_prereqs(workspace_root=ws_root),
+        }
+        return web.json_response(
+            {
+                "status_summary": status_summary,
+                "receipts": receipts,
+                "dirty_branches": dirty_branches,
+                "alerts": alerts,
+                "prereqs": prereqs,
+            },
+            status=200,
+        )
+
+    async def _http_pvq_enqueue(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+        try:
+            job_spec = Tier2JobSpec.model_validate(body)
+        except ValidationError as exc:
+            return web.json_response(
+                {"error": "Invalid Tier2JobSpec", "details": exc.errors()},
+                status=400,
+            )
+        job_id = self.tier2_queue.enqueue(job_spec)
+        job_status = self.tier2_queue.get_job(job_id)
+        return web.json_response(
+            {
+                "job_id": job_id,
+                "status": "queued",
+                "workspace_hash": job_status.workspace_hash if job_status else "",
+                "receipt_id": job_status.receipt_id if job_status else "",
+            },
+            status=200,
+        )
+
+    async def _http_pvq_solve(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        solver_raw = str(body.get("solver") or "").strip().lower()
+        is_tier2_trace = (
+            body.get("trace_events") is not None
+            or body.get("trace_path") is not None
+            or body.get("tier") == "tier2"
+            or solver_raw in {"tlc", "quint", "kani", "lean4"}
+        )
+        if is_tier2_trace:
+            job_dict = dict(body)
+            job_dict.setdefault("solver", solver_raw or SolverBackend.TLC.value)
+            job_dict.setdefault("fn_name", "solve_target")
+            try:
+                job_spec = Tier2JobSpec.model_validate(job_dict)
+            except ValidationError as exc:
+                return web.json_response(
+                    {"error": "Invalid Tier-2 solve request", "details": exc.errors()},
+                    status=400,
+                )
+            t2_res = await run_tier2_job(job_spec)
+            return web.json_response(
+                {
+                    "passed": t2_res.passed,
+                    "status": t2_res.status.value,
+                    "result": t2_res.model_dump(),
+                },
+                status=200,
+            )
+
+        if solver_raw == "fast_check" or "target" in body or "js_target" in body:
+            target = body.get("target") or body.get("js_target")
+            if not isinstance(target, str) or not target.strip():
+                return web.json_response({"error": "Missing JS/TS 'target' source or path."}, status=400)
+            fc_runner = FastCheckSchedulerRunner(
+                timeout_ms=float(body.get("timeout_ms", 450.0)),
+                max_runs=int(body.get("max_runs", 16)),
+                workspace_root=body.get("workspace_root"),
+            )
+            prop_res = await asyncio.to_thread(
+                fc_runner.run,
+                target,
+                seed=int(body.get("seed", 0)),
+                fn_name=str(body.get("fn_name", "async_target")),
+            )
+            verdict = evaluate_property_verdict(prop_res)
+            return web.json_response(
+                {
+                    "passed": prop_res.passed,
+                    "status": (
+                        prop_res.receipt.status.value
+                        if prop_res.receipt is not None
+                        else ("provisional_pass" if prop_res.passed else "failed")
+                    ),
+                    "result": prop_res.model_dump(),
+                    "verdict": verdict.model_dump(),
+                },
+                status=200,
+            )
+
+        spec_input = body.get("spec") or body.get("triad_spec") or body.get("spec_text") or body
+        solver_enum: SolverBackend | None = None
+        if solver_raw:
+            try:
+                solver_enum = SolverBackend(solver_raw)
+            except ValueError:
+                return web.json_response({"error": f"Unsupported solver: {solver_raw!r}"}, status=400)
+
+        runner = SyncTier1Runner(budget_ms=float(body.get("budget_ms", 500.0)))
+        receipt = await asyncio.to_thread(
+            runner.run,
+            spec_input,
+            workspace_root=str(body.get("workspace_root", ".")),
+            fn_name=body.get("fn_name"),
+            solver=solver_enum,
+            commit_sha=str(body.get("commit_sha", "")),
+        )
+        return web.json_response(
+            {
+                "passed": receipt.status == VerificationStatus.PROVISIONAL_PASS,
+                "status": receipt.status.value,
+                "receipt": receipt.model_dump(),
+                "triad": receipt.triad.model_dump() if receipt.triad is not None else None,
+            },
+            status=200,
+        )
+
+    async def _http_pvq_check_invariants(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        ws_root = str(body.get("workspace_root") or ".")
+        target_path = body.get("target_path") or body.get("spec_path")
+        proposed_text = body.get("proposed_text")
+        diff_text = body.get("diff_text")
+        bypass_gates = bool(body.get("bypass_gates", False))
+
+        lock_receipt = verify_invariants_lock(
+            ws_root,
+            target_path=str(target_path) if target_path is not None else None,
+            proposed_text=str(proposed_text) if proposed_text is not None else None,
+            diff_text=str(diff_text) if diff_text is not None else None,
+            bypass_gates=bypass_gates,
+        )
+
+        atomicity_receipt = None
+        spec_text_val = (
+            str(body["spec_text"])
+            if body.get("spec_text") is not None
+            else (str(proposed_text) if proposed_text is not None else None)
+        )
+        code_text_val = str(body["code_text"]) if body.get("code_text") is not None else ""
+        if not code_text_val and body.get("code_path") is not None:
+            cp = Path(str(body["code_path"]))
+            if not cp.is_absolute():
+                cp = Path(ws_root) / cp
+            if cp.is_file():
+                code_text_val = cp.read_text(encoding="utf-8", errors="replace")
+        raw_yield = body.get("yield_count")
+        yield_count_val = int(raw_yield) if raw_yield is not None else None
+        if target_path is not None or spec_text_val is not None or code_text_val:
+            atomicity_receipt = check_atomicity_yield_parity(
+                ws_root,
+                spec_path=str(target_path) if target_path is not None else None,
+                spec_text=spec_text_val,
+                yield_count=yield_count_val,
+                code_text=code_text_val,
+                target_fn=str(body["target_fn"]) if body.get("target_fn") is not None else None,
+                bypass_gates=bypass_gates,
+            )
+
+        spec_audit_errors: list[str] = []
+        if body.get("spec_audit_card") is not None:
+            try:
+                card = SpecAuditCard.model_validate(body["spec_audit_card"])
+            except ValidationError as exc:
+                return web.json_response(
+                    {"error": "Invalid SpecAuditCard", "details": exc.errors()},
+                    status=400,
+                )
+            spec_audit_errors = validate_spec_audit_card(card)
+        elif body.get("spec_audit_markdown") is not None:
+            spec_audit_errors = validate_spec_audit_card(str(body["spec_audit_markdown"]))
+        elif body.get("check_spec_audit"):
+            audit_path = Path(ws_root) / "SPEC_AUDIT.md"
+            if audit_path.is_file():
+                spec_audit_errors = validate_spec_audit_card(
+                    audit_path.read_text(encoding="utf-8", errors="replace")
+                )
+            else:
+                spec_audit_errors = ["SPEC_AUDIT.md not found."]
+
+        passed = (
+            lock_receipt is None
+            and atomicity_receipt is None
+            and not spec_audit_errors
+        )
+        return web.json_response(
+            {
+                "passed": passed,
+                "lock_ok": lock_receipt is None,
+                "atomicity_ok": atomicity_receipt is None,
+                "lock_receipt": lock_receipt.model_dump() if lock_receipt is not None else None,
+                "atomicity_receipt": (
+                    atomicity_receipt.model_dump() if atomicity_receipt is not None else None
+                ),
+                "spec_audit_errors": spec_audit_errors,
+            },
+            status=200,
+        )
+
+    async def _http_pvq_triage_trace(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        triad_res: TriadCheckResult | None = None
+        if isinstance(body.get("triad_result"), dict):
+            try:
+                triad_res = TriadCheckResult.model_validate(body["triad_result"])
+            except ValidationError as exc:
+                return web.json_response(
+                    {"error": "Invalid TriadCheckResult", "details": exc.errors()},
+                    status=400,
+                )
+
+        state_graph = body.get("state_graph")
+        if triad_res is None and isinstance(state_graph, dict):
+            triad_res = TriadCheckResult(
+                spec_id=str(body.get("spec_id", "trace")),
+                safety_passed=not bool(state_graph.get("failing")),
+                non_vacuity_passed=True,
+                liveness_passed=True,
+                state_graph=state_graph,
+            )
+
+        healer_driver = (
+            self.driver
+            if not self.driver.capabilities.is_cloud
+            else ZeroDepDriver()
+        )
+        healer = CounterexampleHealer(driver=healer_driver, tiers=self.tiers)
+        cause, conf = await healer.classify_counterexample(
+            triad_res,
+            failure_reason=str(body.get("failure_reason", "")),
+            code_snippet=str(body.get("code_snippet", "")),
+            spec_text=str(body.get("spec_text", "")),
+            cloud_egress_allowed=bool(body.get("cloud_egress_allowed", False)),
+        )
+        decision = healer.decide_healing_action(
+            cause,
+            strike_count=int(body.get("strike_count", 0)),
+            confidence=conf,
+            workspace_root=body.get("workspace_root"),
+            spec_path=body.get("spec_path"),
+            proposed_spec_text=body.get("proposed_spec_text"),
+            violated_path=body.get("violated_path"),
+        )
+
+        mermaid_str: str | None = None
+        if triad_res is not None:
+            raw_dtype = str(body.get("diagram_type", "flowchart"))
+            dtype: Literal["stateDiagram-v2", "flowchart"] = (
+                "stateDiagram-v2" if raw_dtype == "stateDiagram-v2" else "flowchart"
+            )
+            mermaid_str = render_mermaid_statechart(triad_res, diagram_type=dtype)
+
+        triage_payload: dict[str, Any] | None = None
+        if (
+            body.get("run_triage")
+            or body.get("old_function_hashes") is not None
+            or body.get("new_function_hashes") is not None
+        ):
+            ws_root = str(body.get("workspace_root") or ".")
+            triage_engine = PvqTriageEngine(
+                driver=healer_driver,
+                workspace_root=ws_root,
+                cloud_egress_allowed=bool(body.get("cloud_egress_allowed", False)),
+            )
+            triage_decision = await triage_engine.triage(
+                old_function_hashes=body.get("old_function_hashes"),
+                new_function_hashes=body.get("new_function_hashes"),
+                old_yield_counts=body.get("old_yield_counts"),
+                new_yield_counts=body.get("new_yield_counts"),
+                query_text=str(body.get("query_text", body.get("failure_reason", ""))),
+                diff_text=str(body.get("diff_text", "")),
+            )
+            triage_payload = triage_decision.model_dump()
+
+        return web.json_response(
+            {
+                "root_cause": cause.value,
+                "confidence": conf,
+                "healing_decision": decision.model_dump(),
+                "mermaid": mermaid_str,
+                "triage": triage_payload,
+            },
+            status=200,
+        )
+
     async def _idle_monitor_loop(self) -> None:
         if self._idle_timeout_seconds <= 0:
             return
@@ -732,6 +1090,7 @@ class QuadGateDaemon:
 
             self._fts_store.initialize()
             self._fts_initialized = True
+            await self.tier2_queue.start()
             self._auth_token = secrets.token_urlsafe(32)
             self._wrote_token = False
             self._wrote_state = False
@@ -741,6 +1100,11 @@ class QuadGateDaemon:
             app.router.add_get("/v1/health", self._http_health)
             app.router.add_get("/v1/stats", self._http_stats)
             app.router.add_post("/v1/shutdown", self._http_shutdown)
+            app.router.add_get("/v1/pvq/verify-status", self._http_pvq_verify_status)
+            app.router.add_post("/v1/pvq/enqueue", self._http_pvq_enqueue)
+            app.router.add_post("/v1/pvq/solve", self._http_pvq_solve)
+            app.router.add_post("/v1/pvq/check-invariants", self._http_pvq_check_invariants)
+            app.router.add_post("/v1/pvq/triage-trace", self._http_pvq_triage_trace)
 
             runner = web.AppRunner(app, access_log=None)
             await runner.setup()
@@ -837,6 +1201,9 @@ class QuadGateDaemon:
                 with contextlib.suppress(Exception):
                     ctx.healing.close()
             self._workspaces.clear()
+
+            with contextlib.suppress(Exception):
+                await self.tier2_queue.stop()
 
             with contextlib.suppress(Exception):
                 self._fts_store.close()

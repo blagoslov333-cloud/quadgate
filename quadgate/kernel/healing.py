@@ -429,6 +429,24 @@ class SelfHealingEngine:
                     )
                     """
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS pvq_counterexamples (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        workspace_hash TEXT NOT NULL,
+                        fn_name TEXT NOT NULL,
+                        root_cause TEXT NOT NULL,
+                        detail TEXT NOT NULL,
+                        spec_id TEXT NOT NULL DEFAULT '',
+                        solver TEXT NOT NULL DEFAULT '',
+                        strike_count INTEGER NOT NULL DEFAULT 0,
+                        action TEXT NOT NULL DEFAULT '',
+                        counterexample_json TEXT NOT NULL DEFAULT '[]',
+                        created_at_ns INTEGER NOT NULL,
+                        created_at_iso TEXT NOT NULL
+                    )
+                    """
+                )
 
             self._conn = conn
             return conn
@@ -967,6 +985,123 @@ class SelfHealingEngine:
 
         return True
 
+    def record_pvq_counterexample(
+        self,
+        workspace_root: Path | str,
+        fn_name: str,
+        root_cause: Any,
+        detail: str,
+        *,
+        spec_id: str = "",
+        solver: str = "",
+        strike_count: int = 0,
+        action: str = "",
+        counterexample_trace: Sequence[dict[str, Any]] | None = None,
+    ) -> int:
+        """Persist lightweight PVQ counterexample telemetry in SQLite."""
+        _, ws_hash = self._resolve_workspace(workspace_root)
+        rc_val = str(getattr(root_cause, "value", root_cause)).strip() or "REAL_CODE_BUG"
+        solver_val = str(getattr(solver, "value", solver)).strip()
+        action_val = str(getattr(action, "value", action)).strip()
+        fn_val = str(fn_name).strip() or "unknown"
+        detail_val = str(detail).strip()
+        spec_val = str(spec_id).strip()
+        ce_json = (
+            json.dumps([dict(step) for step in counterexample_trace], separators=(",", ":"), default=str)
+            if counterexample_trace
+            else "[]"
+        )
+        now_ns = time.time_ns()
+        now_iso = datetime.now(UTC).isoformat()
+
+        with self._lock:
+            conn = self._ensure_conn()
+            with conn:
+                cur = conn.execute(
+                    """
+                    INSERT INTO pvq_counterexamples (
+                        workspace_hash, fn_name, root_cause, detail,
+                        spec_id, solver, strike_count, action,
+                        counterexample_json, created_at_ns, created_at_iso
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ws_hash,
+                        fn_val,
+                        rc_val,
+                        detail_val,
+                        spec_val,
+                        solver_val,
+                        max(0, int(strike_count)),
+                        action_val,
+                        ce_json,
+                        now_ns,
+                        now_iso,
+                    ),
+                )
+                return int(cur.lastrowid or 0)
+
+    def list_pvq_counterexamples(
+        self,
+        workspace_root: Path | str = "",
+        *,
+        fn_name: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Return recorded PVQ counterexample telemetry rows ordered newest first."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        with self._lock:
+            conn = self._ensure_conn()
+            effective_ws, ws_hash = self._resolve_read_workspace_hash(
+                conn,
+                "pvq_counterexamples",
+                workspace_root,
+            )
+            if effective_ws or ws_hash != _compute_workspace_hash(""):
+                clauses.append("workspace_hash = ?")
+                params.append(ws_hash)
+            if fn_name is not None:
+                clauses.append("fn_name = ?")
+                params.append(str(fn_name))
+            where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+            params.append(max(1, int(limit)))
+            rows = conn.execute(
+                f"""
+                SELECT id, workspace_hash, fn_name, root_cause, detail,
+                       spec_id, solver, strike_count, action,
+                       counterexample_json, created_at_ns, created_at_iso
+                FROM pvq_counterexamples{where_sql}
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                trace = json.loads(str(row[9]))
+            except json.JSONDecodeError:
+                trace = []
+            results.append(
+                {
+                    "id": int(row[0]),
+                    "workspace_hash": str(row[1]),
+                    "fn_name": str(row[2]),
+                    "root_cause": str(row[3]),
+                    "detail": str(row[4]),
+                    "spec_id": str(row[5]),
+                    "solver": str(row[6]),
+                    "strike_count": int(row[7]),
+                    "action": str(row[8]),
+                    "counterexample_trace": trace if isinstance(trace, list) else [],
+                    "created_at_ns": int(row[10]),
+                    "created_at_iso": str(row[11]),
+                }
+            )
+        return results
+
     def get_telemetry_summary(self) -> dict[str, Any]:
         """Return aggregate SQLite telemetry counters across all three self-healing loops."""
         with self._lock:
@@ -991,6 +1126,9 @@ class SelfHealingEngine:
             grey_row = conn.execute(
                 "SELECT COALESCE(SUM(logged_count), 0) FROM grey_zone_counters"
             ).fetchone()
+            ce_row = conn.execute(
+                "SELECT COUNT(*) FROM pvq_counterexamples"
+            ).fetchone()
 
         return {
             "associative_links_count": int(links_row[0]) if links_row else 0,
@@ -1001,6 +1139,7 @@ class SelfHealingEngine:
             "sessions_with_strikes": int(strikes_row[0]) if strikes_row else 0,
             "circuit_breaker_halts": int(strikes_row[1]) if strikes_row else 0,
             "grey_zone_decisions_logged": int(grey_row[0]) if grey_row else 0,
+            "pvq_counterexamples_count": int(ce_row[0]) if ce_row else 0,
         }
 
     def close(self) -> None:

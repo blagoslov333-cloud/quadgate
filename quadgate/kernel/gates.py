@@ -16,9 +16,10 @@ import re
 import shutil
 import sys
 import time
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,6 +36,8 @@ from quadgate.contracts import (
     IndexedGist,
     InvariantSpec,
     ModelTier,
+    SolverBackend,
+    SpecAuditCard,
     TriadCheckResult,
     VerdictAction,
     VerificationReceipt,
@@ -59,9 +62,19 @@ from quadgate.pvq.locks import (
     refresh_invariants_lock,
     verify_invariants_lock,
 )
+from quadgate.pvq.property_shims import (
+    FastCheckSchedulerRunner,
+    HypothesisStatefulRunner,
+    PropertyRunResult,
+    evaluate_property_verdict,
+)
 from quadgate.pvq.solvers import SyncTier1Runner
+from quadgate.pvq.spec_audit import validate_spec_audit_card
 from quadgate.pvq.triad import TriadSpec, parse_triad_spec
 from quadgate.shim import check_stage2a_deterministic_security
+
+if TYPE_CHECKING:
+    from quadgate.pvq.healing_loop import HealingDecision
 
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
 _SAFE_DOTENV_NAMES = frozenset({".env.example", ".env.sample", ".env.template"})
@@ -1089,6 +1102,8 @@ class GateEngine:
         indexer: AstGistIndexer | None = None,
         cochange: CoChangeGraph | None = None,
         healing: Any | None = None,
+        tier2_queue: Any | None = None,
+        tier2_enqueue_cb: Callable[[dict[str, Any]], Any] | None = None,
         tier_run_costs: dict[ModelTier | str, float] | None = None,
         ecc_savings_factor: float | None = None,
         calibrated_priors: dict[str, Any] | None = None,
@@ -1113,6 +1128,8 @@ class GateEngine:
         self.indexer = indexer
         self.cochange = cochange
         self.healing = healing
+        self.tier2_queue = tier2_queue
+        self.tier2_enqueue_cb = tier2_enqueue_cb
 
         default_tier_costs = {
             ModelTier.FLOOR: 0.10,
@@ -1154,6 +1171,9 @@ class GateEngine:
         self._private_tokens_cache: dict[str, tuple[float, int, dict[str, str]]] = {}
         self.last_pvq_receipts: list[VerificationReceipt] = []
         self.last_pvq_triad_results: list[TriadCheckResult] = []
+        self.last_pvq_property_results: list[PropertyRunResult] = []
+        self.last_pvq_healing_decision: HealingDecision | None = None
+        self.last_tier2_job_ids: list[str] = []
 
     def _workspace_has_private_files(self, workspace_root: str) -> bool:
         if not workspace_root:
@@ -3687,9 +3707,350 @@ class GateEngine:
 
         return True, None, [], receipts
 
+    def _run_gate4_property_checks(
+        self,
+        event: GateEvent,
+        *,
+        t0: float,
+        budget_ms: float,
+    ) -> tuple[bool, str | None, list[str], list[VerificationReceipt]]:
+        """Run synchronous FastCheckSchedulerRunner / HypothesisStatefulRunner checks (< 500 ms)."""
+        raw_checks = event.metadata.get("pvq_property_checks")
+        if not raw_checks:
+            self.last_pvq_property_results = []
+            return True, None, [], []
+
+        checks: list[dict[str, Any]] = []
+        if isinstance(raw_checks, dict):
+            checks = [dict(raw_checks)]
+        elif isinstance(raw_checks, list):
+            checks = [dict(item) for item in raw_checks if isinstance(item, dict)]
+
+        if not checks:
+            self.last_pvq_property_results = []
+            return True, None, [], []
+
+        cap_ms = min(400.0, max(20.0, float(budget_ms) * 0.80))
+        prop_results: list[PropertyRunResult] = []
+        prop_receipts: list[VerificationReceipt] = []
+        failures: list[str] = []
+        failed_files: list[str] = []
+
+        for item in checks:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            remaining_ms = max(25.0, cap_ms - elapsed_ms)
+            kind = str(
+                item.get("kind") or item.get("backend") or item.get("runner") or ""
+            ).strip().lower()
+            seed = int(item.get("seed", 0))
+            fn_name = str(item.get("fn_name") or "property_target")
+            fn_ast_hash = item.get("fn_ast_hash")
+
+            machine_cls = item.get("machine_cls") or item.get("machine")
+            js_target = (
+                item.get("target")
+                or item.get("source")
+                or item.get("code")
+                or item.get("path")
+                or item.get("file")
+            )
+
+            res: PropertyRunResult | None = None
+            if kind in {"hypothesis", "python", "stateful"} or (
+                not kind and machine_cls is not None
+            ):
+                if machine_cls is not None:
+                    hyp_runner = HypothesisStatefulRunner(
+                        timeout_ms=float(item.get("timeout_ms", remaining_ms)),
+                        max_examples=int(item.get("max_examples", 24)),
+                        max_steps=int(item.get("max_steps", 12)),
+                        workspace_root=event.workspace_root,
+                    )
+                    res = hyp_runner.run(
+                        machine_cls,
+                        seed=seed,
+                        timeout_ms=remaining_ms,
+                        fn_name=fn_name,
+                        fn_ast_hash=str(fn_ast_hash) if fn_ast_hash else None,
+                        workspace_root=event.workspace_root,
+                    )
+            elif js_target is not None:
+                fc_runner = FastCheckSchedulerRunner(
+                    timeout_ms=float(item.get("timeout_ms", remaining_ms)),
+                    max_runs=int(item.get("max_runs", 16)),
+                    workspace_root=event.workspace_root,
+                )
+                res = fc_runner.run(
+                    js_target,
+                    seed=seed,
+                    timeout_ms=remaining_ms,
+                    fn_name=fn_name,
+                    fn_ast_hash=str(fn_ast_hash) if fn_ast_hash else None,
+                    workspace_root=event.workspace_root,
+                )
+
+            if res is None:
+                continue
+
+            prop_results.append(res)
+            if res.receipt is not None:
+                prop_receipts.append(res.receipt)
+
+            verdict = evaluate_property_verdict(
+                res,
+                classifier_accept_prob=float(event.metadata.get("classifier_accept_prob", 1.0)),
+                strike_count=event.strike_count,
+                current_tier=event.current_tier,
+                session_id=event.session_id,
+            )
+            if verdict.action != VerdictAction.ALLOW:
+                failures.append(verdict.reason or res.failure_reason or "Property check failed.")
+                src_file = item.get("path") or item.get("file")
+                if isinstance(src_file, str) and src_file.strip():
+                    failed_files.append(src_file.strip())
+
+        self.last_pvq_property_results = prop_results
+        if prop_receipts:
+            self.last_pvq_receipts = [*self.last_pvq_receipts, *prop_receipts]
+
+        if failures:
+            if not failed_files and event.touched_files:
+                failed_files = list(event.touched_files[:1])
+            return False, "; ".join(failures), failed_files, prop_receipts
+
+        return True, None, [], prop_receipts
+
+    def _validate_gate4_spec_audit(
+        self,
+        event: GateEvent,
+        artifacts: list[tuple[str, str]],
+    ) -> tuple[bool, str | None, list[str]]:
+        """Validate 3-line SPEC_AUDIT.md contract card when required or touched."""
+        require_card = bool(getattr(self.cartridge.truth_oracle, "require_spec_audit_card", False))
+        touched_audit = any(
+            Path(p.replace("\\", "/")).name.upper() == "SPEC_AUDIT.MD"
+            for p in event.touched_files
+        )
+        artifact_audit_text: str | None = None
+        for name, content in artifacts:
+            if Path(name.replace("\\", "/")).name.upper() == "SPEC_AUDIT.MD":
+                artifact_audit_text = content
+                break
+
+        meta_card = event.metadata.get("spec_audit_card")
+        meta_md = event.metadata.get("spec_audit_markdown")
+        should_check = (
+            require_card
+            or touched_audit
+            or artifact_audit_text is not None
+            or meta_card is not None
+            or meta_md is not None
+        )
+        if not should_check:
+            return True, None, []
+
+        target_obj: SpecAuditCard | str | None = None
+        if isinstance(meta_card, SpecAuditCard):
+            target_obj = meta_card
+        elif isinstance(meta_card, dict):
+            target_obj = SpecAuditCard.model_validate(meta_card)
+        elif isinstance(meta_md, str):
+            target_obj = meta_md
+        elif artifact_audit_text is not None:
+            target_obj = artifact_audit_text
+        else:
+            ws_path = Path(event.workspace_root or ".")
+            audit_file = ws_path / "SPEC_AUDIT.md"
+            if audit_file.is_file():
+                try:
+                    target_obj = audit_file.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    target_obj = ""
+
+        if target_obj is None:
+            return (
+                False,
+                "SPEC_AUDIT.md contract card is required but missing (S10).",
+                ["SPEC_AUDIT.md"],
+            )
+
+        errors = validate_spec_audit_card(target_obj)
+        if errors:
+            return False, f"SPEC_AUDIT.md validation failed: {'; '.join(errors)}", ["SPEC_AUDIT.md"]
+        return True, None, []
+
+    async def _triage_and_log_gate4_pvq_failure(
+        self,
+        event: GateEvent,
+        error_msg: str,
+        failed_files: list[str],
+    ) -> None:
+        """Classify Gate 4 PVQ failure via CounterexampleHealer and record healing/grey-zone telemetry."""
+        from quadgate.pvq.healing_loop import CounterexampleHealer
+
+        triad_res = self.last_pvq_triad_results[-1] if self.last_pvq_triad_results else None
+        last_receipt = self.last_pvq_receipts[-1] if self.last_pvq_receipts else None
+
+        # Keep Gate 4 deterministic/offline during failure triage unless a non-cloud test driver is used.
+        healer_driver = (
+            self.driver
+            if not self.driver.capabilities.is_cloud
+            else ZeroDepDriver()
+        )
+        healer = CounterexampleHealer(driver=healer_driver, tiers=self.tiers)
+        cause, conf = await healer.classify_counterexample(
+            triad_res,
+            failure_reason=error_msg,
+            cloud_egress_allowed=False,
+        )
+        violated_path = failed_files[0] if failed_files else (event.touched_files[0] if event.touched_files else None)
+        decision = healer.decide_healing_action(
+            cause,
+            strike_count=event.strike_count,
+            confidence=conf,
+            violated_path=violated_path,
+        )
+        self.last_pvq_healing_decision = decision
+
+        if self.healing is not None:
+            fn_name = (
+                last_receipt.fn_name
+                if last_receipt is not None
+                else (violated_path or "gate4_pvq")
+            )
+            spec_id = triad_res.spec_id if triad_res is not None else ""
+            solver_name = last_receipt.solver.value if last_receipt is not None else ""
+            trace = triad_res.counterexample_trace if triad_res is not None else []
+            if hasattr(self.healing, "record_pvq_counterexample"):
+                self.healing.record_pvq_counterexample(
+                    event.workspace_root,
+                    fn_name,
+                    cause.value,
+                    error_msg,
+                    spec_id=spec_id,
+                    solver=solver_name,
+                    strike_count=event.strike_count,
+                    action=decision.action,
+                    counterexample_trace=trace,
+                )
+            if hasattr(self.healing, "log_grey_zone_decision"):
+                await _maybe_await(
+                    self.healing.log_grey_zone_decision(
+                        event,
+                        conf,
+                        "pvq_counterexample_triage",
+                        verdict_action=decision.action,
+                    )
+                )
+
+    async def _enqueue_gate4_tier2_jobs(
+        self,
+        event: GateEvent,
+        pvq_receipts: list[VerificationReceipt],
+    ) -> list[str]:
+        """Enqueue background Tier-2 verification jobs non-blockingly after Gate 4 provisional_pass."""
+        self.last_tier2_job_ids = []
+        if not getattr(self.cartridge.truth_oracle, "pvq_async_enabled", False):
+            return []
+        if self.tier2_queue is None and self.tier2_enqueue_cb is None:
+            return []
+
+        has_provisional_pass = any(
+            r.status == VerificationStatus.PROVISIONAL_PASS for r in pvq_receipts
+        )
+        raw_jobs = event.metadata.get("pvq_tier2_jobs")
+        jobs: list[dict[str, Any]] = []
+        seen_specs: set[tuple[str, str]] = set()
+        ws_hash = _compute_workspace_hash(event.workspace_root)
+
+        if isinstance(raw_jobs, list):
+            for item in raw_jobs:
+                if isinstance(item, dict):
+                    job = dict(item)
+                    job.setdefault("workspace_root", event.workspace_root)
+                    job.setdefault("workspace_hash", ws_hash)
+                    key = (str(job.get("solver", "")), str(job.get("spec_path") or job.get("fn_name") or ""))
+                    if key not in seen_specs:
+                        seen_specs.add(key)
+                        jobs.append(job)
+
+        if has_provisional_pass or getattr(self.cartridge.truth_oracle, "pvq_enabled", False):
+            ws_path = Path(event.workspace_root or ".")
+            candidate_files: list[Path] = []
+            for raw_p in _extract_target_paths(event):
+                norm_p = _normalize_rel_posix(raw_p, event.workspace_root)
+                if norm_p.lower().endswith((".tla", ".quint", ".qnt")):
+                    cand = ws_path / norm_p
+                    if cand.is_file():
+                        candidate_files.append(cand)
+            if ws_path.is_dir():
+                for folder_name in (".formal", "specs"):
+                    folder = ws_path / folder_name
+                    if folder.is_dir():
+                        for fpath in sorted(folder.iterdir()):
+                            if fpath.is_file() and fpath.suffix.lower() in {".tla", ".quint", ".qnt"}:
+                                candidate_files.append(fpath)
+
+            for fpath in candidate_files:
+                suffix = fpath.suffix.lower()
+                solver = SolverBackend.TLC.value if suffix == ".tla" else SolverBackend.QUINT.value
+                rel_sp = _normalize_rel_posix(str(fpath), event.workspace_root)
+                key = (solver, rel_sp)
+                if key in seen_specs:
+                    continue
+                seen_specs.add(key)
+                jobs.append(
+                    {
+                        "solver": solver,
+                        "workspace_root": event.workspace_root,
+                        "workspace_hash": ws_hash,
+                        "fn_name": fpath.stem,
+                        "spec_path": str(fpath),
+                    }
+                )
+
+        if not jobs:
+            return []
+
+        enqueued_ids: list[str] = []
+        for job in jobs:
+            if self.tier2_queue is not None and hasattr(self.tier2_queue, "enqueue"):
+                job_id = str(self.tier2_queue.enqueue(job))
+                enqueued_ids.append(job_id)
+                if self.tier2_enqueue_cb is not None:
+                    await _maybe_await(self.tier2_enqueue_cb({**job, "job_id": job_id}))
+            elif self.tier2_enqueue_cb is not None:
+                cb_res = await _maybe_await(self.tier2_enqueue_cb(job))
+                enqueued_ids.append(str(cb_res) if cb_res is not None else f"cb-{len(enqueued_ids)}")
+
+        self.last_tier2_job_ids = enqueued_ids
+        return enqueued_ids
+
+    async def _finalize_gate4_allow(
+        self,
+        event: GateEvent,
+        pvq_receipts: list[VerificationReceipt],
+        *,
+        pvq_reason: str | None,
+        cloud_egress_allowed: bool,
+        t0: float,
+    ) -> GateVerdict:
+        """Record clean pass, enqueue optional async Tier-2 jobs, and return ALLOW."""
+        await self._enqueue_gate4_tier2_jobs(event, pvq_receipts)
+        await self._record_clean_pass(event)
+        return GateVerdict(
+            action=VerdictAction.ALLOW,
+            gate=GateType.STOP_AUDIT,
+            reason=pvq_reason,
+            cloud_egress_allowed=cloud_egress_allowed,
+            latency_ms=(time.perf_counter() - t0) * 1000.0,
+        )
+
     async def evaluate_gate4_stop(self, event: GateEvent) -> GateVerdict:
         """Execute sub-second truth oracle and directive completeness verification."""
         t0 = time.perf_counter()
+        self.last_pvq_healing_decision = None
+        self.last_tier2_job_ids = []
 
         # 1. Sub-second Truth Oracle: extension commands + built-in cartridge checks
         cmd_error, failed_files, cmd_timed_out = await self._run_extension_oracle_commands_detailed(
@@ -3709,10 +4070,38 @@ class GateEngine:
             if check_error is not None:
                 return await self._handle_gate4_failure_verdict(event, check_error, t0=t0)
 
-        # 1b. PVQ Synchronous Tier-1 Triad Verification & Deterministic Domination Axiom
+        # 1b. PVQ Synchronous Tier-1 Triad Verification, Property Shims, SPEC_AUDIT & Deterministic Domination
         pvq_passed, pvq_error, pvq_failed_files, pvq_receipts = (
             self._collect_and_run_gate4_pvq_sync_tier1(event)
         )
+        if pvq_passed and event.metadata.get("pvq_property_checks"):
+            budget_ms = float(getattr(self.cartridge.truth_oracle, "pvq_sync_budget_ms", 500))
+            prop_ok, prop_err, prop_files, prop_receipts = await asyncio.to_thread(
+                self._run_gate4_property_checks,
+                event,
+                t0=t0,
+                budget_ms=budget_ms,
+            )
+            pvq_receipts = [*pvq_receipts, *prop_receipts]
+            if not prop_ok:
+                pvq_passed = False
+                pvq_error = prop_err
+                pvq_failed_files = prop_files
+
+        if pvq_passed:
+            audit_ok, audit_err, audit_files = self._validate_gate4_spec_audit(event, artifacts)
+            if not audit_ok:
+                pvq_passed = False
+                pvq_error = audit_err
+                pvq_failed_files = audit_files
+
+        if not pvq_passed:
+            await self._triage_and_log_gate4_pvq_failure(
+                event,
+                pvq_error or "PVQ verification failed.",
+                pvq_failed_files,
+            )
+
         pvq_reason = "provisional_pass" if pvq_receipts else None
 
         # 2. Directive completeness verification
@@ -3724,13 +4113,12 @@ class GateEngine:
                     failed_files=pvq_failed_files or None,
                     t0=t0,
                 )
-            await self._record_clean_pass(event)
-            return GateVerdict(
-                action=VerdictAction.ALLOW,
-                gate=GateType.STOP_AUDIT,
-                reason=pvq_reason,
+            return await self._finalize_gate4_allow(
+                event,
+                pvq_receipts,
+                pvq_reason=pvq_reason,
                 cloud_egress_allowed=True,
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                t0=t0,
             )
 
         clauses = _extract_atomic_clauses(event.prompt_text or "")
@@ -3742,12 +4130,12 @@ class GateEngine:
                     failed_files=pvq_failed_files or None,
                     t0=t0,
                 )
-            await self._record_clean_pass(event)
-            return GateVerdict(
-                action=VerdictAction.ALLOW,
-                gate=GateType.STOP_AUDIT,
-                reason=pvq_reason,
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
+            return await self._finalize_gate4_allow(
+                event,
+                pvq_receipts,
+                pvq_reason=pvq_reason,
+                cloud_egress_allowed=True,
+                t0=t0,
             )
 
         evidence_parts: list[str] = []
@@ -3839,13 +4227,12 @@ class GateEngine:
             )
 
         if p_completeness >= self.thresholds.gate4_completeness_min:
-            await self._record_clean_pass(event)
-            return GateVerdict(
-                action=VerdictAction.ALLOW,
-                gate=GateType.STOP_AUDIT,
-                reason=pvq_reason,
+            return await self._finalize_gate4_allow(
+                event,
+                pvq_receipts,
+                pvq_reason=pvq_reason,
                 cloud_egress_allowed=cloud_egress_allowed,
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
+                t0=t0,
             )
 
         if not event.continuation_active and evidence_text:

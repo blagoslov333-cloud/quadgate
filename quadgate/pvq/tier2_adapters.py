@@ -1091,7 +1091,7 @@ class TlcAdapter:
                 target,
                 workspace_root=workspace_root,
                 extra_args=("-tool",),
-                for_injected_runner=True,
+                for_injected_runner=not isinstance(command_runner, SubprocessCommandRunner),
             )
             if argv is not None:
                 tlc_cmd = argv

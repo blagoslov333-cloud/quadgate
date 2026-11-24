@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import http.client
 import json
 import os
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -42,6 +44,10 @@ from quadgate.kernel.daemon import (
     resolve_state_path,
     resolve_token_path,
 )
+from quadgate.pvq.property_shims import probe_property_runtimes
+from quadgate.pvq.solvers import check_prereqs as check_tier1_prereqs
+from quadgate.pvq.tier2_adapters import check_tier2_prereqs
+from quadgate.pvq.tier2_queue import VerificationReceiptStore
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_TOML_TEMPLATE = """[daemon]
@@ -697,6 +703,124 @@ def _cmd_status(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _workspace_hash_cli(workspace_root: str) -> str:
+    norm = os.path.normcase(os.path.realpath(workspace_root))
+    return hashlib.blake2b(norm.encode("utf-8"), digest_size=16).hexdigest()
+
+
+def _cmd_daemon_verify_status(ns: argparse.Namespace) -> int:
+    state_path = resolve_state_path()
+    token_path = resolve_token_path()
+    as_json = bool(getattr(ns, "json", False))
+    raw_ws = getattr(ns, "workspace", None)
+    ws_root = str(raw_ws).strip() if raw_ws else None
+    ws_hash = _workspace_hash_cli(ws_root) if ws_root else None
+
+    state, health = _probe_running_daemon(state_path, token_path)
+    if state is not None and health is not None:
+        host = _connect_host(str(state.get("host", "127.0.0.1")))
+        port = int(state["port"])
+        tok_file = Path(str(state.get("token_path") or token_path))
+        token = _read_token(tok_file)
+        query = (
+            f"?{urllib.parse.urlencode({'workspace_root': ws_root})}"
+            if ws_root
+            else ""
+        )
+        status, live_payload = _http_json_request(
+            "GET",
+            host,
+            port,
+            f"/v1/pvq/verify-status{query}",
+            token=token or None,
+            timeout_s=3.0,
+        )
+        if status == 200 and live_payload is not None:
+            payload = {
+                "daemon_status": "running",
+                "host": host,
+                "port": port,
+                "workspace_root": ws_root,
+                "workspace_hash": ws_hash,
+                **live_payload,
+            }
+            summary = payload.get("status_summary", {})
+            lines = [
+                f"QuadGate PVQ verify-status (daemon running at {host}:{port}):",
+                f"  total_receipts:   {summary.get('total', 0)}",
+                f"  provisional_pass: {summary.get('provisional_pass', 0)}",
+                f"  sealed:           {summary.get('sealed', 0)}",
+                f"  failed:           {summary.get('failed', 0)}",
+                f"  queued:           {summary.get('queued', 0)}",
+                f"  branch_dirty:     {summary.get('branch_dirty', False)}",
+                f"  alerts:           {len(payload.get('alerts', []))}",
+            ]
+            _render_output(payload, lines, as_json=as_json)
+            return 0
+
+    db_path = resolve_quadgate_home() / "pvq_receipts.db"
+    receipts: list[dict[str, Any]] = []
+    dirty_branches: dict[str, Any] = {}
+    if db_path.is_file():
+        store = VerificationReceiptStore(db_path=db_path)
+        try:
+            store.initialize()
+            summary = store.summary(workspace_hash=ws_hash)
+            stored_receipts = store.list_receipts(workspace_hash=ws_hash)
+            receipts = [r.model_dump() for r in stored_receipts]
+            for r in stored_receipts:
+                if r.branch_dirty:
+                    dirty_branches[r.workspace_hash] = {
+                        "workspace_hash": r.workspace_hash,
+                        "commit_sha": r.commit_sha,
+                        "fn_name": r.fn_name,
+                        "solver": r.solver.value,
+                        "receipt_id": r.receipt_id,
+                    }
+        finally:
+            store.close()
+    else:
+        summary = {
+            "workspace_hash": ws_hash,
+            "total": 0,
+            "queued": 0,
+            "provisional_pass": 0,
+            "sealed": 0,
+            "failed": 0,
+            "error": 0,
+            "dirty_count": 0,
+            "branch_dirty": False,
+        }
+
+    prereqs = {
+        "tier1": check_tier1_prereqs(),
+        "property_runtimes": probe_property_runtimes(ws_root),
+        "tier2": check_tier2_prereqs(workspace_root=ws_root),
+    }
+    payload = {
+        "daemon_status": "stopped",
+        "db_path": str(db_path),
+        "workspace_root": ws_root,
+        "workspace_hash": ws_hash,
+        "status_summary": summary,
+        "receipts": receipts,
+        "dirty_branches": dirty_branches,
+        "alerts": [],
+        "prereqs": prereqs,
+    }
+    lines = [
+        f"QuadGate PVQ verify-status (daemon stopped, db={db_path}):",
+        f"  total_receipts:   {summary.get('total', 0)}",
+        f"  provisional_pass: {summary.get('provisional_pass', 0)}",
+        f"  sealed:           {summary.get('sealed', 0)}",
+        f"  failed:           {summary.get('failed', 0)}",
+        f"  queued:           {summary.get('queued', 0)}",
+        f"  branch_dirty:     {summary.get('branch_dirty', False)}",
+    ]
+    _render_output(payload, lines, as_json=as_json)
+    return 0
+
+
 def _build_calibration_driver(driver_name: str, home_dir: Path) -> ClassifierDriver:
     normalized = driver_name.strip().lower()
     if normalized == "zero_dep":
@@ -1003,12 +1127,13 @@ def build_parser() -> argparse.ArgumentParser:
     init_p.add_argument("--json", action="store_true")
 
     daemon_p = subparsers.add_parser("daemon", help="Manage the persistent local kernel daemon.")
-    daemon_p.add_argument("action", choices=["start", "stop", "status"])
+    daemon_p.add_argument("action", choices=["start", "stop", "status", "verify-status"])
     daemon_p.add_argument("--config", default="quadgate.toml")
     daemon_p.add_argument("--foreground", action="store_true")
     daemon_p.add_argument("--host", default=None)
     daemon_p.add_argument("--port", type=int, default=None)
     daemon_p.add_argument("--idle-minutes", type=int, default=None)
+    daemon_p.add_argument("--workspace", default=None)
     daemon_p.add_argument("--json", action="store_true")
 
     cal_p = subparsers.add_parser("calibrate", help="Fit conformal calibration profile for a driver.")
@@ -1076,6 +1201,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_daemon_stop(ns)
         if ns.action == "status":
             return _cmd_status(ns)
+        if ns.action == "verify-status":
+            return _cmd_daemon_verify_status(ns)
     if ns.command == "status":
         return _cmd_status(ns)
     if ns.command == "stats":

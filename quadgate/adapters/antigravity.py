@@ -42,7 +42,9 @@ _TOUCHED_ARG_KEYS = (
 _DIFF_ARG_KEYS = (
     "diff_text",
     "CodeContent",
+    "Content",
     "ReplacementContent",
+    "Replacement",
     "diff",
     "patch",
     "content",

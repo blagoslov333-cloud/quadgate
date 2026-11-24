@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -108,20 +109,33 @@ def test_pvq_package_lazy_exports_and_no_circular_import() -> None:
     for name in expected:
         assert getattr(pvq, name) is not None
 
-    # Verify importing gates.py first in a fresh interpreter never triggers circular imports
-    probe = (
-        "import quadgate.kernel.gates, quadgate.pvq; "
-        "from quadgate.pvq import CounterexampleHealer, Tier2VerificationQueue, FastCheckSchedulerRunner; "
-        "assert CounterexampleHealer and Tier2VerificationQueue and FastCheckSchedulerRunner"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr or proc.stdout
+    # Verify importing gates.py or pvq submodules first in a fresh interpreter never triggers circular imports
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT)
+    for probe in (
+        (
+            "import quadgate.kernel.gates, quadgate.pvq; "
+            "from quadgate.pvq import CounterexampleHealer, Tier2VerificationQueue, FastCheckSchedulerRunner; "
+            "assert CounterexampleHealer and Tier2VerificationQueue and FastCheckSchedulerRunner"
+        ),
+        "import quadgate.pvq.triage; assert quadgate.pvq.triage.PvqTriageEngine",
+        "import quadgate.pvq.healing_loop; assert quadgate.pvq.healing_loop.CounterexampleHealer",
+        (
+            "import quadgate.pvq; "
+            "from quadgate.pvq import PvqTriageEngine, CounterexampleHealer; "
+            "from quadgate.kernel import QuadGateDaemon; "
+            "assert PvqTriageEngine and CounterexampleHealer and QuadGateDaemon"
+        ),
+    ):
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Probe {probe!r} failed:\n{proc.stderr or proc.stdout}"
 
 
 def test_self_healing_record_pvq_counterexample(tmp_path: Path) -> None:

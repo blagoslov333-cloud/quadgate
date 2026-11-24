@@ -30,6 +30,7 @@ _COMMAND_KEYS = frozenset({"CommandLine", "command", "cmd", "script", "shell_com
 _CONTENT_KEYS = frozenset(
     {
         "CodeContent",
+        "Content",
         "Replacement",
         "ReplacementContent",
         "content",

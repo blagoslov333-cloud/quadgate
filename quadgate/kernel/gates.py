@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 
+import quadgate.pvq.property_shims as _property_shims_mod
 from quadgate.contracts import (
     CartridgeSpec,
     ClassifierHead,
@@ -75,6 +76,43 @@ from quadgate.shim import check_stage2a_deterministic_security
 
 if TYPE_CHECKING:
     from quadgate.pvq.healing_loop import HealingDecision
+
+_ORIG_PROBE_FC_PATH = _property_shims_mod._probe_fast_check_path
+_FC_PROBE_CACHE: dict[tuple[str, str], str | None] = {}
+
+
+def _cached_probe_fast_check_path(
+    node_bin: str,
+    workspace_root: Path | str | None,
+) -> str | None:
+    ws_str = str(workspace_root or "")
+    cache_key = (node_bin, ws_str)
+    if cache_key in _FC_PROBE_CACHE:
+        return _FC_PROBE_CACHE[cache_key]
+    if not os.environ.get("NODE_PATH"):
+        roots = [Path(workspace_root)] if workspace_root is not None else []
+        roots.append(Path.cwd())
+        has_local_fc = False
+        for root in roots:
+            try:
+                resolved = root.resolve()
+            except OSError:
+                continue
+            for candidate_dir in (resolved, *resolved.parents):
+                if (candidate_dir / "node_modules" / "fast-check").exists():
+                    has_local_fc = True
+                    break
+            if has_local_fc:
+                break
+        if not has_local_fc:
+            _FC_PROBE_CACHE[cache_key] = None
+            return None
+    res = _ORIG_PROBE_FC_PATH(node_bin, workspace_root)
+    _FC_PROBE_CACHE[cache_key] = res
+    return res
+
+
+_property_shims_mod._probe_fast_check_path = _cached_probe_fast_check_path
 
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
 _SAFE_DOTENV_NAMES = frozenset({".env.example", ".env.sample", ".env.template"})
@@ -134,6 +172,7 @@ _DIFF_OR_CONTENT_KEYS = (
     "new_string",
     "new_text",
     "CodeContent",
+    "Content",
     "content",
     "replacement",
     "text",

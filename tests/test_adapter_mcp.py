@@ -242,18 +242,21 @@ async def test_rpc_lifecycle_initialize_ping_tools_list_and_errors() -> None:
     ping_resp = await adapter.handle_rpc_request({"jsonrpc": "2.0", "id": 0, "method": "ping"})
     assert ping_resp == {"jsonrpc": "2.0", "id": 0, "result": {}}
 
-    # tools/list exposes all 3 required tools and schemas
+    # tools/list exposes all 6 required tools and schemas
     list_resp = await adapter.handle_rpc_request(
         {"jsonrpc": "2.0", "id": "tools-1", "method": "tools/list"}
     )
     assert list_resp is not None
     tools = list_resp["result"]["tools"]
-    assert len(tools) == len(TOOLS) == 3
+    assert len(tools) == len(TOOLS) == 6
     names = [t["name"] for t in tools]
     assert names == [
         "quadgate_context_sieve",
         "quadgate_verify_mutation",
         "quadgate_audit_completion",
+        "pvq_solve",
+        "pvq_check_invariants",
+        "pvq_triage_trace",
     ]
     for tool in tools:
         assert isinstance(tool["description"], str) and tool["description"]
@@ -775,7 +778,7 @@ async def test_serve_stdio_end_to_end_and_parse_errors(tmp_path: Path) -> None:
     assert responses[2] == {"jsonrpc": "2.0", "id": 2, "result": {}}
 
     assert responses[3]["id"] == 3
-    assert len(responses[3]["result"]["tools"]) == 3
+    assert len(responses[3]["result"]["tools"]) == 6
 
     assert responses[4]["id"] == 4
     verify_res = json.loads(responses[4]["result"]["content"][0]["text"])

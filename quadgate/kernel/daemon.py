@@ -6,10 +6,13 @@ import asyncio
 import contextlib
 import hashlib
 import hmac
+import importlib
+import importlib.util
 import json
 import os
 import secrets
 import statistics
+import sys
 import tempfile
 import time
 import tomllib
@@ -48,10 +51,11 @@ from quadgate.index.sqlite_fts import SqliteFtsStore
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.gates import GateEngine, ThresholdConfig, TierModelConfig
 from quadgate.kernel.healing import SelfHealingEngine
-from quadgate.pvq.healing_loop import CounterexampleHealer
 from quadgate.pvq.locks import check_atomicity_yield_parity, verify_invariants_lock
 from quadgate.pvq.property_shims import (
     FastCheckSchedulerRunner,
+    HypothesisStatefulRunner,
+    StatefulMachine,
     evaluate_property_verdict,
     probe_property_runtimes,
 )
@@ -61,7 +65,6 @@ from quadgate.pvq.spec_audit import validate_spec_audit_card
 from quadgate.pvq.statechart import render_mermaid_statechart
 from quadgate.pvq.tier2_adapters import Tier2JobSpec, check_tier2_prereqs, run_tier2_job
 from quadgate.pvq.tier2_queue import Tier2VerificationQueue
-from quadgate.pvq.triage import PvqTriageEngine
 
 DAEMON_VERSION = __version__
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
@@ -312,6 +315,85 @@ def _workspace_hash_for_path(workspace_root: str | Path) -> tuple[Path, str]:
     norm = os.path.normcase(str(resolved))
     ws_hash = hashlib.blake2b(norm.encode("utf-8"), digest_size=16).hexdigest()
     return resolved, ws_hash
+
+
+def _read_contained_spec_path(spec_path_raw: Any, workspace_root: str) -> str:
+    """Resolve and read `spec_path` enforcing strict containment inside `workspace_root`."""
+    if not isinstance(spec_path_raw, str) or not spec_path_raw.strip():
+        raise ValueError("Field 'spec_path' must be a non-empty string.")
+    ws_real = os.path.realpath(os.path.expanduser(str(workspace_root or ".")))
+    ws_norm = os.path.normcase(ws_real)
+    raw_expanded = os.path.expanduser(spec_path_raw.strip())
+    if (
+        os.path.isabs(raw_expanded)
+        or raw_expanded.startswith(("/", "\\"))
+        or bool(os.path.splitdrive(raw_expanded)[0])
+    ):
+        cand_real = os.path.realpath(raw_expanded)
+    else:
+        cand_real = os.path.realpath(os.path.join(ws_real, raw_expanded))
+    cand_norm = os.path.normcase(cand_real)
+    try:
+        inside = os.path.commonpath([ws_norm, cand_norm]) == ws_norm
+    except ValueError:
+        inside = False
+    if not inside:
+        raise ValueError(f"spec_path {spec_path_raw!r} resolves outside workspace_root.")
+    cand_path = Path(cand_real)
+    if not cand_path.is_file():
+        raise ValueError(f"spec_path {spec_path_raw!r} not found in workspace_root.")
+    return cand_path.read_text(encoding="utf-8")
+
+
+def _resolve_hypothesis_machine_class(
+    python_target: str,
+    machine_class: str | None,
+    workspace_root: str,
+) -> type[Any]:
+    """Load a `StatefulMachine` subclass from a file path or module target."""
+    target_str = python_target.strip()
+    if not target_str:
+        raise ValueError("Field 'python_target' must be a non-empty file or module path.")
+
+    mod: Any
+    candidate_path = Path(target_str)
+    if not candidate_path.is_absolute():
+        ws_candidate = Path(workspace_root or ".") / candidate_path
+        if ws_candidate.is_file():
+            candidate_path = ws_candidate
+
+    if candidate_path.is_file():
+        spec = importlib.util.spec_from_file_location(
+            f"_quadgate_pvq_hyp_{abs(hash(str(candidate_path)))}", candidate_path
+        )
+        if spec is None or spec.loader is None:
+            raise ValueError(f"Unable to load Python target {candidate_path!s}.")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+    elif ":" in target_str:
+        mod_name, cls_name = target_str.split(":", 1)
+        mod = importlib.import_module(mod_name)
+        machine_class = machine_class or cls_name
+    else:
+        mod = importlib.import_module(target_str)
+
+    if machine_class:
+        cls_obj = getattr(mod, machine_class, None)
+        if not isinstance(cls_obj, type):
+            raise ValueError(
+                f"StatefulMachine class {machine_class!r} not found in {target_str!r}."
+            )
+        return cls_obj
+
+    for attr in vars(mod).values():
+        if (
+            isinstance(attr, type)
+            and attr is not StatefulMachine
+            and issubclass(attr, StatefulMachine)
+        ):
+            return attr
+    raise ValueError(f"No StatefulMachine subclass found in {target_str!r}.")
 
 
 class QuadGateDaemon:
@@ -836,6 +918,50 @@ class QuadGateDaemon:
                 status=200,
             )
 
+        ws_root = str(body.get("workspace_root") or ".")
+        if solver_raw == "hypothesis" or (
+            body.get("python_target") is not None
+            or body.get("machine_class") is not None
+        ):
+            py_target_raw = body.get("python_target") or body.get("target")
+            py_target = str(py_target_raw).strip() if isinstance(py_target_raw, str) else ""
+            cls_name_raw = body.get("machine_class")
+            cls_name = (
+                str(cls_name_raw).strip()
+                if isinstance(cls_name_raw, str) and cls_name_raw.strip()
+                else None
+            )
+            try:
+                machine_cls = _resolve_hypothesis_machine_class(py_target, cls_name, ws_root)
+            except (ValueError, ImportError) as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+            hyp_runner = HypothesisStatefulRunner(
+                timeout_ms=float(body.get("timeout_ms", 450.0)),
+                max_examples=int(body.get("max_examples", 60)),
+                max_steps=int(body.get("max_steps", 16)),
+                workspace_root=ws_root,
+            )
+            prop_res = await asyncio.to_thread(
+                hyp_runner.run,
+                machine_cls,
+                seed=int(body.get("seed", 0)),
+                fn_name=str(body["fn_name"]) if body.get("fn_name") is not None else None,
+            )
+            verdict = evaluate_property_verdict(prop_res)
+            return web.json_response(
+                {
+                    "passed": prop_res.passed,
+                    "status": (
+                        prop_res.receipt.status.value
+                        if prop_res.receipt is not None
+                        else ("provisional_pass" if prop_res.passed else "failed")
+                    ),
+                    "result": prop_res.model_dump(),
+                    "verdict": verdict.model_dump(),
+                },
+                status=200,
+            )
+
         if solver_raw == "fast_check" or "target" in body or "js_target" in body:
             target = body.get("target") or body.get("js_target")
             if not isinstance(target, str) or not target.strip():
@@ -866,7 +992,14 @@ class QuadGateDaemon:
                 status=200,
             )
 
-        spec_input = body.get("spec") or body.get("triad_spec") or body.get("spec_text") or body
+        spec_input: Any = body.get("spec") or body.get("triad_spec") or body.get("spec_text")
+        if spec_input is None and body.get("spec_path") is not None:
+            try:
+                spec_input = _read_contained_spec_path(body.get("spec_path"), ws_root)
+            except ValueError as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+        if spec_input is None:
+            spec_input = body
         solver_enum: SolverBackend | None = None
         if solver_raw:
             try:
@@ -994,14 +1127,23 @@ class QuadGateDaemon:
                 )
 
         state_graph = body.get("state_graph")
-        if triad_res is None and isinstance(state_graph, dict):
+        ce_trace = body.get("counterexample_trace")
+        if triad_res is None and (
+            isinstance(state_graph, dict)
+            or (isinstance(ce_trace, list) and bool(ce_trace))
+        ):
+            sg = dict(state_graph) if isinstance(state_graph, dict) else {}
+            ce = list(ce_trace) if isinstance(ce_trace, list) else []
             triad_res = TriadCheckResult(
                 spec_id=str(body.get("spec_id", "trace")),
-                safety_passed=not bool(state_graph.get("failing")),
+                safety_passed=not bool(sg.get("failing") or ce),
                 non_vacuity_passed=True,
                 liveness_passed=True,
-                state_graph=state_graph,
+                state_graph=sg,
+                counterexample_trace=ce,
             )
+
+        from quadgate.pvq.healing_loop import CounterexampleHealer
 
         healer_driver = (
             self.driver
@@ -1040,6 +1182,8 @@ class QuadGateDaemon:
             or body.get("old_function_hashes") is not None
             or body.get("new_function_hashes") is not None
         ):
+            from quadgate.pvq.triage import PvqTriageEngine
+
             ws_root = str(body.get("workspace_root") or ".")
             triage_engine = PvqTriageEngine(
                 driver=healer_driver,

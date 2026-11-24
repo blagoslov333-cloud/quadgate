@@ -109,7 +109,165 @@ When enabled, use:
 - `quadgate_context_sieve`: Test Pass-0 retrieval & Turn-1 tail hints on a prompt
 - `quadgate_verify_mutation`: Pre-flight check a proposed edit, command, or Swarm worker spawn
 - `quadgate_audit_completion`: Run Gate 4 syntax/completeness oracle audit before finalizing
+- `pvq_solve`: Run PVQ Sync Tier-1 (`SyncTier1Runner`, `FastCheckSchedulerRunner`, `HypothesisStatefulRunner`), Tier-2 trace validation, or enqueue async Tier-2 daemon jobs
+- `pvq_check_invariants`: Verify `.formal/invariants.lock` SHA-256 parity, AST yield-boundary atomicity, and 3-line `SPEC_AUDIT.md` contract cards
+- `pvq_triage_trace`: Classify counterexample root causes, render symbolic $O(V + E)$ Mermaid statecharts, and run AST hash drift triage
+
+## PVQ-Stack Skills & Playbooks
+
+- `/pvq-create`: Author Triad specs with mandatory red-first concrete code mutation before sealing `.formal/invariants.lock` and `SPEC_AUDIT.md`
+- `/pvq-verify`: Run `pvq_check_invariants` + `pvq_solve` + `quadgate daemon verify-status --json` + Deterministic Domination checks
+- `/pvq-maintain`: Triage AST hash drift, run `pvq_triage_trace`, 1-strike ECC healing without relaxing locks, and authorized `[bypass-gates]` updates
+- `/pvq-statechart`: Render zero-Chromium $O(V + E)$ Mermaid statecharts (`flowchart` / `stateDiagram-v2`)
+- `playbooks/pvq_swarm_extractor_breaker.md`: Blind Extractor vs. Breaker Swarm split (`specs/**` vs. `tests/.repro/**`)
 """
+
+_PVQ_CREATE_SKILL_MD = """---
+name: pvq-create
+description: Author PVQ-Stack Triad formal specifications with mandatory red-first concrete code mutation verification before sealing `.formal/invariants.lock` and emitting a 3-line `SPEC_AUDIT.md` contract card.
+---
+
+# `/pvq-create` — Triad Spec Authoring & Red-First Proof
+
+Use this skill when creating a new formal Triad specification (`Safety`, `Non-Vacuity Reachability Canary`, and `Weak-Fairness Liveness`) for a critical function or state machine.
+
+## Mandatory Workflow
+
+1. **Extract Yield Boundaries & Draft Triad Spec:**
+   - Identify concrete async/lock/I/O yield points ($k$ yields require $\\ge k + 1$ non-atomic model transitions unless backed by a verified DB transaction or uniqueness constraint).
+   - Draft the Triad spec (`safety_invariants`, `non_vacuity_canary`, `liveness_goals`) and verify syntax and reachability via `pvq_solve`.
+2. **Mandatory Red-First Mutation Verification (BEFORE Sealing):**
+   - You MUST prove the verification check catches real broken code before sealing any lockfile or green badge:
+     1. **Mutate concrete target code** (for example: temporarily drop a lock acquisition, remove an idempotency key check, or invert a boundary comparison `<` vs `<=`).
+     2. Run `pvq_solve` (and `quadgate_audit_completion` if checking full Gate 4 stop behavior) and **confirm a red counterexample** is produced.
+     3. Restore the green implementation and re-run `pvq_solve` to **confirm a green pass**.
+   - Never seal `.formal/invariants.lock` on code that has not demonstrated a concrete red-first failure under mutation.
+3. **Seal Lockfile & Emit 3-Line `SPEC_AUDIT.md`:**
+   - Seal canonical SHA-256 invariant digests into `.formal/invariants.lock` and verify parity with `pvq_check_invariants`.
+   - Generate or upsert the 3-line `SPEC_AUDIT.md` human contract card (`Proven Law`, `Assumed Preconditions`, `Explicit Out-of-Scope & Cryptographic Receipt`) with zero placeholder values.
+"""
+
+_PVQ_VERIFY_SKILL_MD = """---
+name: pvq-verify
+description: Execute full PVQ-Stack verification across `.formal/invariants.lock`, AST yield-boundary atomicity, Sync Tier-1 / Tier-2 solvers, daemon receipt status, and Deterministic Domination enforcement.
+---
+
+# `/pvq-verify` — Full PVQ Verification & Receipt Audit
+
+Use this skill to verify a module or workspace end-to-end before merging or concluding work.
+
+## Verification Steps
+
+1. **Check Locks, Atomicity & Contract Card (`pvq_check_invariants`):**
+   - Call MCP tool `pvq_check_invariants` to validate:
+     - `.formal/invariants.lock` SHA-256 parity (`verify_invariants_lock`).
+     - AST yield-boundary atomicity parity (`check_atomicity_yield_parity`: $\\ge k + 1$ transitions for $k$ concrete yields).
+     - 3-line `SPEC_AUDIT.md` contract card completeness (`validate_spec_audit_card`).
+2. **Execute Solver Suite (`pvq_solve`):**
+   - Run Sync Tier-1 (`< 500 ms` budget via `SyncTier1Runner` / `FastCheckSchedulerRunner` / `HypothesisStatefulRunner`) via `pvq_solve`.
+   - For distributed/deep specs or runtime logs, run Tier-2 trace validation or enqueue background verification via `pvq_solve` (`enqueue: true`).
+3. **Inspect Sealed Daemon Receipts:**
+   ```powershell
+   python -m quadgate.cli daemon verify-status --json
+   # or: quadgate daemon verify-status --json
+   ```
+4. **Enforce Deterministic Domination:**
+   - Under the **Deterministic Domination Axiom**, any compiler, lockfile, yield-boundary, or solver failure sets acceptance probability to `0.0` regardless of Decision 1 classifier risk scores. Never override a failing deterministic check.
+"""
+
+_PVQ_MAINTAIN_SKILL_MD = """---
+name: pvq-maintain
+description: Triage AST hash drift (`< 3 ms` cosmetic skips vs. semantic re-verification), classify counterexamples with `pvq_triage_trace`, run 1-strike ECC healing without relaxing `.formal/invariants.lock`, and handle `[bypass-gates]` contract updates.
+---
+
+# `/pvq-maintain` — Drift Triage & 1-Strike ECC Maintenance
+
+Use this skill when modifying verified code, debugging a red verification run, or updating an intentional contract change.
+
+## Maintenance Workflow
+
+1. **AST Hash Drift Triage (`S8` `< 3 ms` Skip vs. Semantic Re-Verify):**
+   - Run `pvq_triage_trace` with `old_function_hashes` / `new_function_hashes` (`PvqTriageEngine`).
+   - Normalized BLAKE2b AST hashes skip comment, docstring, whitespace, and sibling-function edits in `< 3 ms` (`cosmetic` / `local_refactor`), while semantic or yield-boundary changes trigger targeted re-verification.
+2. **Counterexample Root-Cause Classification (`pvq_triage_trace`):**
+   - Classify failing traces into `SYNTAX_OR_TYPE_ERR`, `MODEL_FIDELITY_BUG`, `REAL_CODE_BUG`, `VACUOUS_DEADLOCK`, or `STATE_EXPLOSION`.
+3. **1-Strike ECC Healing (Strict Lock-Preservation):**
+   - Allow at most 1 cheap-tier syntax/fidelity retry (`retry_floor`) or escalate to Frontier (`promote`) via Gate 3 ECC.
+   - **Never weaken or relax `.formal/invariants.lock`** (`allow_lock_relaxation=False`) to make a `REAL_CODE_BUG` pass.
+4. **Authorized Contract Updates (`[bypass-gates]`):**
+   - If the business contract itself changed legitimately, obtain explicit human approval using `[bypass-gates]`, update the Triad spec, re-run red-first mutation verification, and re-seal `.formal/invariants.lock` + `SPEC_AUDIT.md`.
+"""
+
+_PVQ_STATECHART_SKILL_MD = """---
+name: pvq-statechart
+description: Render deterministic symbolic $O(V + E)$ Mermaid statecharts (`flowchart` or `stateDiagram-v2`) highlighting `.breaks` states and shortest counterexample traces with zero Chromium overhead.
+---
+
+# `/pvq-statechart` — Symbolic Mermaid Statechart Visualizer
+
+Use this skill to visualize a Triad state graph or failing counterexample trace deterministically without launching Chromium or Playwright.
+
+## Rendering Steps
+
+1. **Generate Symbolic Statechart (`pvq_triage_trace`):**
+   - Invoke `pvq_triage_trace` with `triad_result` or `state_graph` and `diagram_type` (`"flowchart"` or `"stateDiagram-v2"`).
+   - The deterministic $O(V + E)$ graph analyzer (`render_mermaid_statechart`) renders in `< 1 ms` with zero Chromium dependencies.
+2. **Inspect `.breaks` & Shortest Counterexample Trace:**
+   - Failing, deadlock, and non-terminal cycle-trap states are styled under the `.breaks` class (`fill:#fee2e2,stroke:#dc2626`).
+   - Counterexample transitions are traced along the BFS shortest path from initial state to the failing or deadlock node (`shortest_counterexample_path`).
+3. **Verify Mermaid Syntax:**
+   - Ensure clean `flowchart` / `stateDiagram-v2` syntax with quoted special-character labels and zero raw HTML tags.
+"""
+
+_PVQ_SKILLS: dict[str, str] = {
+    "pvq-create": _PVQ_CREATE_SKILL_MD,
+    "pvq-verify": _PVQ_VERIFY_SKILL_MD,
+    "pvq-maintain": _PVQ_MAINTAIN_SKILL_MD,
+    "pvq-statechart": _PVQ_STATECHART_SKILL_MD,
+}
+
+_PVQ_SWARM_PLAYBOOK_EXTRACTOR_BREAKER_MD = """# PVQ-Stack Blind Swarm Playbook: Extractor vs. Breaker
+
+Prevent autonomous agents from grading their own invariants by splitting specification extraction and red-first adversarial mutation breaking across two **blind, disjointly caged** Swarm workers.
+
+## Core Isolation Rules
+
+1. **Disjoint `WRITE` Cages:**
+   - `pvq-spec-extractor` owns `WRITE: specs/**` (and reads target implementation + requirements).
+   - `pvq-adversarial-breaker` owns `WRITE: tests/.repro/**` and is strictly `FORBIDDEN: specs/**, .formal/invariants.lock`.
+2. **Strict Blind Isolation:**
+   - `pvq-adversarial-breaker` MUST receive **ONLY** the target code path and the intended invariant contract/interface.
+   - **NEVER** pass `pvq-spec-extractor` reasoning, author rationale, proof assumptions, or internal helper hints to `pvq-adversarial-breaker`.
+3. **Pass-0 5-Line Headers & Peer Handoff:**
+   - Peer handoff chain: `@pvq-adversarial-breaker -> @verifier-fast -> @coordinator` (do not CC `@coordinator` on intermediate peer handoffs).
+
+## Worker Brief Templates (Pass-0 5-Line Headers)
+
+### 1. `pvq-spec-extractor` Brief
+
+```text
+ROLE: Blind Triad Spec Extractor for <target_module> | WORKSPACE: share
+WRITE: specs/**
+READ: <target_code_paths>, docs/PVQ_STACK_SPEC.md
+FORBIDDEN: tests/.repro/**, <target_code_paths>, .formal/invariants.lock, main branch
+GATE: pvq_check_invariants + pvq_solve (Sync Tier-1 Triad pass) -> @pvq-adversarial-breaker
+```
+
+### 2. `pvq-adversarial-breaker` Brief (Blind — No Extractor Reasoning)
+
+```text
+ROLE: Blind Adversarial Red-First Breaker for <target_module> | WORKSPACE: share
+WRITE: tests/.repro/**
+READ: <target_code_paths> (ONLY target code path + intended invariant contract/interface; NO extractor reasoning or internal proof assumptions)
+FORBIDDEN: specs/**, .formal/invariants.lock, main branch
+GATE: Confirm red-first counterexample on mutated code under tests/.repro/** and green pass on restored code -> @verifier-fast -> @coordinator
+```
+"""
+
+
+def get_pvq_swarm_playbook_templates() -> dict[str, str]:
+    """Return ready-to-run PVQ-Stack Swarm playbook templates keyed by filename."""
+    return {"pvq_swarm_extractor_breaker.md": _PVQ_SWARM_PLAYBOOK_EXTRACTOR_BREAKER_MD}
 
 _README_MD = """# QuadGate Antigravity Plugin
 
@@ -122,7 +280,8 @@ Global 4-gate control plane integration for **Antigravity 2.0** and native **Swa
 3. **PreToolUse Firewall (Gate 2)**: Runs in `assistant` mode by default (`[antigravity] firewall_mode = "assistant"` in `~/.quadgate/config.toml`; set `"strict"` or `QUADGATE_FIREWALL_MODE=strict` for untrusted lockdown). Honors `userSettings.nonWorkspaceFileAccessPolicy` for solo chats, keeps Swarm `assigned_file_cage` strict, allows safe `~/.gemini` workflows and localhost calls, prompts via `"ask"` / `"force_ask"` for `.env` / API-key / untrusted external exfil, and hard-denies disk wipes, `main`/`master` force-pushes, and direct edits to `~/.gemini/config/config.json`.
 4. **PreToolUse Governor (Gate 3)**: Evaluates `invoke_subagent` and `swarm(action="add", ...)` worker spawns using graph blast radius + historical failure rate (`R_hist`) and routes `model` accordingly.
 5. **Stop Audit (Gate 4)**: Verifies truth-oracle checks and prompt completeness on actionable work turns with a strict 1-strike circuit breaker.
-6. **MCP Bridge (`quadgate-kernel`)**: Exposes `quadgate_context_sieve`, `quadgate_verify_mutation`, and `quadgate_audit_completion`.
+6. **MCP Bridge (`quadgate-kernel`)**: Exposes `quadgate_context_sieve`, `quadgate_verify_mutation`, `quadgate_audit_completion`, `pvq_solve`, `pvq_check_invariants`, and `pvq_triage_trace`.
+7. **PVQ-Stack Skills & Playbooks**: Ships `/pvq-create` (mandatory red-first mutation verification), `/pvq-verify`, `/pvq-maintain`, `/pvq-statechart`, and `playbooks/pvq_swarm_extractor_breaker.md` (blind Extractor vs. Breaker Swarm split).
 
 ## Installing on Another Machine
 
@@ -1044,7 +1203,7 @@ def _forward(event_payload: dict[str, Any], home_dir: Path) -> dict[str, Any] | 
 
 
 _MODEL_SPLIT_RE = re.compile(r"[-_./\s()\[\]]+")
-_DIFF_ARG_KEYS = ("diff_text", "CodeContent", "ReplacementContent", "Replacement", "diff", "patch", "content", "new_string")
+_DIFF_ARG_KEYS = ("diff_text", "CodeContent", "Content", "ReplacementContent", "Replacement", "diff", "patch", "content", "new_string")
 
 
 def _infer_tier_stdlib(value: Any) -> str | None:
@@ -1654,6 +1813,16 @@ def write_plugin_bundle(
     (dest / "hooks" / "antigravity_hook.py").write_text(_HOOK_SCRIPT_PY, encoding="utf-8")
     (dest / "rules" / "AGENTS.md").write_text(_RULES_AGENTS_MD, encoding="utf-8")
     (dest / "skills" / "quadgate" / "SKILL.md").write_text(_SKILL_MD, encoding="utf-8")
+    for skill_name, skill_content in _PVQ_SKILLS.items():
+        skill_dir = dest / "skills" / skill_name
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        (skill_dir / "SKILL.md").write_text(skill_content, encoding="utf-8")
+
+    playbooks_dir = dest / "playbooks"
+    playbooks_dir.mkdir(parents=True, exist_ok=True)
+    for playbook_name, playbook_content in get_pvq_swarm_playbook_templates().items():
+        (playbooks_dir / playbook_name).write_text(playbook_content, encoding="utf-8")
+
     (dest / "README.md").write_text(_README_MD, encoding="utf-8")
     return dest
 
@@ -1730,6 +1899,7 @@ __all__ = [
     "PLUGIN_NAME",
     "PLUGIN_VERSION",
     "export_plugin_zip",
+    "get_pvq_swarm_playbook_templates",
     "install_global_plugin",
     "write_plugin_bundle",
 ]

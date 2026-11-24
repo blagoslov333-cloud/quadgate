@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import importlib
+import importlib.util
 import io
 import json
 import logging
@@ -11,8 +13,9 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Final, TextIO
+from typing import Any, Final, Literal, TextIO
 
 import aiohttp
 from pydantic import ValidationError
@@ -27,17 +30,36 @@ from quadgate.contracts import (
     HarnessType,
     IndexedGist,
     ModelTier,
+    SolverBackend,
+    SpecAuditCard,
+    TriadCheckResult,
     VerdictAction,
+    VerificationStatus,
     ViolationReceipt,
 )
+from quadgate.drivers.onnx_local import ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer
 from quadgate.index.sqlite_fts import SqliteFtsStore
 from quadgate.kernel.daemon import (
+    _read_contained_spec_path,
     resolve_quadgate_home,
     resolve_state_path,
     resolve_token_path,
 )
-from quadgate.kernel.gates import GateEngine, load_cartridge
+from quadgate.kernel.gates import GateEngine, TierModelConfig, load_cartridge
+from quadgate.pvq.healing_loop import CounterexampleHealer
+from quadgate.pvq.locks import check_atomicity_yield_parity, verify_invariants_lock
+from quadgate.pvq.property_shims import (
+    FastCheckSchedulerRunner,
+    HypothesisStatefulRunner,
+    StatefulMachine,
+    evaluate_property_verdict,
+)
+from quadgate.pvq.solvers import SyncTier1Runner
+from quadgate.pvq.spec_audit import validate_spec_audit_card
+from quadgate.pvq.statechart import render_mermaid_statechart
+from quadgate.pvq.tier2_adapters import Tier2JobSpec, run_tier2_job
+from quadgate.pvq.triage import PvqTriageEngine
 from quadgate.shim import check_stage2a_deterministic_security
 
 logger = logging.getLogger(__name__)
@@ -213,6 +235,308 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "string",
                     "default": "mcp-session",
                     "description": "Session identifier.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pvq_solve",
+        "description": (
+            "Execute PVQ Sync Tier-1 solvers (Z3, FizzBee/Triad BFS, fast-check scheduler, "
+            "Hypothesis stateful runner) or Tier-2 trace validation / async daemon enqueue."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace_root": {
+                    "type": "string",
+                    "description": "Workspace root directory path.",
+                },
+                "solver": {
+                    "type": "string",
+                    "enum": [
+                        "z3",
+                        "fizzbee",
+                        "fast_check",
+                        "hypothesis",
+                        "tlc",
+                        "quint",
+                        "kani",
+                        "lean4",
+                    ],
+                    "description": "Optional explicit solver backend.",
+                },
+                "tier": {
+                    "type": "string",
+                    "enum": ["tier1", "tier2"],
+                    "description": "Optional verification tier override.",
+                },
+                "enqueue": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Enqueue an asynchronous Tier-2 daemon job (/v1/pvq/enqueue).",
+                },
+                "spec": {
+                    "type": "object",
+                    "description": "Structured TriadSpec dictionary.",
+                },
+                "triad_spec": {
+                    "type": "object",
+                    "description": "Alias for structured TriadSpec dictionary.",
+                },
+                "spec_text": {
+                    "type": "string",
+                    "description": "Inline Triad, TLA+, Quint, Rust, or Lean specification text.",
+                },
+                "spec_path": {
+                    "type": "string",
+                    "description": "Optional specification file path.",
+                },
+                "target": {
+                    "type": "string",
+                    "description": "JS/TS async handler path or inline code for fast_check.",
+                },
+                "js_target": {
+                    "type": "string",
+                    "description": "Alias for JS/TS target.",
+                },
+                "python_target": {
+                    "type": "string",
+                    "description": "Python module/file path defining a StatefulMachine subclass.",
+                },
+                "machine_class": {
+                    "type": "string",
+                    "description": "Optional StatefulMachine subclass name inside python_target.",
+                },
+                "fn_name": {
+                    "type": "string",
+                    "description": "Target function or rule-machine name.",
+                },
+                "commit_sha": {
+                    "type": "string",
+                    "description": "Optional commit SHA.",
+                },
+                "budget_ms": {
+                    "type": "number",
+                    "default": 500.0,
+                    "description": "Sync Tier-1 time budget in milliseconds.",
+                },
+                "timeout_ms": {
+                    "type": "number",
+                    "default": 450.0,
+                    "description": "Property shim timeout in milliseconds.",
+                },
+                "max_runs": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 16,
+                    "description": "Maximum fast-check scheduler runs.",
+                },
+                "max_examples": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 60,
+                    "description": "Maximum Hypothesis stateful examples.",
+                },
+                "max_steps": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 16,
+                    "description": "Maximum Hypothesis steps per example.",
+                },
+                "seed": {
+                    "type": "integer",
+                    "default": 0,
+                    "description": "Deterministic PRNG seed.",
+                },
+                "trace_events": {
+                    "type": "array",
+                    "description": "Optional runtime execution trace events for Tier-2 replay.",
+                },
+                "trace_path": {
+                    "type": "string",
+                    "description": "Optional runtime trace file path.",
+                },
+                "code_path": {
+                    "type": "string",
+                    "description": "Optional target code path for Tier-2 adapters.",
+                },
+                "fn_ast_hash": {
+                    "type": "string",
+                    "description": "Optional normalized function AST hash.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pvq_check_invariants",
+        "description": (
+            "Verify .formal/invariants.lock SHA-256 parity, AST yield-boundary atomicity, "
+            "and optional 3-line SPEC_AUDIT.md contract validation."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace_root": {
+                    "type": "string",
+                    "description": "Workspace root directory path.",
+                },
+                "target_path": {
+                    "type": "string",
+                    "description": "Spec or target file path being edited or checked.",
+                },
+                "spec_path": {
+                    "type": "string",
+                    "description": "Alias for target_path.",
+                },
+                "proposed_text": {
+                    "type": "string",
+                    "description": "Proposed specification file contents.",
+                },
+                "spec_text": {
+                    "type": "string",
+                    "description": "Formal specification text for atomicity parity checking.",
+                },
+                "diff_text": {
+                    "type": "string",
+                    "description": "Proposed unified diff text.",
+                },
+                "code_text": {
+                    "type": "string",
+                    "description": "Concrete implementation source code for yield counting.",
+                },
+                "code_path": {
+                    "type": "string",
+                    "description": "Relative or absolute path to concrete target code.",
+                },
+                "target_fn": {
+                    "type": "string",
+                    "description": "Target function name inside code_text/code_path.",
+                },
+                "yield_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Explicit concrete yield count override.",
+                },
+                "bypass_gates": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "True only when human [bypass-gates] approval is active.",
+                },
+                "spec_audit_card": {
+                    "type": "object",
+                    "description": "Optional SpecAuditCard JSON object to validate.",
+                },
+                "spec_audit_markdown": {
+                    "type": "string",
+                    "description": "Optional SPEC_AUDIT.md markdown text to validate.",
+                },
+                "check_spec_audit": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Validate workspace SPEC_AUDIT.md on disk when True.",
+                },
+            },
+        },
+    },
+    {
+        "name": "pvq_triage_trace",
+        "description": (
+            "Classify counterexample traces, render deterministic O(V + E) Mermaid statecharts, "
+            "and optionally run AST-drift triage."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "workspace_root": {
+                    "type": "string",
+                    "description": "Workspace root directory path.",
+                },
+                "triad_result": {
+                    "type": "object",
+                    "description": "TriadCheckResult JSON payload.",
+                },
+                "state_graph": {
+                    "type": "object",
+                    "description": "Optional state graph dictionary with nodes/edges.",
+                },
+                "counterexample_trace": {
+                    "type": "array",
+                    "description": "Optional counterexample trace steps when state_graph is omitted.",
+                },
+                "spec_id": {
+                    "type": "string",
+                    "description": "Specification identifier.",
+                },
+                "failure_reason": {
+                    "type": "string",
+                    "description": "Counterexample or solver failure description.",
+                },
+                "code_snippet": {
+                    "type": "string",
+                    "description": "Target code snippet under triage.",
+                },
+                "spec_text": {
+                    "type": "string",
+                    "description": "Formal specification text under triage.",
+                },
+                "spec_path": {
+                    "type": "string",
+                    "description": "Optional spec path for lockfile protection checks.",
+                },
+                "proposed_spec_text": {
+                    "type": "string",
+                    "description": "Optional proposed spec edit to check against lockfile.",
+                },
+                "violated_path": {
+                    "type": "string",
+                    "description": "Optional violated path context.",
+                },
+                "strike_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "default": 0,
+                    "description": "Current 1-strike circuit-breaker count.",
+                },
+                "diagram_type": {
+                    "type": "string",
+                    "enum": ["flowchart", "stateDiagram-v2"],
+                    "default": "flowchart",
+                    "description": "Mermaid diagram format.",
+                },
+                "cloud_egress_allowed": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Whether cloud classifier egress is permitted.",
+                },
+                "run_triage": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Explicitly run PvqTriageEngine AST drift triage.",
+                },
+                "old_function_hashes": {
+                    "type": "object",
+                    "description": "Mapping of function keys to prior normalized AST hashes.",
+                },
+                "new_function_hashes": {
+                    "type": "object",
+                    "description": "Mapping of function keys to updated normalized AST hashes.",
+                },
+                "old_yield_counts": {
+                    "type": "object",
+                    "description": "Optional mapping of function keys to prior yield counts.",
+                },
+                "new_yield_counts": {
+                    "type": "object",
+                    "description": "Optional mapping of function keys to updated yield counts.",
+                },
+                "query_text": {
+                    "type": "string",
+                    "description": "Optional triage query text.",
+                },
+                "diff_text": {
+                    "type": "string",
+                    "description": "Optional diff text for AST-drift triage.",
                 },
             },
         },
@@ -834,14 +1158,14 @@ class McpBridgeAdapter(HarnessAdapter):
 
         raise TypeError(f"Unsupported http_client type: {type(client)!r}")
 
-    async def _call_daemon(self, event: GateEvent) -> GateVerdict:
-        url = f"{self.daemon_url}/v1/evaluate"
+    async def _post_daemon_json(self, endpoint_path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST JSON to a daemon endpoint via injected client or aiohttp with unified error mapping."""
+        norm_path = endpoint_path if endpoint_path.startswith("/") else f"/{endpoint_path}"
+        url = f"{self.daemon_url}{norm_path}"
         headers: dict[str, str] = {"Content-Type": "application/json"}
         token = self.daemon_token
         if token:
             headers["Authorization"] = f"Bearer {token}"
-
-        payload = event.model_dump(mode="json")
 
         if self._http_client is not None:
             data = await self._invoke_injected_http_client(url, payload, headers)
@@ -877,12 +1201,56 @@ class McpBridgeAdapter(HarnessAdapter):
                 ) from exc
         if not isinstance(data, dict):
             raise DaemonProtocolError(f"Expected JSON object from daemon, got: {type(data)!r}")
+        return data
+
+    async def _call_daemon(self, event: GateEvent) -> GateVerdict:
+        url = f"{self.daemon_url}/v1/evaluate"
+        data = await self._post_daemon_json("/v1/evaluate", event.model_dump(mode="json"))
         try:
             return GateVerdict.model_validate(data)
         except ValidationError as exc:
             raise DaemonProtocolError(
                 f"Invalid GateVerdict returned by daemon at {url}: {exc}"
             ) from exc
+
+    async def _call_daemon_pvq(
+        self, endpoint_path: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Delegate a PVQ MCP tool request to the persistent QuadGate daemon."""
+        return await self._post_daemon_json(endpoint_path, dict(arguments))
+
+    async def _call_pvq_via_daemon_or_fallback(
+        self,
+        endpoint_path: str,
+        arguments: dict[str, Any],
+        fallback_fn: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        if not self._has_configured_daemon_target():
+            home = resolve_quadgate_home(self._home_dir_arg)
+            if not self._fallback_mode:
+                raise DaemonUnavailableError(
+                    f"No active QuadGate daemon state or token found in {home} "
+                    f"(target {self.daemon_url}) and fallback_mode is disabled."
+                )
+            logger.warning(
+                "No active QuadGate daemon state or token in %s; falling back to local PVQ engine.",
+                home,
+            )
+            return await fallback_fn(arguments)
+
+        try:
+            data = await self._call_daemon_pvq(endpoint_path, arguments)
+            data.setdefault("fallback_mode", False)
+            return data
+        except DaemonUnavailableError as exc:
+            if not self._fallback_mode:
+                raise
+            logger.warning(
+                "QuadGate daemon unreachable at %s (%s); falling back to local PVQ engine.",
+                self.daemon_url,
+                exc,
+            )
+            return await fallback_fn(arguments)
 
     async def _evaluate_local(self, event: GateEvent, engine: GateEngine) -> GateVerdict:
         is_intake_turn = event.gate == GateType.INTAKE and (
@@ -1067,6 +1435,372 @@ class McpBridgeAdapter(HarnessAdapter):
         }
 
     @staticmethod
+    def _resolve_hypothesis_machine_class(
+        python_target: str,
+        machine_class: str | None,
+        workspace_root: str,
+    ) -> type[Any]:
+        target_str = python_target.strip()
+        if not target_str:
+            raise ValueError("Field 'python_target' must be a non-empty file or module path.")
+
+        mod: Any
+        candidate_path = Path(target_str)
+        if not candidate_path.is_absolute():
+            ws_candidate = Path(workspace_root or ".") / candidate_path
+            if ws_candidate.is_file():
+                candidate_path = ws_candidate
+
+        if candidate_path.is_file():
+            spec = importlib.util.spec_from_file_location(
+                f"_quadgate_pvq_hyp_{abs(hash(str(candidate_path)))}", candidate_path
+            )
+            if spec is None or spec.loader is None:
+                raise ValueError(f"Unable to load Python target {candidate_path!s}.")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+        elif ":" in target_str:
+            mod_name, cls_name = target_str.split(":", 1)
+            mod = importlib.import_module(mod_name)
+            machine_class = machine_class or cls_name
+        else:
+            mod = importlib.import_module(target_str)
+
+        if machine_class:
+            cls_obj = getattr(mod, machine_class, None)
+            if not isinstance(cls_obj, type):
+                raise ValueError(
+                    f"StatefulMachine class {machine_class!r} not found in {target_str!r}."
+                )
+            return cls_obj
+
+        for attr in vars(mod).values():
+            if (
+                isinstance(attr, type)
+                and attr is not StatefulMachine
+                and issubclass(attr, StatefulMachine)
+            ):
+                return attr
+        raise ValueError(f"No StatefulMachine subclass found in {target_str!r}.")
+
+    async def _fallback_pvq_solve(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        solver_raw = _coerce_optional_str(arguments.get("solver"), "solver")
+        solver_norm = (solver_raw or "").strip().lower()
+        enqueue = _coerce_bool(arguments.get("enqueue"), "enqueue", False)
+        ws_root = _coerce_optional_str(arguments.get("workspace_root"), "workspace_root") or "."
+
+        is_tier2 = (
+            enqueue
+            or arguments.get("trace_events") is not None
+            or arguments.get("trace_path") is not None
+            or arguments.get("tier") == "tier2"
+            or solver_norm in {"tlc", "quint", "kani", "lean4"}
+        )
+        if is_tier2:
+            job_dict = dict(arguments)
+            job_dict.pop("enqueue", None)
+            job_dict.pop("tier", None)
+            job_dict.setdefault("solver", solver_norm or SolverBackend.TLC.value)
+            job_dict.setdefault("fn_name", "solve_target")
+            job_spec = Tier2JobSpec.model_validate(job_dict)
+            t2_res = await run_tier2_job(job_spec)
+            return {
+                "passed": t2_res.passed,
+                "status": t2_res.status.value,
+                "result": t2_res.model_dump(mode="json"),
+                "fallback_mode": True,
+            }
+
+        if solver_norm == "hypothesis" or (
+            arguments.get("python_target") is not None
+            or arguments.get("machine_class") is not None
+        ):
+            py_target = (
+                _coerce_optional_str(arguments.get("python_target"), "python_target")
+                or _coerce_optional_str(arguments.get("target"), "target")
+                or ""
+            )
+            cls_name = _coerce_optional_str(arguments.get("machine_class"), "machine_class")
+            machine_cls = self._resolve_hypothesis_machine_class(py_target, cls_name, ws_root)
+            hyp_runner = HypothesisStatefulRunner(
+                timeout_ms=float(arguments.get("timeout_ms", 450.0)),
+                max_examples=_coerce_int(arguments.get("max_examples"), "max_examples", 60),
+                max_steps=_coerce_int(arguments.get("max_steps"), "max_steps", 16),
+                workspace_root=ws_root,
+            )
+            prop_res = await asyncio.to_thread(
+                hyp_runner.run,
+                machine_cls,
+                seed=_coerce_int(arguments.get("seed"), "seed", 0),
+                fn_name=_coerce_optional_str(arguments.get("fn_name"), "fn_name"),
+            )
+            verdict = evaluate_property_verdict(prop_res)
+            status_val = (
+                prop_res.receipt.status.value
+                if prop_res.receipt is not None
+                else ("provisional_pass" if prop_res.passed else "failed")
+            )
+            return {
+                "passed": prop_res.passed,
+                "status": status_val,
+                "result": prop_res.model_dump(mode="json"),
+                "verdict": verdict.model_dump(mode="json"),
+                "fallback_mode": True,
+            }
+
+        if solver_norm == "fast_check" or "target" in arguments or "js_target" in arguments:
+            target = arguments.get("target") or arguments.get("js_target")
+            if not isinstance(target, str) or not target.strip():
+                raise ValueError("Missing JS/TS 'target' source or path for fast_check.")
+            fc_runner = FastCheckSchedulerRunner(
+                timeout_ms=float(arguments.get("timeout_ms", 450.0)),
+                max_runs=_coerce_int(arguments.get("max_runs"), "max_runs", 16),
+                workspace_root=ws_root,
+            )
+            prop_res = await asyncio.to_thread(
+                fc_runner.run,
+                target,
+                seed=_coerce_int(arguments.get("seed"), "seed", 0),
+                fn_name=_coerce_optional_str(arguments.get("fn_name"), "fn_name")
+                or "async_target",
+            )
+            verdict = evaluate_property_verdict(prop_res)
+            status_val = (
+                prop_res.receipt.status.value
+                if prop_res.receipt is not None
+                else ("provisional_pass" if prop_res.passed else "failed")
+            )
+            return {
+                "passed": prop_res.passed,
+                "status": status_val,
+                "result": prop_res.model_dump(mode="json"),
+                "verdict": verdict.model_dump(mode="json"),
+                "fallback_mode": True,
+            }
+
+        spec_input: Any = (
+            arguments.get("spec")
+            or arguments.get("triad_spec")
+            or arguments.get("spec_text")
+        )
+        if spec_input is None and arguments.get("spec_path") is not None:
+            spec_input = _read_contained_spec_path(arguments.get("spec_path"), ws_root)
+        if spec_input is None:
+            spec_input = arguments
+        solver_enum: SolverBackend | None = None
+        if solver_norm:
+            solver_enum = SolverBackend(solver_norm)
+        runner = SyncTier1Runner(budget_ms=float(arguments.get("budget_ms", 500.0)))
+        receipt = await asyncio.to_thread(
+            runner.run,
+            spec_input,
+            workspace_root=ws_root,
+            fn_name=_coerce_optional_str(arguments.get("fn_name"), "fn_name"),
+            solver=solver_enum,
+            commit_sha=_coerce_optional_str(arguments.get("commit_sha"), "commit_sha") or "",
+        )
+        return {
+            "passed": receipt.status == VerificationStatus.PROVISIONAL_PASS,
+            "status": receipt.status.value,
+            "receipt": receipt.model_dump(mode="json"),
+            "triad": receipt.triad.model_dump(mode="json") if receipt.triad is not None else None,
+            "fallback_mode": True,
+        }
+
+    async def _run_pvq_solve(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        enqueue = _coerce_bool(arguments.get("enqueue"), "enqueue", False)
+        endpoint = "/v1/pvq/enqueue" if enqueue else "/v1/pvq/solve"
+        payload = dict(arguments)
+        if enqueue:
+            payload.pop("enqueue", None)
+        return await self._call_pvq_via_daemon_or_fallback(
+            endpoint,
+            payload,
+            self._fallback_pvq_solve,
+        )
+
+    async def _fallback_pvq_check_invariants(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        ws_root = _coerce_optional_str(arguments.get("workspace_root"), "workspace_root") or "."
+        target_path = _coerce_optional_str(
+            arguments.get("target_path") or arguments.get("spec_path"),
+            "target_path",
+        )
+        proposed_text = _coerce_optional_str(arguments.get("proposed_text"), "proposed_text")
+        diff_text = _coerce_optional_str(arguments.get("diff_text"), "diff_text")
+        bypass_gates = _coerce_bool(arguments.get("bypass_gates"), "bypass_gates", False)
+
+        lock_receipt = verify_invariants_lock(
+            ws_root,
+            target_path=target_path,
+            proposed_text=proposed_text,
+            diff_text=diff_text,
+            bypass_gates=bypass_gates,
+        )
+
+        spec_text_val = _coerce_optional_str(arguments.get("spec_text"), "spec_text")
+        if spec_text_val is None:
+            spec_text_val = proposed_text
+        code_text_val = _coerce_optional_str(arguments.get("code_text"), "code_text") or ""
+        code_path_val = _coerce_optional_str(arguments.get("code_path"), "code_path")
+        if not code_text_val and code_path_val is not None:
+            cp = Path(code_path_val)
+            if not cp.is_absolute():
+                cp = Path(ws_root) / cp
+            if cp.is_file():
+                code_text_val = cp.read_text(encoding="utf-8", errors="replace")
+
+        raw_yield = arguments.get("yield_count")
+        yield_count_val = _coerce_int(raw_yield, "yield_count", 0) if raw_yield is not None else None
+        atomicity_receipt = None
+        if target_path is not None or spec_text_val is not None or code_text_val:
+            atomicity_receipt = check_atomicity_yield_parity(
+                ws_root,
+                spec_path=target_path,
+                spec_text=spec_text_val,
+                yield_count=yield_count_val,
+                code_text=code_text_val,
+                target_fn=_coerce_optional_str(arguments.get("target_fn"), "target_fn"),
+                bypass_gates=bypass_gates,
+            )
+
+        spec_audit_errors: list[str] = []
+        if arguments.get("spec_audit_card") is not None:
+            card = SpecAuditCard.model_validate(arguments["spec_audit_card"])
+            spec_audit_errors = validate_spec_audit_card(card)
+        elif arguments.get("spec_audit_markdown") is not None:
+            spec_audit_errors = validate_spec_audit_card(
+                _coerce_optional_str(arguments.get("spec_audit_markdown"), "spec_audit_markdown")
+                or ""
+            )
+        elif _coerce_bool(arguments.get("check_spec_audit"), "check_spec_audit", False):
+            audit_path = Path(ws_root) / "SPEC_AUDIT.md"
+            if audit_path.is_file():
+                spec_audit_errors = validate_spec_audit_card(
+                    audit_path.read_text(encoding="utf-8", errors="replace")
+                )
+            else:
+                spec_audit_errors = ["SPEC_AUDIT.md not found."]
+
+        passed = (
+            lock_receipt is None
+            and atomicity_receipt is None
+            and not spec_audit_errors
+        )
+        return {
+            "passed": passed,
+            "lock_ok": lock_receipt is None,
+            "atomicity_ok": atomicity_receipt is None,
+            "lock_receipt": lock_receipt.model_dump(mode="json") if lock_receipt is not None else None,
+            "atomicity_receipt": (
+                atomicity_receipt.model_dump(mode="json") if atomicity_receipt is not None else None
+            ),
+            "spec_audit_errors": spec_audit_errors,
+            "fallback_mode": True,
+        }
+
+    async def _run_pvq_check_invariants(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._call_pvq_via_daemon_or_fallback(
+            "/v1/pvq/check-invariants",
+            arguments,
+            self._fallback_pvq_check_invariants,
+        )
+
+    async def _fallback_pvq_triage_trace(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        triad_res: TriadCheckResult | None = None
+        if arguments.get("triad_result") is not None:
+            triad_res = TriadCheckResult.model_validate(arguments["triad_result"])
+        else:
+            state_graph = arguments.get("state_graph")
+            ce_trace = arguments.get("counterexample_trace")
+            if isinstance(state_graph, dict) or isinstance(ce_trace, list):
+                sg = dict(state_graph) if isinstance(state_graph, dict) else {}
+                ce = list(ce_trace) if isinstance(ce_trace, list) else []
+                triad_res = TriadCheckResult(
+                    spec_id=_coerce_optional_str(arguments.get("spec_id"), "spec_id") or "trace",
+                    safety_passed=not bool(sg.get("failing") or ce),
+                    non_vacuity_passed=True,
+                    liveness_passed=True,
+                    state_graph=sg,
+                    counterexample_trace=ce,
+                )
+
+        healer_driver = ZeroDepDriver()
+        healer = CounterexampleHealer(driver=healer_driver, tiers=TierModelConfig())
+        failure_reason = _coerce_optional_str(arguments.get("failure_reason"), "failure_reason") or ""
+        ws_root = _coerce_optional_str(arguments.get("workspace_root"), "workspace_root") or "."
+        cloud_egress = _coerce_bool(
+            arguments.get("cloud_egress_allowed"), "cloud_egress_allowed", False
+        )
+
+        cause, conf = await healer.classify_counterexample(
+            triad_res,
+            failure_reason=failure_reason,
+            code_snippet=_coerce_optional_str(arguments.get("code_snippet"), "code_snippet") or "",
+            spec_text=_coerce_optional_str(arguments.get("spec_text"), "spec_text") or "",
+            cloud_egress_allowed=cloud_egress,
+        )
+        decision = healer.decide_healing_action(
+            cause,
+            strike_count=_coerce_int(arguments.get("strike_count"), "strike_count", 0),
+            confidence=conf,
+            workspace_root=ws_root,
+            spec_path=_coerce_optional_str(arguments.get("spec_path"), "spec_path"),
+            proposed_spec_text=_coerce_optional_str(
+                arguments.get("proposed_spec_text"), "proposed_spec_text"
+            ),
+            violated_path=_coerce_optional_str(arguments.get("violated_path"), "violated_path"),
+        )
+
+        mermaid_str: str | None = None
+        if triad_res is not None:
+            raw_dtype = _coerce_optional_str(arguments.get("diagram_type"), "diagram_type") or "flowchart"
+            dtype: Literal["stateDiagram-v2", "flowchart"] = (
+                "stateDiagram-v2" if raw_dtype == "stateDiagram-v2" else "flowchart"
+            )
+            mermaid_str = render_mermaid_statechart(triad_res, diagram_type=dtype)
+
+        triage_payload: dict[str, Any] | None = None
+        if (
+            _coerce_bool(arguments.get("run_triage"), "run_triage", False)
+            or arguments.get("old_function_hashes") is not None
+            or arguments.get("new_function_hashes") is not None
+        ):
+            triage_engine = PvqTriageEngine(
+                driver=healer_driver,
+                workspace_root=ws_root,
+                cloud_egress_allowed=cloud_egress,
+            )
+            triage_decision = await triage_engine.triage(
+                old_function_hashes=arguments.get("old_function_hashes"),
+                new_function_hashes=arguments.get("new_function_hashes"),
+                old_yield_counts=arguments.get("old_yield_counts"),
+                new_yield_counts=arguments.get("new_yield_counts"),
+                query_text=(
+                    _coerce_optional_str(arguments.get("query_text"), "query_text")
+                    or failure_reason
+                ),
+                diff_text=_coerce_optional_str(arguments.get("diff_text"), "diff_text") or "",
+            )
+            triage_payload = triage_decision.model_dump(mode="json")
+
+        return {
+            "root_cause": cause.value,
+            "confidence": conf,
+            "healing_decision": decision.model_dump(mode="json"),
+            "mermaid": mermaid_str,
+            "triage": triage_payload,
+            "fallback_mode": True,
+        }
+
+    async def _run_pvq_triage_trace(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._call_pvq_via_daemon_or_fallback(
+            "/v1/pvq/triage-trace",
+            arguments,
+            self._fallback_pvq_triage_trace,
+        )
+
+    @staticmethod
     def _rpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
@@ -1155,8 +1889,14 @@ class McpBridgeAdapter(HarnessAdapter):
                     result = await self._run_context_sieve(arguments)
                 elif tool_name == "quadgate_verify_mutation":
                     result = await self._run_verify_mutation(arguments)
-                else:
+                elif tool_name == "quadgate_audit_completion":
                     result = await self._run_audit_completion(arguments)
+                elif tool_name == "pvq_solve":
+                    result = await self._run_pvq_solve(arguments)
+                elif tool_name == "pvq_check_invariants":
+                    result = await self._run_pvq_check_invariants(arguments)
+                else:
+                    result = await self._run_pvq_triage_trace(arguments)
             except (ValueError, TypeError, ValidationError) as exc:
                 return self._rpc_error(req_id, -32602, f"Invalid params: {exc}")
             except Exception as exc:  # noqa: BLE001

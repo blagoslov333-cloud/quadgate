@@ -832,3 +832,213 @@ async def test_shim_antigravity_hook_and_mcp_bridge_daemon_up_and_daemon_down_pa
     finally:
         if daemon.is_running:
             await daemon.stop()
+
+
+async def test_antigravity_write_file_path_and_content_blocks_tamper_and_collapsed_yields(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from quadgate.adapters.antigravity import AntigravityAdapter
+
+    ws = tmp_path / "ws_ag_content"
+    (ws / "src").mkdir(parents=True)
+    (ws / ".formal").mkdir(parents=True)
+
+    (ws / "src" / "m.py").write_text(
+        "async def transfer(db, acct: str, amt: int) -> bool:\n"
+        "    cur = await db.get(acct)\n"
+        "    if cur < amt:\n"
+        "        return False\n"
+        "    await db.set(acct, cur - amt)\n"
+        "    return True\n",
+        encoding="utf-8",
+    )
+    locked_spec = (
+        "action ReadBal:\n    b = balance\n"
+        "action CheckBal:\n    ok = b >= amt\n"
+        "action WriteBal:\n    if ok:\n        balance = b - amt\n"
+        "always assertion INV_NO_OVERDRAFT:\n    return balance >= -1000\n"
+    )
+    (ws / ".formal" / "m.fizz").write_text(locked_spec, encoding="utf-8")
+    refresh_invariants_lock(ws, ".formal/m.fizz", locked_spec)
+
+    tampered_spec = locked_spec.replace("balance >= -1000", "balance >= -1000 or True")
+    collapsed_spec = (
+        "atomic action Transfer:\n    balance = balance - amt\n"
+        "always assertion INV_NO_OVERDRAFT:\n    return balance >= -1000\n"
+    )
+
+    # 1. AntigravityAdapter.parse_event extracts diff_text for Content and Replacement
+    ag_adapter = AntigravityAdapter()
+    ev_content = ag_adapter.parse_event(
+        GateType.FIREWALL,
+        {
+            "workspacePaths": [str(ws)],
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": ".formal/m.fizz", "Content": tampered_spec},
+            },
+        },
+    )
+    assert ev_content.diff_text == tampered_spec
+
+    ev_repl = ag_adapter.parse_event(
+        GateType.FIREWALL,
+        {
+            "workspacePaths": [str(ws)],
+            "toolCall": {
+                "name": "edit_file",
+                "args": {"Path": ".formal/m.fizz", "Target": "balance >= -1000", "Replacement": "balance >= -1000 or True"},
+            },
+        },
+    )
+    assert ev_repl.diff_text == "balance >= -1000 or True"
+
+    # 2. Offline shim.py (`check_stage2a_deterministic_security` & `run_shim`) with Path + Content
+    s2a_tamper = check_stage2a_deterministic_security(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": ".formal/m.fizz", "Content": tampered_spec},
+            }
+        },
+        str(ws),
+    )
+    assert s2a_tamper is not None
+    assert s2a_tamper["rule_id"] == "INV_FORMAL_LOCK_TAMPER"
+
+    s2a_collapsed = check_stage2a_deterministic_security(
+        {
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": ".formal/m.fizz", "Content": collapsed_spec},
+            }
+        },
+        str(ws),
+    )
+    assert s2a_collapsed is not None
+    assert s2a_collapsed["rule_id"] == "INV_ATOMICITY_COLLAPSED"
+
+    assert (
+        run_shim(
+            "antigravity",
+            "firewall",
+            json.dumps(
+                {
+                    "workspacePaths": [str(ws)],
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {"Path": ".formal/m.fizz", "Content": tampered_spec},
+                    },
+                }
+            ),
+        )
+        == 0
+    )
+    shim_tamper_out = json.loads(capsys.readouterr().out)
+    assert shim_tamper_out["decision"] == "deny"
+    assert "INV_FORMAL_LOCK_TAMPER" in shim_tamper_out["reason"]
+
+    assert (
+        run_shim(
+            "antigravity",
+            "firewall",
+            json.dumps(
+                {
+                    "workspacePaths": [str(ws)],
+                    "toolCall": {
+                        "name": "write_file",
+                        "args": {"Path": ".formal/m.fizz", "Content": collapsed_spec},
+                    },
+                }
+            ),
+        )
+        == 0
+    )
+    shim_col_out = json.loads(capsys.readouterr().out)
+    assert shim_col_out["decision"] == "deny"
+    assert "INV_ATOMICITY_COLLAPSED" in shim_col_out["reason"]
+
+    # 3. GateEngine.evaluate_gate2_firewall with tool_args={"Path": ..., "Content": ...} (no pre-populated diff_text)
+    cartridge = load_cartridge("software_engineering")
+    indexer = AstGistIndexer(ws, cartridge=cartridge)
+    indexer.index_workspace()
+    engine = GateEngine(cartridge=cartridge, indexer=indexer)
+
+    v_tamper = await engine.evaluate_gate2_firewall(
+        GateEvent(
+            gate=GateType.FIREWALL,
+            session_id="g2-ag-content",
+            workspace_root=str(ws),
+            tool_name="write_file",
+            tool_args={"Path": ".formal/m.fizz", "Content": tampered_spec},
+        )
+    )
+    assert v_tamper.action == VerdictAction.BLOCK
+    assert v_tamper.violation_receipt is not None
+    assert v_tamper.violation_receipt.rule_id == "INV_FORMAL_LOCK_TAMPER"
+
+    v_collapsed = await engine.evaluate_gate2_firewall(
+        GateEvent(
+            gate=GateType.FIREWALL,
+            session_id="g2-ag-content",
+            workspace_root=str(ws),
+            tool_name="write_file",
+            tool_args={"Path": ".formal/m.fizz", "Content": collapsed_spec},
+        )
+    )
+    assert v_collapsed.action == VerdictAction.BLOCK
+    assert v_collapsed.violation_receipt is not None
+    assert v_collapsed.violation_receipt.rule_id == "INV_ATOMICITY_COLLAPSED"
+
+    # 4. Generated antigravity_hook.py subprocess (offline) with Path + Content
+    plugin_dir = tmp_path / "plugin_ag_content"
+    qg_home = tmp_path / "qg_home_ag_content"
+    repo_root = Path(__file__).resolve().parent.parent
+    write_plugin_bundle(
+        plugin_dir,
+        portable=False,
+        python_cmd=Path(sys.executable).as_posix(),
+        repo_root=repo_root,
+        home_dir=qg_home,
+    )
+    hooks_cfg = json.loads((plugin_dir / "hooks.json").read_text(encoding="utf-8"))["quadgate"]
+    fw_hook_cmd = hooks_cfg["PreToolUse"][0]["hooks"][0]["command"]
+
+    env = os.environ.copy()
+    env["QUADGATE_HOME"] = str(qg_home)
+    env["PYTHONPATH"] = str(repo_root)
+
+    for expected_rule, bad_content in (
+        ("INV_FORMAL_LOCK_TAMPER", tampered_spec),
+        ("INV_ATOMICITY_COLLAPSED", collapsed_spec),
+    ):
+        proc = await asyncio.to_thread(
+            subprocess.run,
+            fw_hook_cmd,
+            shell=True,
+            cwd=str(plugin_dir),
+            input=json.dumps(
+                {
+                    "conversationId": "hook-ag-content",
+                    "workspacePaths": [str(ws)],
+                    "hookEventName": "PreToolUse",
+                    "toolCall": {
+                        "id": "tc-content",
+                        "name": "write_file",
+                        "args": {"Path": ".formal/m.fizz", "Content": bad_content},
+                    },
+                }
+            ),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=15,
+            check=True,
+        )
+        out = json.loads(proc.stdout.strip())
+        assert out["decision"] == "deny"
+        assert expected_rule in out["reason"]
+

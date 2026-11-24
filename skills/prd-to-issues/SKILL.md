@@ -37,6 +37,7 @@ Present the proposed breakdown as a numbered list. For each slice, show:
 
 - **Title**: short descriptive name
 - **Type**: HITL / AFK
+- **PVQ Required**: yes / no (mark `yes` for stateful, concurrent, lock, auth, billing, or queue slices)
 - **Blocked by**: which other slices (if any) must complete first
 - **User stories covered**: which user stories from the PRD this addresses
 
@@ -73,6 +74,7 @@ A concise description of this vertical slice. Describe the end-to-end behavior, 
 - [ ] Criterion 1
 - [ ] Criterion 2
 - [ ] Criterion 3
+- [ ] (If PVQ Required = `yes`; keep low-risk slices lightweight) Triad spec + red-first mutation proof + `.formal/invariants.lock` + 3-line `SPEC_AUDIT.md`
 
 ## Blocked by
 

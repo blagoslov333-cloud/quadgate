@@ -65,6 +65,11 @@ When QuadGate hooks and MCP tools are active in Antigravity:
    - Route high-blast-radius, security-sensitive, kernel, or multi-file architecture tasks to `gemini-4-argon-high` or `gemini-4-carbon-high`.
    - Let Gate 3 automatically rewrite `model` via `overwrite` when a task's blast radius or historical failure rate (`R_hist`) warrants promotion or floor downgrade.
 4. **Gate 4 (Truth Oracle & Completeness Audit):** Verify syntax/lint checks cleanly and ensure every clause of the user request is addressed before ending turns that perform work.
+5. **Gate 5 / PVQ-Stack (Scope-Gated Formal Verification):** Stay silent on docs, styling, creative tasks, and trivial edits; apply proactively on stateful, concurrent, lock, auth, billing, queue, or `.formal/invariants.lock`-guarded code:
+   - **New critical logic:** Load `pvq-create` to draft a Triad spec, prove red-first concrete code mutation via `pvq_solve`, seal `.formal/invariants.lock`, and write a 3-line `SPEC_AUDIT.md`.
+   - **Guarded edits (`.formal/invariants.lock` or `specs/` present):** Run `pvq_triage_trace` first (`< 3 ms` AST skip on cosmetic refactors); on failures load `pvq-maintain` for 1-strike ECC healing without ever relaxing `.formal/invariants.lock`.
+   - **Before finishing:** Run `pvq_check_invariants` + `pvq_solve` (`pvq-verify`), obeying the **Deterministic Domination Axiom** (`P(Accept | Oracle Fails) = 0`).
+   - **On counterexamples:** Visualize shortest failing paths with `pvq-statechart` / `pvq_triage_trace` instead of guessing from raw traces.
 """
 
 _SKILL_MD = """---
@@ -124,7 +129,7 @@ When enabled, use:
 
 _PVQ_CREATE_SKILL_MD = """---
 name: pvq-create
-description: Author PVQ-Stack Triad formal specifications with mandatory red-first concrete code mutation verification before sealing `.formal/invariants.lock` and emitting a 3-line `SPEC_AUDIT.md` contract card.
+description: Author PVQ-Stack Triad formal specifications with mandatory red-first concrete code mutation verification before sealing `.formal/invariants.lock` and emitting a 3-line `SPEC_AUDIT.md` contract card. Use proactively when creating or materially modifying stateful, concurrent, lock, auth, billing, or queue logic.
 ---
 
 # `/pvq-create` — Triad Spec Authoring & Red-First Proof
@@ -149,7 +154,7 @@ Use this skill when creating a new formal Triad specification (`Safety`, `Non-Va
 
 _PVQ_VERIFY_SKILL_MD = """---
 name: pvq-verify
-description: Execute full PVQ-Stack verification across `.formal/invariants.lock`, AST yield-boundary atomicity, Sync Tier-1 / Tier-2 solvers, daemon receipt status, and Deterministic Domination enforcement.
+description: Execute full PVQ-Stack verification across `.formal/invariants.lock`, AST yield-boundary atomicity, Sync Tier-1 / Tier-2 solvers, daemon receipt status, and Deterministic Domination enforcement. Use proactively before completing code changes in any workspace containing `.formal/invariants.lock` or `specs/`.
 ---
 
 # `/pvq-verify` — Full PVQ Verification & Receipt Audit
@@ -177,7 +182,7 @@ Use this skill to verify a module or workspace end-to-end before merging or conc
 
 _PVQ_MAINTAIN_SKILL_MD = """---
 name: pvq-maintain
-description: Triage AST hash drift (`< 3 ms` cosmetic skips vs. semantic re-verification), classify counterexamples with `pvq_triage_trace`, run 1-strike ECC healing without relaxing `.formal/invariants.lock`, and handle `[bypass-gates]` contract updates.
+description: Triage AST hash drift (`< 3 ms` cosmetic skips vs. semantic re-verification), classify counterexamples with `pvq_triage_trace`, run 1-strike ECC healing without relaxing `.formal/invariants.lock`, and handle `[bypass-gates]` contract updates. Use proactively when refactoring or debugging failures in code guarded by `.formal/invariants.lock` or `specs/`.
 ---
 
 # `/pvq-maintain` — Drift Triage & 1-Strike ECC Maintenance
@@ -200,7 +205,7 @@ Use this skill when modifying verified code, debugging a red verification run, o
 
 _PVQ_STATECHART_SKILL_MD = """---
 name: pvq-statechart
-description: Render deterministic symbolic $O(V + E)$ Mermaid statecharts (`flowchart` or `stateDiagram-v2`) highlighting `.breaks` states and shortest counterexample traces with zero Chromium overhead.
+description: Render deterministic symbolic $O(V + E)$ Mermaid statecharts (`flowchart` or `stateDiagram-v2`) highlighting `.breaks` states and shortest counterexample traces with zero Chromium overhead. Use proactively when a Triad check or formal solver fails and the counterexample trace needs visual inspection.
 ---
 
 # `/pvq-statechart` — Symbolic Mermaid Statechart Visualizer
@@ -1439,7 +1444,25 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
         raw_verdict = _forward(eval_payload, home_dir)
         if not raw_verdict:
             return {}
-        return _format_protojson_dict("PreInvocation", raw_verdict)
+        proto = _format_protojson_dict("PreInvocation", raw_verdict)
+        if proto and os.path.isfile(os.path.join(active_ws, ".formal", "invariants.lock")):
+            inject_steps = proto.get("injectSteps")
+            if isinstance(inject_steps, list):
+                for step in inject_steps:
+                    if not isinstance(step, dict):
+                        continue
+                    sys_msg = step.get("systemMessage")
+                    if isinstance(sys_msg, dict) and isinstance(sys_msg.get("systemMessage"), str):
+                        msg_text = sys_msg["systemMessage"]
+                        if "[PVQ_ACTIVE]" not in msg_text:
+                            sys_msg["systemMessage"] = (
+                                msg_text
+                                + "\n[PVQ_ACTIVE]: .formal/invariants.lock detected — "
+                                "run pvq_triage_trace on code edits (<3ms AST skip) and "
+                                "pvq_check_invariants + pvq_solve before finishing."
+                            )
+                        break
+        return proto
 
     if event_name == "firewall":
         tool_name, _ = _extract_tool_info(payload)

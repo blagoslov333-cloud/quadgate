@@ -49,6 +49,7 @@ Before writing any code:
 - [ ] Confirm with user what interface changes are needed
 - [ ] Confirm with user which behaviors to test (prioritize)
 - [ ] Identify opportunities for [deep modules](deep-modules.md) (small interface, deep implementation)
+- [ ] Flag stateful, concurrent, lock, auth, or queue behaviors for `/pvq-create` (Triad spec + red-first mutation + `.formal/invariants.lock`)
 - [ ] Design interfaces for [testability](interface-design.md)
 - [ ] List the behaviors to test (not implementation steps)
 - [ ] Get user approval on the plan
@@ -83,6 +84,7 @@ Rules:
 - Only enough code to pass current test
 - Don't anticipate future tests
 - Keep tests focused on observable behavior
+- On async/stateful slices, pair Red→Green checks with `pvq_solve` (`z3`, `hypothesis`, or `fast_check`) when `.formal/` or concurrency risks apply
 
 ### 4. Refactor
 
@@ -93,6 +95,7 @@ After all tests pass, look for [refactor candidates](refactoring.md):
 - [ ] Apply SOLID principles where natural
 - [ ] Consider what new code reveals about existing code
 - [ ] Run tests after each refactor step
+- [ ] In PVQ-guarded repos, run `pvq_triage_trace` (`< 3 ms` AST skip on cosmetic refactors) without relaxing `.formal/invariants.lock`
 
 **Never refactor while RED.** Get to GREEN first.
 

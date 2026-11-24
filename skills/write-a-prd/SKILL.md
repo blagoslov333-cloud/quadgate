@@ -62,10 +62,11 @@ A list of testing decisions that were made. Include:
 - A description of what makes a good test (only test external behavior, not implementation details)
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
+- Which critical stateful, concurrent, or invariant-sensitive modules require PVQ Triad specs (safety, reachability canary, weak-fairness liveness)
 
 ## Out of Scope
 
-A description of the things that are out of scope for this PRD.
+A description of the things that are out of scope for this PRD (including unchecked external SLAs or assumptions to surface in `SPEC_AUDIT.md`).
 
 ## Further Notes
 

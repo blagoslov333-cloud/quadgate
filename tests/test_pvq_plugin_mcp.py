@@ -112,6 +112,24 @@ def test_plugin_bundle_and_install_global_include_pvq_skills_and_blind_swarm_pla
         assert tool_name in qg_skill
         assert tool_name in readme_text
 
+    # 4b. Verify always-on AGENTS.md Rule 5 and proactive trigger descriptions on all 4 pvq-* skills
+    agents_rules = (installed_dir / "rules" / "AGENTS.md").read_text(encoding="utf-8")
+    for marker in (
+        "PVQ-Stack",
+        "pvq-create",
+        "pvq_triage_trace",
+        "pvq_check_invariants",
+        "pvq_solve",
+        "Deterministic Domination",
+    ):
+        assert marker in agents_rules
+
+    for skill_text in (create_skill, verify_skill, maintain_skill, statechart_skill):
+        desc_line = next(
+            line for line in skill_text.splitlines() if line.startswith("description:")
+        )
+        assert "Use proactively" in desc_line or "Use when" in desc_line
+
     # 5. Verify blind Extractor vs. Breaker Swarm playbook + helper
     templates = get_pvq_swarm_playbook_templates()
     assert "pvq_swarm_extractor_breaker.md" in templates
@@ -849,6 +867,122 @@ class WalletMachine(StatefulMachine):
             assert validate_mermaid_syntax(triage_live["mermaid"]) == []
         finally:
             live_adapter.close()
+    finally:
+        await daemon.stop()
+
+
+async def test_pre_invocation_hook_injects_pvq_active_only_on_turn1_when_lock_present(
+    tmp_path: Path,
+) -> None:
+    """Turn 1 PreInvocation appends [PVQ_ACTIVE] iff .formal/invariants.lock exists; Turn 2 returns {}."""
+    import asyncio
+    import os
+    import subprocess
+    import sys
+
+    ws_with_lock = tmp_path / "ws_with_lock"
+    (ws_with_lock / ".formal").mkdir(parents=True)
+    (ws_with_lock / ".formal" / "invariants.lock").write_text(
+        json.dumps({"version": 1, "entries": {}}),
+        encoding="utf-8",
+    )
+    (ws_with_lock / "ledger.py").write_text("def debit(x):\n    return x - 1\n", encoding="utf-8")
+
+    ws_no_lock = tmp_path / "ws_no_lock"
+    ws_no_lock.mkdir(parents=True)
+    (ws_no_lock / "ledger.py").write_text("def debit(x):\n    return x - 1\n", encoding="utf-8")
+
+    plugin_dir = tmp_path / "plugin"
+    write_plugin_bundle(
+        plugin_dir,
+        portable=False,
+        python_cmd=Path(sys.executable).as_posix(),
+        repo_root=Path(__file__).resolve().parent.parent,
+        home_dir=tmp_path / "qg_home",
+    )
+
+    qg_home = tmp_path / "qg_home"
+    daemon = QuadGateDaemon(
+        DaemonConfig(host="127.0.0.1", port=0),
+        home_dir=qg_home,
+        tiers=TierModelConfig(frontier="pro", mid="flash", floor="flash_lite"),
+    )
+    await daemon.start()
+    try:
+        await daemon._get_or_create_workspace(str(ws_with_lock))
+        await daemon._get_or_create_workspace(str(ws_no_lock))
+        hook_cmd = [
+            sys.executable,
+            str(plugin_dir / "hooks" / "antigravity_hook.py"),
+            "--event",
+            "pre_invocation",
+        ]
+        env = os.environ.copy()
+        env["QUADGATE_HOME"] = str(qg_home)
+        env["QUADGATE_DAEMON_HOST"] = "127.0.0.1"
+        env["QUADGATE_DAEMON_PORT"] = str(daemon.bound_port)
+        env["QUADGATE_TOKEN_PATH"] = str(daemon.token_path)
+        env["QUADGATE_STATE_PATH"] = str(daemon.state_path)
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        existing_pp = env.get("PYTHONPATH", "")
+        if repo_root not in existing_pp.split(os.pathsep):
+            env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pp}" if existing_pp else repo_root
+
+        def _invoke_sync(payload: dict[str, Any]) -> dict[str, Any]:
+            proc = subprocess.run(
+                hook_cmd,
+                cwd=str(plugin_dir),
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                timeout=25,
+                check=True,
+            )
+            assert proc.stderr.strip() == ""
+            return json.loads(proc.stdout.strip())
+
+        async def _invoke(payload: dict[str, Any]) -> dict[str, Any]:
+            return await asyncio.to_thread(_invoke_sync, payload)
+
+        turn1_locked = await _invoke(
+            {
+                "conversationId": "pvq-active-conv-1",
+                "invocationNum": 1,
+                "workspacePaths": [str(ws_with_lock)],
+                "hookEventName": "PreInvocation",
+                "lastUserInput": "Update debit in ledger.py safely",
+            }
+        )
+        assert "injectSteps" in turn1_locked
+        sys_msg1 = turn1_locked["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "[QUADGATE_CONTEXT_HINTS]" in sys_msg1
+        assert "[PVQ_ACTIVE]" in sys_msg1
+
+        turn2_locked = await _invoke(
+            {
+                "conversationId": "pvq-active-conv-1",
+                "invocationNum": 2,
+                "workspacePaths": [str(ws_with_lock)],
+                "hookEventName": "PreInvocation",
+                "lastUserInput": "Run checks on ledger.py",
+            }
+        )
+        assert turn2_locked == {}
+
+        turn1_unlocked = await _invoke(
+            {
+                "conversationId": "pvq-active-conv-2",
+                "invocationNum": 1,
+                "workspacePaths": [str(ws_no_lock)],
+                "hookEventName": "PreInvocation",
+                "lastUserInput": "Update debit in ledger.py safely",
+            }
+        )
+        assert "injectSteps" in turn1_unlocked
+        sys_msg_unlocked = turn1_unlocked["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "[PVQ_ACTIVE]" not in sys_msg_unlocked
     finally:
         await daemon.stop()
 

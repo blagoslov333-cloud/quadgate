@@ -40,6 +40,7 @@ Before committing, run the feedback loops:
 
 - `npm run test` to run the tests
 - `npm run typecheck` to run the type checker
+- If `.formal/` or `specs/` exists, run `pvq_check_invariants` + `pvq_solve` (plus `quadgate daemon verify-status` if running live) and **never weaken or relax `.formal/invariants.lock`** on AFK tasks
 
 # COMMIT
 

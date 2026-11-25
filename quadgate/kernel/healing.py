@@ -303,6 +303,7 @@ class SelfHealingEngine:
         tiers: TierModelConfig | None = None,
         grey_zone_low: float = 0.60,
         grey_zone_high: float = 0.84,
+        state_graph: Any | None = None,
     ) -> None:
         if (
             isinstance(grey_zone_low, bool)
@@ -326,6 +327,7 @@ class SelfHealingEngine:
         self.tiers = tiers or TierModelConfig()
         self.grey_zone_low = float(grey_zone_low)
         self.grey_zone_high = float(grey_zone_high)
+        self.state_graph = state_graph
 
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
@@ -546,6 +548,12 @@ class SelfHealingEngine:
                         (ws_hash, source, target, now_ns),
                     )
 
+        if self.state_graph is not None:
+            for source in sources:
+                self.state_graph.record_miss_edge(
+                    ws_hash, source, target, now_ns=now_ns
+                )
+
     async def observe_tool_event(self, event: GateEvent) -> list[tuple[str, str]]:
         """Track reads after Turn-1 hints and link non-hinted read files when mutated."""
         tool_kind = _classify_tool(event.tool_name)
@@ -641,6 +649,12 @@ class SelfHealingEngine:
                         (now_ns, event.session_id, ws_hash, target),
                     )
                     read_state[target] = 1
+
+        if self.state_graph is not None and recorded_links:
+            for source, target in recorded_links:
+                self.state_graph.record_miss_edge(
+                    ws_hash, source, target, now_ns=now_ns
+                )
 
         return recorded_links
 

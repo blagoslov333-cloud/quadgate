@@ -123,6 +123,16 @@ class CoChangeGraph:
 
         return self.build_from_log_text(proc.stdout)
 
+    def export_strong_pairs(
+        self, min_weight: float = 0.40
+    ) -> list[tuple[str, str, float]]:
+        """Return sorted (src, dst, weight) pairs where weight strictly exceeds min_weight."""
+        strong: list[tuple[str, str, float]] = []
+        for (src, dst), weight in self._weights.items():
+            if weight > min_weight and src != dst:
+                strong.append((src, dst, weight))
+        return sorted(strong)
+
     def weight(self, path_a: str, path_b: str) -> float:
         """Return historical co-change affinity between two repository paths."""
         norm_a = self._normalize_path(path_a)

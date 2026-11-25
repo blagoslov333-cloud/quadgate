@@ -16,10 +16,12 @@ from typing import Any, Final, Self
 from quadgate.contracts import (
     BiTemporalFact,
     EdgeType,
+    IndexedGist,
     StateEdge,
     TrustTier,
     ViolationReceipt,
 )
+from quadgate.index.ast_gists import extract_import_edges
 from quadgate.index.sqlite_fts import (
     SqliteFtsStore,
     check_text_air_gap,
@@ -758,7 +760,114 @@ class StateGraphStore:
             rows = conn.execute(sql, tuple(params)).fetchall()
             return [_row_to_fact(r) for r in rows]
 
-    def upsert_edges(self, edges: Sequence[StateEdge]) -> int:
+    def upsert_edge(
+        self,
+        workspace_hash: str,
+        src_node: str,
+        dst_node: str,
+        edge_type: EdgeType | str,
+        *,
+        weight: float = 1.0,
+        reinforce: bool = False,
+        evidence_count: int = 1,
+        updated_at_ns: int | None = None,
+        expires_at_ns: int | None = None,
+    ) -> StateEdge:
+        """Idempotently insert or update a state graph edge, optionally reinforcing evidence_count."""
+        norm_type = edge_type if isinstance(edge_type, EdgeType) else EdgeType(str(edge_type))
+        current_ns = time.time_ns() if updated_at_ns is None else int(updated_at_ns)
+        flt_weight = max(0.0, float(weight))
+        init_evidence = max(1, int(evidence_count))
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+            with conn:
+                if reinforce:
+                    conn.execute(
+                        """
+                        INSERT INTO state_edges (
+                            workspace_hash, src_node, dst_node, edge_type,
+                            weight, evidence_count, updated_at_ns, expires_at_ns
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
+                            weight = excluded.weight,
+                            evidence_count = state_edges.evidence_count + 1,
+                            updated_at_ns = excluded.updated_at_ns,
+                            expires_at_ns = excluded.expires_at_ns
+                        """,
+                        (
+                            workspace_hash,
+                            src_node,
+                            dst_node,
+                            norm_type.value,
+                            flt_weight,
+                            init_evidence,
+                            current_ns,
+                            expires_at_ns,
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO state_edges (
+                            workspace_hash, src_node, dst_node, edge_type,
+                            weight, evidence_count, updated_at_ns, expires_at_ns
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
+                            weight = excluded.weight,
+                            evidence_count = excluded.evidence_count,
+                            updated_at_ns = excluded.updated_at_ns,
+                            expires_at_ns = excluded.expires_at_ns
+                        """,
+                        (
+                            workspace_hash,
+                            src_node,
+                            dst_node,
+                            norm_type.value,
+                            flt_weight,
+                            init_evidence,
+                            current_ns,
+                            expires_at_ns,
+                        ),
+                    )
+
+                cnt_row = conn.execute(
+                    "SELECT count(*) FROM state_edges WHERE workspace_hash = ?",
+                    (workspace_hash,),
+                ).fetchone()
+                edge_count = int(cnt_row[0]) if cnt_row else 0
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, edge_count
+                    ) VALUES (?, '', ?, ?)
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        edge_count = excluded.edge_count,
+                        last_accessed_ns = excluded.last_accessed_ns
+                    """,
+                    (workspace_hash, current_ns, edge_count),
+                )
+
+                row = conn.execute(
+                    """
+                    SELECT workspace_hash, src_node, dst_node, edge_type,
+                           weight, evidence_count, updated_at_ns, expires_at_ns
+                    FROM state_edges
+                    WHERE workspace_hash = ? AND src_node = ? AND dst_node = ? AND edge_type = ?
+                    """,
+                    (workspace_hash, src_node, dst_node, norm_type.value),
+                ).fetchone()
+
+            if row is None:
+                raise RuntimeError("Failed to retrieve upserted edge row.")
+            return _row_to_edge(row)
+
+    def upsert_edges(
+        self,
+        edges: Sequence[StateEdge],
+        *,
+        reinforce: bool = False,
+    ) -> int:
         """Insert or update state graph structural/co-change/miss-event edges."""
         if not edges:
             return 0
@@ -768,32 +877,62 @@ class StateGraphStore:
             written = 0
             with conn:
                 for edge in edges:
-                    conn.execute(
-                        """
-                        INSERT INTO state_edges (
-                            workspace_hash, src_node, dst_node, edge_type,
-                            weight, evidence_count, updated_at_ns, expires_at_ns
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
-                            weight = excluded.weight,
-                            evidence_count = state_edges.evidence_count + excluded.evidence_count,
-                            updated_at_ns = excluded.updated_at_ns,
-                            expires_at_ns = excluded.expires_at_ns
-                        """,
-                        (
-                            edge.workspace_hash,
-                            edge.src_node,
-                            edge.dst_node,
-                            edge.edge_type.value,
-                            edge.weight,
-                            edge.evidence_count,
-                            edge.updated_at_ns,
-                            edge.expires_at_ns,
-                        ),
+                    e_type = (
+                        edge.edge_type.value
+                        if isinstance(edge.edge_type, EdgeType)
+                        else str(edge.edge_type)
                     )
+                    if reinforce:
+                        conn.execute(
+                            """
+                            INSERT INTO state_edges (
+                                workspace_hash, src_node, dst_node, edge_type,
+                                weight, evidence_count, updated_at_ns, expires_at_ns
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
+                                weight = excluded.weight,
+                                evidence_count = state_edges.evidence_count + excluded.evidence_count,
+                                updated_at_ns = excluded.updated_at_ns,
+                                expires_at_ns = excluded.expires_at_ns
+                            """,
+                            (
+                                edge.workspace_hash,
+                                edge.src_node,
+                                edge.dst_node,
+                                e_type,
+                                edge.weight,
+                                edge.evidence_count,
+                                edge.updated_at_ns,
+                                edge.expires_at_ns,
+                            ),
+                        )
+                    else:
+                        conn.execute(
+                            """
+                            INSERT INTO state_edges (
+                                workspace_hash, src_node, dst_node, edge_type,
+                                weight, evidence_count, updated_at_ns, expires_at_ns
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
+                                weight = excluded.weight,
+                                evidence_count = excluded.evidence_count,
+                                updated_at_ns = excluded.updated_at_ns,
+                                expires_at_ns = excluded.expires_at_ns
+                            """,
+                            (
+                                edge.workspace_hash,
+                                edge.src_node,
+                                edge.dst_node,
+                                e_type,
+                                edge.weight,
+                                edge.evidence_count,
+                                edge.updated_at_ns,
+                                edge.expires_at_ns,
+                            ),
+                        )
                     written += 1
 
-                # Update workspace_meta edge count
+                now_ns = time.time_ns()
                 ws_hashes = {e.workspace_hash for e in edges}
                 for ws in ws_hashes:
                     cnt_row = conn.execute(
@@ -803,12 +942,251 @@ class StateGraphStore:
                     edge_count = int(cnt_row[0]) if cnt_row else 0
                     conn.execute(
                         """
-                        UPDATE workspace_meta SET edge_count = ? WHERE workspace_hash = ?
+                        INSERT INTO workspace_meta (
+                            workspace_hash, workspace_root, last_accessed_ns, edge_count
+                        ) VALUES (?, '', ?, ?)
+                        ON CONFLICT(workspace_hash) DO UPDATE SET
+                            edge_count = excluded.edge_count,
+                            last_accessed_ns = excluded.last_accessed_ns
                         """,
-                        (edge_count, ws),
+                        (ws, now_ns, edge_count),
                     )
 
             return written
+
+    def get_neighbors(
+        self,
+        workspace_hash: str,
+        node: str,
+        *,
+        direction: str = "both",
+        edge_types: Sequence[EdgeType | str] | None = None,
+        min_weight: float = 0.0,
+        now_ns: int | None = None,
+    ) -> list[StateEdge]:
+        """Query state graph neighbors in given direction, filtering expired and sorting deterministically."""
+        clean_dir = direction.strip().lower()
+        if clean_dir not in ("out", "in", "both"):
+            raise ValueError(
+                f"Invalid direction: {direction!r} (must be 'out', 'in', or 'both')"
+            )
+
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+
+            clauses = [
+                "workspace_hash = ?",
+                "weight >= ?",
+                "(expires_at_ns IS NULL OR expires_at_ns > ?)",
+            ]
+            params: list[Any] = [workspace_hash, float(min_weight), current_ns]
+
+            if clean_dir == "out":
+                clauses.append("src_node = ?")
+                params.append(node)
+            elif clean_dir == "in":
+                clauses.append("dst_node = ?")
+                params.append(node)
+            else:
+                clauses.append("(src_node = ? OR dst_node = ?)")
+                params.extend([node, node])
+
+            if edge_types is not None and len(edge_types) > 0:
+                normalized_types = [
+                    t.value if isinstance(t, EdgeType) else str(t) for t in edge_types
+                ]
+                placeholders = ",".join("?" for _ in normalized_types)
+                clauses.append(f"edge_type IN ({placeholders})")
+                params.extend(normalized_types)
+
+            sql = f"""
+                SELECT workspace_hash, src_node, dst_node, edge_type,
+                       weight, evidence_count, updated_at_ns, expires_at_ns
+                FROM state_edges
+                WHERE {" AND ".join(clauses)}
+                ORDER BY weight DESC, evidence_count DESC, dst_node ASC, src_node ASC
+            """
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [_row_to_edge(r) for r in rows]
+
+    def delete_expired_edges(self, now_ns: int | None = None) -> int:
+        """Purge expired state_edges and refresh workspace_meta.edge_count."""
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+            with conn:
+                affected_ws_rows = conn.execute(
+                    """
+                    SELECT DISTINCT workspace_hash
+                    FROM state_edges
+                    WHERE expires_at_ns IS NOT NULL AND expires_at_ns <= ?
+                    """,
+                    (current_ns,),
+                ).fetchall()
+                affected_ws = [str(r[0]) for r in affected_ws_rows]
+
+                cur = conn.execute(
+                    "DELETE FROM state_edges WHERE expires_at_ns IS NOT NULL AND expires_at_ns <= ?",
+                    (current_ns,),
+                )
+                deleted = int(cur.rowcount)
+
+                for ws in affected_ws:
+                    cnt_row = conn.execute(
+                        "SELECT count(*) FROM state_edges WHERE workspace_hash = ?",
+                        (ws,),
+                    ).fetchone()
+                    edge_count = int(cnt_row[0]) if cnt_row else 0
+                    conn.execute(
+                        """
+                        INSERT INTO workspace_meta (
+                            workspace_hash, workspace_root, last_accessed_ns, edge_count
+                        ) VALUES (?, '', ?, ?)
+                        ON CONFLICT(workspace_hash) DO UPDATE SET
+                            edge_count = excluded.edge_count,
+                            last_accessed_ns = excluded.last_accessed_ns
+                        """,
+                        (ws, current_ns, edge_count),
+                    )
+
+            return deleted
+
+    def sync_import_edges(
+        self,
+        workspace_hash: str,
+        gists: Sequence[IndexedGist],
+        *,
+        weight: float = 1.0,
+        now_ns: int | None = None,
+    ) -> int:
+        """Extract and persist EdgeType.IMPORTS edges from IndexedGists."""
+        if not gists:
+            return 0
+
+        pairs = extract_import_edges(gists)
+        if not pairs:
+            return 0
+
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+        edges = [
+            StateEdge(
+                workspace_hash=workspace_hash,
+                src_node=src,
+                dst_node=dst,
+                edge_type=EdgeType.IMPORTS,
+                weight=float(weight),
+                evidence_count=1,
+                updated_at_ns=current_ns,
+                expires_at_ns=None,
+            )
+            for src, dst in pairs
+            if src != dst
+        ]
+        return self.upsert_edges(edges, reinforce=False)
+
+    def sync_cochange_edges(
+        self,
+        workspace_hash: str,
+        cochange_pairs: Sequence[tuple[str, str, float]],
+        *,
+        min_weight: float = 0.40,
+        now_ns: int | None = None,
+    ) -> int:
+        """Persist EdgeType.COCHANGE edges where weight strictly > min_weight."""
+        if not cochange_pairs:
+            return 0
+
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+        edges: list[StateEdge] = []
+        for src, dst, w in cochange_pairs:
+            flt_w = float(w)
+            if flt_w > min_weight and src != dst:
+                edges.append(
+                    StateEdge(
+                        workspace_hash=workspace_hash,
+                        src_node=src,
+                        dst_node=dst,
+                        edge_type=EdgeType.COCHANGE,
+                        weight=flt_w,
+                        evidence_count=1,
+                        updated_at_ns=current_ns,
+                        expires_at_ns=None,
+                    )
+                )
+        return self.upsert_edges(edges, reinforce=False)
+
+    def record_miss_edge(
+        self,
+        workspace_hash: str,
+        src_path: str,
+        dst_path: str,
+        *,
+        now_ns: int | None = None,
+    ) -> StateEdge | None:
+        """Reinforce EdgeType.MISS_EVENT with smooth weight scaling min(1.0, 0.4 + 0.2 * count)."""
+        clean_src = src_path.strip().replace("\\", "/")
+        while clean_src.startswith("./"):
+            clean_src = clean_src[2:]
+
+        clean_dst = dst_path.strip().replace("\\", "/")
+        while clean_dst.startswith("./"):
+            clean_dst = clean_dst[2:]
+
+        if not clean_src or not clean_dst or clean_src == clean_dst:
+            return None
+
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO state_edges (
+                        workspace_hash, src_node, dst_node, edge_type,
+                        weight, evidence_count, updated_at_ns, expires_at_ns
+                    ) VALUES (?, ?, ?, 'miss_event', 0.6, 1, ?, NULL)
+                    ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
+                        evidence_count = state_edges.evidence_count + 1,
+                        weight = min(1.0, 0.4 + 0.2 * (state_edges.evidence_count + 1)),
+                        updated_at_ns = excluded.updated_at_ns
+                    """,
+                    (workspace_hash, clean_src, clean_dst, current_ns),
+                )
+
+                cnt_row = conn.execute(
+                    "SELECT count(*) FROM state_edges WHERE workspace_hash = ?",
+                    (workspace_hash,),
+                ).fetchone()
+                edge_count = int(cnt_row[0]) if cnt_row else 0
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, edge_count
+                    ) VALUES (?, '', ?, ?)
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        edge_count = excluded.edge_count,
+                        last_accessed_ns = excluded.last_accessed_ns
+                    """,
+                    (workspace_hash, current_ns, edge_count),
+                )
+
+                row = conn.execute(
+                    """
+                    SELECT workspace_hash, src_node, dst_node, edge_type,
+                           weight, evidence_count, updated_at_ns, expires_at_ns
+                    FROM state_edges
+                    WHERE workspace_hash = ? AND src_node = ? AND dst_node = ? AND edge_type = 'miss_event'
+                    """,
+                    (workspace_hash, clean_src, clean_dst),
+                ).fetchone()
+
+            if row is None:
+                return None
+            return _row_to_edge(row)
 
     def query_edges(
         self,

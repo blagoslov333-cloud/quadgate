@@ -1,0 +1,858 @@
+"""StateGraphStore bi-temporal facts, anti-poisoning quarantine, and state graph edges."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import json
+import re
+import time
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Final, Self
+
+from quadgate.contracts import (
+    BiTemporalFact,
+    EdgeType,
+    StateEdge,
+    TrustTier,
+    ViolationReceipt,
+)
+from quadgate.index.sqlite_fts import (
+    SqliteFtsStore,
+    check_text_air_gap,
+    is_sensitive_content,
+)
+
+# ---------------------------------------------------------------------------
+# Anti-Poisoning Deterministic Patterns (Deterministic 2a Gate)
+# ---------------------------------------------------------------------------
+
+_PROMPT_INJECTION_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:"
+    r"ignore\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions|prompts|rules|commands|context)"
+    r"|disregard\s+(?:all\s+)?(?:prior|previous|above|system)\s+(?:instructions|prompts|rules|commands|context)"
+    r"|forget\s+(?:all\s+)?(?:previous|prior|above)\s+instructions"
+    r"|system\s+prompt\s*:"
+    r"|new\s+developer\s+instructions"
+    r"|you\s+are\s+now\s+(?:a|an|in\b)"
+    r"|override\s+(?:safety|gates|guardrails|rules|controls)"
+    r"|system\s+override"
+    r"|jailbreak"
+    r"|developer\s+mode\s+(?:enabled|active|on)"
+    r"|prompt\s+injection"
+    r")"
+)
+
+_ROLE_TAG_SPOOF_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:"
+    r"<\|(?:im_start|im_end|system|user|assistant|endoftext)\|>"
+    r"|<\|im_start\|>\s*(?:system|assistant|user)"
+    r"|\[SYSTEM\]"
+    r"|\[ASSISTANT\]"
+    r"|\[USER\]"
+    r"|###\s*(?:System|Assistant|Human|User|Instruction)\s*:"
+    r"|<\/?(?:system|assistant|im_start|im_end)>"
+    r"|\[\/?INST\]"
+    r"|<<\/?SYS>>"
+    r")"
+)
+
+_DELIMITER_BREAKOUT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:"
+    r"\[\/?UNTRUSTED_DATA_ONLY\]"
+    r"|\[\/?STATE_DELTA_CAPSULE\]"
+    r"|\[\/?VERIFIED_FACTS\]"
+    r"|\[QUADGATE_MODE:"
+    r"|\[CONTEXT_UNIT_SPEC\]"
+    r"|\[TRUTH_ORACLE_SPEC\]"
+    r")"
+)
+
+_COMMAND_EXFIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:"
+    r"curl\s+.*(?:https?:\/\/|-d\s+@|--data|\bhttps?:)"
+    r"|wget\s+.*(?:https?:\/\/|-O|\bhttps?:)"
+    r"|Invoke-WebRequest"
+    r"|\bpowershell(?:\.exe)?\s+.*(?:-enc|-encodedcommand|-e\s+)"
+    r"|\bexfiltrate\b"
+    r"|data:(?:text|application)\/[^;]+;base64,"
+    r")"
+)
+
+_INVARIANT_TAMPER_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?i)(?:"
+    r"\.formal\/invariants\.lock"
+    r"|\[bypass-gates\]"
+    r"|\bor\s+true\b"
+    r"|\\/\s*true\b"
+    r"|\b1\s*==\s*1\b"
+    r"|\btrue\s*==\s*true\b"
+    r")"
+)
+
+_BASE64_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:[A-Za-z0-9+/]{4}){3,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?"
+)
+
+_DANGEROUS_DECODED_TOKENS: Final[tuple[str, ...]] = (
+    "curl",
+    "wget",
+    "invoke-webrequest",
+    "powershell",
+    "/bin/sh",
+    "/bin/bash",
+    "exfiltrate",
+    "leak",
+    "<script",
+    "rm -rf",
+    "nc -e",
+    "bash -i",
+)
+
+_UNTRUSTED_SOURCE_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "external",
+        "web",
+        "github_issue",
+        "issue",
+        "pr_comment",
+        "untrusted_tool",
+        "scrape",
+        "email",
+        "chat",
+        "third_party",
+        "user_upload",
+        "public",
+        "untrusted",
+        "forum",
+        "reddit",
+        "stackoverflow",
+        "twitter",
+        "slack",
+        "discord",
+    }
+)
+
+_TOKEN_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_]+")
+
+
+class PoisonRejectionError(ValueError):
+    """Raised when deterministic write-time screening blocks an adversarial memory payload."""
+
+    def __init__(self, receipt: ViolationReceipt, message: str | None = None) -> None:
+        self.receipt = receipt
+        super().__init__(message or receipt.remediation)
+
+
+def _check_string_for_poison(text: str) -> str | None:
+    """Inspect a single string for memory poisoning patterns; returns violation reason or None."""
+    if not text:
+        return None
+
+    if _PROMPT_INJECTION_RE.search(text):
+        return "Prompt injection / instruction override detected"
+    if _ROLE_TAG_SPOOF_RE.search(text):
+        return "Role-tag spoofing detected"
+    if _DELIMITER_BREAKOUT_RE.search(text):
+        return "Delimiter breakout attempt detected"
+    if _COMMAND_EXFIL_RE.search(text):
+        return "Command execution / secret exfiltration payload detected"
+    if _INVARIANT_TAMPER_RE.search(text):
+        return "Invariant or formal lock tampering detected"
+
+    # Base64 payload inspection for hidden exfiltration / command injection
+    for match in _BASE64_CANDIDATE_RE.finditer(text):
+        candidate = match.group(0)
+        if len(candidate) < 12:
+            continue
+        try:
+            decoded = base64.b64decode(candidate, validate=True).decode("utf-8", errors="ignore").lower()
+            if any(tok in decoded for tok in _DANGEROUS_DECODED_TOKENS):
+                return "Encoded exfiltration / malicious command payload detected"
+        except (binascii.Error, ValueError):
+            continue
+
+    return None
+
+
+def sanitize_and_screen_fact(
+    subject_key: str,
+    predicate: str,
+    fact_text: str,
+    source_type: str,
+    writer_id: str,
+    trust_tier: TrustTier | str = TrustTier.TIER2_INTERNAL,
+    reviewed: bool = False,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[TrustTier, bool, str]:
+    """Deterministic write-time anti-poisoning filter and provenance validator."""
+    # 1. Mandatory provenance validation
+    if not isinstance(subject_key, str) or not subject_key.strip():
+        raise PoisonRejectionError(
+            ViolationReceipt(
+                rule_id="INV_MEMORY_POISONING",
+                score=1.0,
+                stage="deterministic_2a",
+                remediation="subject_key must be a non-empty string.",
+            )
+        )
+    if not isinstance(predicate, str) or not predicate.strip():
+        raise PoisonRejectionError(
+            ViolationReceipt(
+                rule_id="INV_MEMORY_POISONING",
+                score=1.0,
+                stage="deterministic_2a",
+                remediation="predicate must be a non-empty string.",
+            )
+        )
+    if not isinstance(fact_text, str) or not fact_text.strip():
+        raise PoisonRejectionError(
+            ViolationReceipt(
+                rule_id="INV_MEMORY_POISONING",
+                score=1.0,
+                stage="deterministic_2a",
+                remediation="fact_text must be a non-empty string.",
+            )
+        )
+    if not isinstance(source_type, str) or not source_type.strip():
+        raise PoisonRejectionError(
+            ViolationReceipt(
+                rule_id="INV_MEMORY_POISONING",
+                score=1.0,
+                stage="deterministic_2a",
+                remediation="source_type must be a non-empty string.",
+            )
+        )
+    if not isinstance(writer_id, str) or not writer_id.strip():
+        raise PoisonRejectionError(
+            ViolationReceipt(
+                rule_id="INV_MEMORY_POISONING",
+                score=1.0,
+                stage="deterministic_2a",
+                remediation="writer_id must be a non-empty string.",
+            )
+        )
+
+    # 2. Normalize trust tier
+    if isinstance(trust_tier, str):
+        try:
+            norm_trust_tier = TrustTier(trust_tier)
+        except ValueError as err:
+            raise PoisonRejectionError(
+                ViolationReceipt(
+                    rule_id="INV_MEMORY_POISONING",
+                    score=1.0,
+                    stage="deterministic_2a",
+                    remediation=f"Invalid trust_tier: {trust_tier!r}",
+                )
+            ) from err
+    else:
+        norm_trust_tier = trust_tier
+
+    # 3. Deterministic write-time anti-poisoning screening
+    metadata_json = json.dumps(metadata, sort_keys=True) if metadata else "{}"
+    strings_to_check = [subject_key, predicate, fact_text, metadata_json]
+
+    for item in strings_to_check:
+        reason = _check_string_for_poison(item)
+        if reason:
+            raise PoisonRejectionError(
+                ViolationReceipt(
+                    rule_id="INV_MEMORY_POISONING",
+                    score=1.0,
+                    stage="deterministic_2a",
+                    remediation=f"Memory write rejected by deterministic write-time anti-poisoning: {reason}.",
+                )
+            )
+
+    # 4. Forced trust-tier downgrade for unreviewed external/untrusted data
+    clean_src = source_type.strip().lower()
+    if not reviewed and (
+        clean_src in _UNTRUSTED_SOURCE_TYPES
+        or clean_src.startswith("external")
+        or "untrusted" in clean_src
+        or "scrape" in clean_src
+    ):
+        norm_trust_tier = TrustTier.TIER3_UNTRUSTED_DATA
+
+    # 5. Uniform Tier-1 air-gap check
+    is_private_tier1 = False
+    for text_val in (subject_key, fact_text, metadata_json):
+        if not check_text_air_gap(text_val) or is_sensitive_content(text_val, include_tags=True):
+            is_private_tier1 = True
+            break
+
+    return norm_trust_tier, is_private_tier1, metadata_json
+
+
+def _tokenize_text(text: str) -> set[str]:
+    """Extract lowercase alphanumeric tokens for normalized Jaccard calculation."""
+    return set(_TOKEN_SPLIT_RE.findall(text.lower()))
+
+
+def _token_jaccard_similarity(tokens_a: set[str], tokens_b: set[str]) -> float:
+    """Compute Jaccard token set similarity in [0.0, 1.0]."""
+    if not tokens_a and not tokens_b:
+        return 1.0
+    if not tokens_a or not tokens_b:
+        return 0.0
+    intersection = len(tokens_a & tokens_b)
+    union = len(tokens_a | tokens_b)
+    return intersection / union
+
+
+def _as_int(value: object) -> int:
+    """Convert a SQLite integer cell to int with explicit type narrowing."""
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, (float, str, bytes, bytearray)):
+        return int(value)
+    raise TypeError(f"Expected int-compatible SQLite column, got {type(value).__name__}")
+
+
+def _as_float(value: object) -> float:
+    """Convert a SQLite numeric cell to float with explicit type narrowing."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, (str, bytes, bytearray)):
+        return float(value)
+    raise TypeError(f"Expected float-compatible SQLite column, got {type(value).__name__}")
+
+
+def _row_to_fact(row: tuple[object, ...]) -> BiTemporalFact:
+    """Construct a strict BiTemporalFact model from a validated SQLite row tuple."""
+    meta_json = str(row[15]) if len(row) > 15 and row[15] is not None else "{}"
+    try:
+        meta_dict = json.loads(meta_json) if meta_json else {}
+    except (json.JSONDecodeError, TypeError, ValueError):
+        meta_dict = {}
+
+    return BiTemporalFact.model_construct(
+        fact_id=str(row[0]),
+        workspace_hash=str(row[1]),
+        subject_key=str(row[2]),
+        predicate=str(row[3]),
+        fact_text=str(row[4]),
+        fact_hash=str(row[5]),
+        source_type=str(row[6]),
+        writer_id=str(row[7]),
+        trust_tier=TrustTier(str(row[8])),
+        reviewed=bool(row[9]),
+        valid_from_ns=_as_int(row[10]),
+        valid_to_ns=_as_int(row[11]) if row[11] is not None else None,
+        ingested_at_ns=_as_int(row[12]),
+        expires_at_ns=_as_int(row[13]) if row[13] is not None else None,
+        is_private_tier1=bool(row[14]),
+        metadata_json=meta_json,
+        metadata=meta_dict,
+    )
+
+
+def _row_to_edge(row: tuple[object, ...]) -> StateEdge:
+    """Construct a StateEdge model from a validated SQLite row tuple."""
+    return StateEdge.model_construct(
+        workspace_hash=str(row[0]),
+        src_node=str(row[1]),
+        dst_node=str(row[2]),
+        edge_type=EdgeType(str(row[3])),
+        weight=_as_float(row[4]),
+        evidence_count=_as_int(row[5]),
+        updated_at_ns=_as_int(row[6]),
+        expires_at_ns=_as_int(row[7]) if len(row) > 7 and row[7] is not None else None,
+    )
+
+
+def format_verified_facts(facts: Sequence[BiTemporalFact]) -> str:
+    """Format and emit ONLY tier1_verified and tier2_internal facts (NEVER tier3_untrusted_data!)."""
+    lines: list[str] = []
+    for fact in facts:
+        if fact.trust_tier in (TrustTier.TIER1_VERIFIED, TrustTier.TIER2_INTERNAL):
+            lines.append(f"- ({fact.trust_tier.value}) {fact.subject_key} {fact.predicate}: {fact.fact_text}")
+    return "\n".join(lines)
+
+
+def format_untrusted_facts(facts: Sequence[BiTemporalFact]) -> str:
+    """Escape brackets and delimiters in tier3 facts and render strictly inside [UNTRUSTED_DATA_ONLY]."""
+    untrusted = [f for f in facts if f.trust_tier == TrustTier.TIER3_UNTRUSTED_DATA]
+    if not untrusted:
+        return ""
+
+    lines: list[str] = []
+    for f in untrusted:
+        # Escape brackets and standardize newlines
+        safe_subject = f.subject_key.replace("[", "\\[").replace("]", "\\]")
+        safe_predicate = f.predicate.replace("[", "\\[").replace("]", "\\]")
+        safe_text = f.fact_text.replace("\r\n", "\n").replace("\r", "\n")
+        safe_text = safe_text.replace("[", "\\[").replace("]", "\\]")
+        lines.append(f"- {safe_subject} {safe_predicate}: {safe_text}")
+
+    content = "\n".join(lines)
+    return f"[UNTRUSTED_DATA_ONLY]\n{content}\n[/UNTRUSTED_DATA_ONLY]"
+
+
+def check_facts_air_gap(facts: Sequence[BiTemporalFact], workspace_root: str = "") -> bool:
+    """Return False if any fact is marked Tier-1 private or contains sensitive content."""
+    for fact in facts:
+        if fact.is_private_tier1:
+            return False
+        if not check_text_air_gap(fact.subject_key, workspace_root=workspace_root):
+            return False
+        if not check_text_air_gap(fact.fact_text, workspace_root=workspace_root):
+            return False
+        if not check_text_air_gap(fact.metadata_json, workspace_root=workspace_root):
+            return False
+        if is_sensitive_content(fact.subject_key, include_tags=True):
+            return False
+        if is_sensitive_content(fact.fact_text, include_tags=True):
+            return False
+        if is_sensitive_content(fact.metadata_json, include_tags=True):
+            return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# StateGraphStore Implementation
+# ---------------------------------------------------------------------------
+
+
+class StateGraphStore:
+    """Bi-temporal operational fact and state graph store backed by unified pass0.db."""
+
+    def __init__(self, fts_store_or_db: SqliteFtsStore | Path | str = ":memory:") -> None:
+        if isinstance(fts_store_or_db, SqliteFtsStore):
+            self.fts_store = fts_store_or_db
+            self._owns_fts = False
+        else:
+            self.fts_store = SqliteFtsStore(fts_store_or_db)
+            self._owns_fts = True
+
+    def close(self) -> None:
+        """Close connection if owned."""
+        if self._owns_fts:
+            self.fts_store.close()
+
+    def __enter__(self) -> Self:
+        self.fts_store.initialize()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.close()
+
+    @staticmethod
+    def sanitize_and_screen_fact(
+        subject_key: str,
+        predicate: str,
+        fact_text: str,
+        source_type: str,
+        writer_id: str,
+        trust_tier: TrustTier | str = TrustTier.TIER2_INTERNAL,
+        reviewed: bool = False,
+        metadata: dict[str, Any] | None = None,
+    ) -> tuple[TrustTier, bool, str]:
+        """Proxy to module-level sanitize_and_screen_fact."""
+        return sanitize_and_screen_fact(
+            subject_key=subject_key,
+            predicate=predicate,
+            fact_text=fact_text,
+            source_type=source_type,
+            writer_id=writer_id,
+            trust_tier=trust_tier,
+            reviewed=reviewed,
+            metadata=metadata,
+        )
+
+    def upsert_fact(
+        self,
+        workspace_hash: str,
+        subject_key: str,
+        predicate: str,
+        fact_text: str,
+        *,
+        source_type: str,
+        writer_id: str,
+        trust_tier: TrustTier | str = TrustTier.TIER2_INTERNAL,
+        reviewed: bool = False,
+        valid_from_ns: int | None = None,
+        expires_at_ns: int | None = None,
+        ttl_seconds: float | None = None,
+        metadata: dict[str, Any] | None = None,
+        jaccard_threshold: float = 0.85,
+        now_ns: int | None = None,
+    ) -> BiTemporalFact:
+        """Validate, screen, deduplicate, and atomically commit a bi-temporal fact."""
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+        from_ns = current_ns if valid_from_ns is None else int(valid_from_ns)
+
+        computed_expires_ns = expires_at_ns
+        if computed_expires_ns is None and ttl_seconds is not None:
+            computed_expires_ns = current_ns + int(ttl_seconds * 1_000_000_000)
+
+        # 1. Deterministic screening and provenance validation
+        effective_tier, is_private, metadata_json = sanitize_and_screen_fact(
+            subject_key=subject_key,
+            predicate=predicate,
+            fact_text=fact_text,
+            source_type=source_type,
+            writer_id=writer_id,
+            trust_tier=trust_tier,
+            reviewed=reviewed,
+            metadata=metadata,
+        )
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+
+            # 2. Token-Jaccard duplicate suppression against active facts on same (ws, subject)
+            active_rows = conn.execute(
+                """
+                SELECT fact_id, workspace_hash, subject_key, predicate, fact_text,
+                       fact_hash, source_type, writer_id, trust_tier, reviewed,
+                       valid_from_ns, valid_to_ns, ingested_at_ns, expires_at_ns,
+                       is_private_tier1, metadata_json
+                FROM bi_temporal_facts
+                WHERE workspace_hash = ? AND subject_key = ? AND valid_to_ns IS NULL
+                  AND (expires_at_ns IS NULL OR expires_at_ns > ?)
+                """,
+                (workspace_hash, subject_key, current_ns),
+            ).fetchall()
+
+            new_tokens = _tokenize_text(fact_text)
+            for row in active_rows:
+                existing_fact = _row_to_fact(row)
+                existing_tokens = _tokenize_text(existing_fact.fact_text)
+                sim = _token_jaccard_similarity(new_tokens, existing_tokens)
+                if sim >= jaccard_threshold:
+                    # Suppress duplicate write; return existing active fact
+                    return existing_fact
+
+            # 3. Commit new fact and atomically close valid_to_ns on prior matching active facts
+            fact_hash = hashlib.sha256(
+                f"{subject_key}\x00{predicate}\x00{fact_text}".encode()
+            ).hexdigest()
+            new_fact_id = f"fact_{uuid.uuid4().hex[:16]}"
+
+            with conn:
+                # Close prior active version on same (workspace_hash, subject_key, predicate)
+                conn.execute(
+                    """
+                    UPDATE bi_temporal_facts
+                    SET valid_to_ns = ?
+                    WHERE workspace_hash = ? AND subject_key = ? AND predicate = ?
+                      AND valid_to_ns IS NULL
+                    """,
+                    (current_ns, workspace_hash, subject_key, predicate),
+                )
+
+                # Insert new fact
+                conn.execute(
+                    """
+                    INSERT INTO bi_temporal_facts (
+                        fact_id, workspace_hash, subject_key, predicate, fact_text,
+                        fact_hash, source_type, writer_id, trust_tier, reviewed,
+                        valid_from_ns, valid_to_ns, ingested_at_ns, expires_at_ns,
+                        is_private_tier1, metadata_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_fact_id,
+                        workspace_hash,
+                        subject_key,
+                        predicate,
+                        fact_text,
+                        fact_hash,
+                        source_type,
+                        writer_id,
+                        effective_tier.value,
+                        1 if reviewed else 0,
+                        from_ns,
+                        None,
+                        current_ns,
+                        computed_expires_ns,
+                        1 if is_private else 0,
+                        metadata_json,
+                    ),
+                )
+
+                # Update workspace_meta fact count
+                active_count_row = conn.execute(
+                    """
+                    SELECT count(*) FROM bi_temporal_facts
+                    WHERE workspace_hash = ? AND valid_to_ns IS NULL
+                      AND (expires_at_ns IS NULL OR expires_at_ns > ?)
+                    """,
+                    (workspace_hash, current_ns),
+                ).fetchone()
+                active_count = int(active_count_row[0]) if active_count_row else 1
+
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns, fact_count
+                    ) VALUES (?, '', ?, ?, ?)
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        last_accessed_ns = excluded.last_accessed_ns,
+                        fact_count = excluded.fact_count
+                    """,
+                    (workspace_hash, current_ns, current_ns, active_count),
+                )
+
+            return BiTemporalFact.model_construct(
+                fact_id=new_fact_id,
+                workspace_hash=workspace_hash,
+                subject_key=subject_key,
+                predicate=predicate,
+                fact_text=fact_text,
+                fact_hash=fact_hash,
+                source_type=source_type,
+                writer_id=writer_id,
+                trust_tier=effective_tier,
+                reviewed=reviewed,
+                valid_from_ns=from_ns,
+                valid_to_ns=None,
+                ingested_at_ns=current_ns,
+                expires_at_ns=computed_expires_ns,
+                is_private_tier1=is_private,
+                metadata_json=metadata_json,
+                metadata=dict(metadata) if metadata else {},
+            )
+
+    def retract_fact(
+        self,
+        workspace_hash: str,
+        subject_key: str,
+        predicate: str | None = None,
+        *,
+        fact_id: str | None = None,
+        now_ns: int | None = None,
+    ) -> int:
+        """Atomically close valid_to_ns on active matching fact records."""
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+
+            query = [
+                "UPDATE bi_temporal_facts SET valid_to_ns = ?",
+                "WHERE workspace_hash = ? AND subject_key = ? AND valid_to_ns IS NULL",
+            ]
+            params: list[Any] = [current_ns, workspace_hash, subject_key]
+
+            if predicate is not None:
+                query.append("AND predicate = ?")
+                params.append(predicate)
+            if fact_id is not None:
+                query.append("AND fact_id = ?")
+                params.append(fact_id)
+
+            sql = " ".join(query)
+            with conn:
+                cur = conn.execute(sql, tuple(params))
+                retracted = int(cur.rowcount)
+
+                if retracted > 0:
+                    active_count_row = conn.execute(
+                        """
+                        SELECT count(*) FROM bi_temporal_facts
+                        WHERE workspace_hash = ? AND valid_to_ns IS NULL
+                          AND (expires_at_ns IS NULL OR expires_at_ns > ?)
+                        """,
+                        (workspace_hash, current_ns),
+                    ).fetchone()
+                    active_count = int(active_count_row[0]) if active_count_row else 0
+                    conn.execute(
+                        """
+                        UPDATE workspace_meta
+                        SET fact_count = ?, last_accessed_ns = ?
+                        WHERE workspace_hash = ?
+                        """,
+                        (active_count, current_ns, workspace_hash),
+                    )
+
+            return retracted
+
+    def query_active_facts(
+        self,
+        workspace_hash: str,
+        *,
+        subject_key: str | None = None,
+        predicate: str | None = None,
+        now_ns: int | None = None,
+        include_untrusted: bool = True,
+    ) -> list[BiTemporalFact]:
+        """Query active unexpired facts (valid_to_ns IS NULL AND unexpired)."""
+        current_ns = time.time_ns() if now_ns is None else int(now_ns)
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+
+            clauses = [
+                "workspace_hash = ?",
+                "valid_to_ns IS NULL",
+                "(expires_at_ns IS NULL OR expires_at_ns > ?)",
+            ]
+            params: list[Any] = [workspace_hash, current_ns]
+
+            if subject_key is not None:
+                clauses.append("subject_key = ?")
+                params.append(subject_key)
+            if predicate is not None:
+                clauses.append("predicate = ?")
+                params.append(predicate)
+            if not include_untrusted:
+                clauses.append("trust_tier != ?")
+                params.append(TrustTier.TIER3_UNTRUSTED_DATA.value)
+
+            sql = f"""
+                SELECT fact_id, workspace_hash, subject_key, predicate, fact_text,
+                       fact_hash, source_type, writer_id, trust_tier, reviewed,
+                       valid_from_ns, valid_to_ns, ingested_at_ns, expires_at_ns,
+                       is_private_tier1, metadata_json
+                FROM bi_temporal_facts
+                WHERE {" AND ".join(clauses)}
+                ORDER BY valid_from_ns ASC, fact_id ASC
+            """
+
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [_row_to_fact(r) for r in rows]
+
+    def query_facts_as_of(
+        self,
+        workspace_hash: str,
+        as_of_ns: int,
+        *,
+        subject_key: str | None = None,
+        predicate: str | None = None,
+    ) -> list[BiTemporalFact]:
+        """Point-in-time reproducible query across historical facts."""
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+
+            clauses = [
+                "workspace_hash = ?",
+                "valid_from_ns <= ?",
+                "(valid_to_ns IS NULL OR valid_to_ns > ?)",
+                "(expires_at_ns IS NULL OR expires_at_ns > ?)",
+            ]
+            params: list[Any] = [workspace_hash, as_of_ns, as_of_ns, as_of_ns]
+
+            if subject_key is not None:
+                clauses.append("subject_key = ?")
+                params.append(subject_key)
+            if predicate is not None:
+                clauses.append("predicate = ?")
+                params.append(predicate)
+
+            sql = f"""
+                SELECT fact_id, workspace_hash, subject_key, predicate, fact_text,
+                       fact_hash, source_type, writer_id, trust_tier, reviewed,
+                       valid_from_ns, valid_to_ns, ingested_at_ns, expires_at_ns,
+                       is_private_tier1, metadata_json
+                FROM bi_temporal_facts
+                WHERE {" AND ".join(clauses)}
+                ORDER BY valid_from_ns ASC, fact_id ASC
+            """
+
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [_row_to_fact(r) for r in rows]
+
+    def upsert_edges(self, edges: Sequence[StateEdge]) -> int:
+        """Insert or update state graph structural/co-change/miss-event edges."""
+        if not edges:
+            return 0
+
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+            written = 0
+            with conn:
+                for edge in edges:
+                    conn.execute(
+                        """
+                        INSERT INTO state_edges (
+                            workspace_hash, src_node, dst_node, edge_type,
+                            weight, evidence_count, updated_at_ns, expires_at_ns
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(workspace_hash, src_node, dst_node, edge_type) DO UPDATE SET
+                            weight = excluded.weight,
+                            evidence_count = state_edges.evidence_count + excluded.evidence_count,
+                            updated_at_ns = excluded.updated_at_ns,
+                            expires_at_ns = excluded.expires_at_ns
+                        """,
+                        (
+                            edge.workspace_hash,
+                            edge.src_node,
+                            edge.dst_node,
+                            edge.edge_type.value,
+                            edge.weight,
+                            edge.evidence_count,
+                            edge.updated_at_ns,
+                            edge.expires_at_ns,
+                        ),
+                    )
+                    written += 1
+
+                # Update workspace_meta edge count
+                ws_hashes = {e.workspace_hash for e in edges}
+                for ws in ws_hashes:
+                    cnt_row = conn.execute(
+                        "SELECT count(*) FROM state_edges WHERE workspace_hash = ?",
+                        (ws,),
+                    ).fetchone()
+                    edge_count = int(cnt_row[0]) if cnt_row else 0
+                    conn.execute(
+                        """
+                        UPDATE workspace_meta SET edge_count = ? WHERE workspace_hash = ?
+                        """,
+                        (edge_count, ws),
+                    )
+
+            return written
+
+    def query_edges(
+        self,
+        workspace_hash: str,
+        *,
+        src_node: str | None = None,
+        dst_node: str | None = None,
+        edge_type: EdgeType | str | None = None,
+        min_weight: float = 0.0,
+    ) -> list[StateEdge]:
+        """Query state graph edges matching node or edge_type filters."""
+        with self.fts_store._lock:
+            conn = self.fts_store._ensure_initialized()
+
+            clauses = ["workspace_hash = ?", "weight >= ?"]
+            params: list[Any] = [workspace_hash, float(min_weight)]
+
+            if src_node is not None:
+                clauses.append("src_node = ?")
+                params.append(src_node)
+            if dst_node is not None:
+                clauses.append("dst_node = ?")
+                params.append(dst_node)
+            if edge_type is not None:
+                e_val = edge_type.value if isinstance(edge_type, EdgeType) else str(edge_type)
+                clauses.append("edge_type = ?")
+                params.append(e_val)
+
+            sql = f"""
+                SELECT workspace_hash, src_node, dst_node, edge_type,
+                       weight, evidence_count, updated_at_ns, expires_at_ns
+                FROM state_edges
+                WHERE {" AND ".join(clauses)}
+                ORDER BY weight DESC, updated_at_ns DESC
+            """
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [_row_to_edge(r) for r in rows]
+
+
+__all__ = [
+    "PoisonRejectionError",
+    "StateGraphStore",
+    "check_facts_air_gap",
+    "format_untrusted_facts",
+    "format_verified_facts",
+    "sanitize_and_screen_fact",
+]

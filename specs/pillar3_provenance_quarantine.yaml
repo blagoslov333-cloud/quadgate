@@ -1,0 +1,92 @@
+# source_file: quadgate/index/state_graph.py
+# target_fn: upsert_fact
+spec_id: pillar3_provenance_quarantine
+fn_name: upsert_fact
+verified_atomic_db_guard: true
+yield_boundary_count: 5
+
+constants:
+  source_file: "quadgate/index/state_graph.py"
+  target_fn: "upsert_fact"
+
+initial_state:
+  committed_poisoned: 0
+  instruction_slot_untrusted: 0
+  committed_verified: 0
+  committed_quarantined: 0
+  deduped: 0
+  rejected: 0
+  outcome: "PENDING"
+  is_poisoned: false
+  is_untrusted: false
+  is_duplicate: false
+  is_verified: false
+  emitted_instruction_slots: 0
+
+actions:
+  - name: screen_and_reject_poison
+    guard: "outcome == 'PENDING' and rejected < 1"
+    updates:
+      rejected: "rejected + 1"
+      outcome: "'REJECTED'"
+      is_poisoned: true
+      committed_poisoned: 0
+
+  - name: downgrade_and_quarantine_untrusted
+    guard: "outcome == 'PENDING' and committed_quarantined < 1"
+    updates:
+      committed_quarantined: "committed_quarantined + 1"
+      outcome: "'COMMITTED_QUARANTINED'"
+      is_untrusted: true
+      instruction_slot_untrusted: 0
+
+  - name: dedup_existing_fact
+    guard: "outcome == 'PENDING' and deduped < 1"
+    updates:
+      deduped: "deduped + 1"
+      outcome: "'DEDUPED'"
+      is_duplicate: true
+
+  - name: commit_verified_fact
+    guard: "outcome == 'PENDING' and committed_verified < 1"
+    updates:
+      committed_verified: "committed_verified + 1"
+      outcome: "'COMMITTED_VERIFIED'"
+      is_verified: true
+      committed_poisoned: 0
+
+  - name: emit_instruction_slot
+    guard: "committed_verified >= 1 and instruction_slot_untrusted == 0 and emitted_instruction_slots < 1"
+    updates:
+      emitted_instruction_slots: "emitted_instruction_slots + 1"
+      instruction_slot_untrusted: 0
+
+  - name: next_request
+    guard: "outcome in ('COMMITTED_VERIFIED', 'COMMITTED_QUARANTINED', 'DEDUPED', 'REJECTED') and (committed_verified < 1 or committed_quarantined < 1 or rejected < 1)"
+    updates:
+      outcome: "'PENDING'"
+      is_poisoned: false
+      is_untrusted: false
+      is_duplicate: false
+      is_verified: false
+
+safety_invariants:
+  - "committed_poisoned == 0"
+  - "instruction_slot_untrusted == 0"
+  - "outcome == 'COMMITTED_VERIFIED' => (committed_verified >= 1 and committed_poisoned == 0)"
+  - "outcome == 'COMMITTED_QUARANTINED' => (committed_quarantined >= 1 and instruction_slot_untrusted == 0)"
+
+canary_predicates:
+  - "committed_verified >= 1 and committed_quarantined >= 1 and rejected >= 1"
+
+liveness_predicates:
+  - "outcome in ('COMMITTED_VERIFIED', 'COMMITTED_QUARANTINED', 'DEDUPED', 'REJECTED')"
+
+assumed_preconditions:
+  - "SQLite connection holds RLock and transactional `with conn:` guard across bi_temporal_facts and workspace_meta mutations."
+  - "Deterministic anti-poisoning regular expressions reject prompt injection, role spoofing, delimiter breakout, command exfil, and lock tampering before DB operations."
+  - "Unreviewed facts from untrusted source types are forcibly downgraded to TIER3_UNTRUSTED_DATA."
+
+out_of_scope:
+  - "Underlying SQLite database file corruption or unrecoverable disk I/O failure."
+  - "External processes modifying pass0.db directly outside StateGraphStore locking protocol."

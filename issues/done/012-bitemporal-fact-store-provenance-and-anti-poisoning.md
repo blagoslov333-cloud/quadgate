@@ -16,11 +16,11 @@ Build the deep module `StateGraphStore` (`quadgate/index/state_graph.py`) backed
 
 ## Acceptance criteria
 
-- [ ] Superseding or retracting `(workspace_hash, subject_key, predicate)` atomically closes `valid_to_ns` on prior active facts without overwriting history, supporting both active-only and `as_of_ns` point-in-time queries plus automatic `expires_at_ns` TTL filtering.
-- [ ] Every write validates a strict `BiTemporalFact` provenance contract (`extra="forbid"`), rejects unverified prompt-injection/role-override/delimiter-breakout/encoded-exfil/lock-tamper payloads `100%` deterministically, and suppresses near-duplicate active facts with token Jaccard similarity `>= 0.85`.
-- [ ] Facts flagged unreviewed external or `tier3_untrusted_data` are forcibly downgraded/quarantined and formatted exclusively inside escaped, non-executable `[UNTRUSTED_DATA_ONLY]` data delimiters—never into instruction slots.
-- [ ] `check_text_air_gap` and `is_sensitive_content` flag private keys, PII/PHI, or `.env`/vault references identically across fact storage and emission (`cloud_egress_allowed = False`).
-- [ ] Triad spec + red-first mutation proof + `.formal/invariants.lock` + 3-line `SPEC_AUDIT.md` cover provenance enforcement and untrusted-data quarantine invariants.
+- [x] Superseding or retracting `(workspace_hash, subject_key, predicate)` atomically closes `valid_to_ns` on prior active facts without overwriting history, supporting both active-only and `as_of_ns` point-in-time queries plus automatic `expires_at_ns` TTL filtering.
+- [x] Every write validates a strict `BiTemporalFact` provenance contract (`extra="forbid"`), rejects unverified prompt-injection/role-override/delimiter-breakout/encoded-exfil/lock-tamper payloads `100%` deterministically, and suppresses near-duplicate active facts with token Jaccard similarity `>= 0.85`.
+- [x] Facts flagged unreviewed external or `tier3_untrusted_data` are forcibly downgraded/quarantined and formatted exclusively inside escaped, non-executable `[UNTRUSTED_DATA_ONLY]` data delimiters—never into instruction slots.
+- [x] `check_text_air_gap` and `is_sensitive_content` flag private keys, PII/PHI, or `.env`/vault references identically across fact storage and emission (`cloud_egress_allowed = False`).
+- [x] Triad spec + red-first mutation proof + `.formal/invariants.lock` + 3-line `SPEC_AUDIT.md` cover provenance enforcement and untrusted-data quarantine invariants.
 
 ## Blocked by
 

@@ -24,6 +24,38 @@
       "sha256": "5c9fcf7b39ccce50dc4adb09521a42ef803cfa413b3d582ea66ffd8df5a042be",
       "canonical_text": "evicted_expired => (expired_unpinned_gists == 0 and pinned_gists == 2 and active_gists == 2)",
       "updated_at_iso": "2026-11-25T22:59:25.914543+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_provenance_quarantine.yaml",
+      "invariant_id": "SAFETY_1",
+      "kind": "safety",
+      "sha256": "1cb392a390318b9d1b831c4582f3d3b5a96656999eaa53bfe1dca49c36e45271",
+      "canonical_text": "committed_poisoned == 0",
+      "updated_at_iso": "2026-11-25T23:13:15.193427+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_provenance_quarantine.yaml",
+      "invariant_id": "SAFETY_2",
+      "kind": "safety",
+      "sha256": "ef2293e0933551e8286064d07771c5ea6423bc2d515ae0bdce4e1b37f4310e89",
+      "canonical_text": "instruction_slot_untrusted == 0",
+      "updated_at_iso": "2026-11-25T23:13:15.193427+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_provenance_quarantine.yaml",
+      "invariant_id": "SAFETY_3",
+      "kind": "safety",
+      "sha256": "53566f0ae6bf58df0ab2d808ddb03a223ddaa7f6d74a46585f8ab69613bc40cd",
+      "canonical_text": "outcome == 'COMMITTED_VERIFIED' => (committed_verified >= 1 and committed_poisoned == 0)",
+      "updated_at_iso": "2026-11-25T23:13:15.193427+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_provenance_quarantine.yaml",
+      "invariant_id": "SAFETY_4",
+      "kind": "safety",
+      "sha256": "17e6153b92544a950fed34aa35f68217ac1d699287bfe549e30aaa6d6b727679",
+      "canonical_text": "outcome == 'COMMITTED_QUARANTINED' => (committed_quarantined >= 1 and instruction_slot_untrusted == 0)",
+      "updated_at_iso": "2026-11-25T23:13:15.193427+00:00"
     }
   ]
 }

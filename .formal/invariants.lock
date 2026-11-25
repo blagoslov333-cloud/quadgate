@@ -56,6 +56,38 @@
       "sha256": "17e6153b92544a950fed34aa35f68217ac1d699287bfe549e30aaa6d6b727679",
       "canonical_text": "outcome == 'COMMITTED_QUARANTINED' => (committed_quarantined >= 1 and instruction_slot_untrusted == 0)",
       "updated_at_iso": "2026-11-25T23:13:15.193427+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_delta_kv_immutability.yaml",
+      "invariant_id": "SAFETY_1",
+      "kind": "safety",
+      "sha256": "2d5be4e9014f6a5654b8198298f0a213e3274268a94153373c2c53487643042a",
+      "canonical_text": "prefix_mutated == 0",
+      "updated_at_iso": "2026-11-25T23:53:37.670955+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_delta_kv_immutability.yaml",
+      "invariant_id": "SAFETY_2",
+      "kind": "safety",
+      "sha256": "a9e31355ea3a02c58f8ab49551a8ff519f87fdfd7cfd2841e1cf61dbd902aeb1",
+      "canonical_text": "clean_turn_bytes == 0",
+      "updated_at_iso": "2026-11-25T23:53:37.670955+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_delta_kv_immutability.yaml",
+      "invariant_id": "SAFETY_3",
+      "kind": "safety",
+      "sha256": "6b2c06dc1dd1efd8426573b3b9ab499fbe847d0b90675df60f27d33abeca9c07",
+      "canonical_text": "untrusted_outside_quarantine == 0",
+      "updated_at_iso": "2026-11-25T23:53:37.670955+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_delta_kv_immutability.yaml",
+      "invariant_id": "SAFETY_4",
+      "kind": "safety",
+      "sha256": "88185cce3e03132a1403e10646a8f12720582399c70a1946250e3936581de5fc",
+      "canonical_text": "capsule_emitted => (dirty_state_seen and prefix_mutated == 0)",
+      "updated_at_iso": "2026-11-25T23:53:37.670955+00:00"
     }
   ]
 }

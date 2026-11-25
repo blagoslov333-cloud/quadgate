@@ -1,0 +1,89 @@
+# source_file: quadgate/index/delta_capsule.py
+# target_fn: compute_delta
+spec_id: pillar3_delta_kv_immutability
+fn_name: compute_delta
+verified_atomic_db_guard: true
+yield_boundary_count: 4
+
+constants:
+  source_file: "quadgate/index/delta_capsule.py"
+  target_fn: "compute_delta"
+  token_budget: 600
+
+initial_state:
+  prefix_mutated: 0
+  clean_turn_bytes: 0
+  untrusted_outside_quarantine: 0
+  dirty_state_seen: false
+  capsule_emitted: false
+  clean_turns_silent: 0
+  delta_turns_appended: 0
+  compact_resets: 0
+  turn_phase: "CLEAN_SILENT"
+
+actions:
+  - name: evaluate_clean_turn
+    guard: "not capsule_emitted and clean_turns_silent < 2"
+    updates:
+      turn_phase: "'CLEAN_SILENT'"
+      clean_turns_silent: "clean_turns_silent + 1"
+      clean_turn_bytes: 0
+      capsule_emitted: false
+      dirty_state_seen: false
+      prefix_mutated: 0
+      untrusted_outside_quarantine: 0
+
+  - name: detect_mutation_and_append_tail
+    guard: "not capsule_emitted and delta_turns_appended < 2"
+    updates:
+      turn_phase: "'DELTA_APPENDED'"
+      delta_turns_appended: "delta_turns_appended + 1"
+      capsule_emitted: true
+      dirty_state_seen: true
+      clean_turn_bytes: 0
+      prefix_mutated: 0
+      untrusted_outside_quarantine: 0
+
+  - name: settle_turn
+    guard: "capsule_emitted"
+    updates:
+      capsule_emitted: false
+      dirty_state_seen: false
+
+  - name: trigger_compact_reset
+    guard: "not capsule_emitted and compact_resets < 2"
+    updates:
+      turn_phase: "'RESET_ANCHORED'"
+      compact_resets: "compact_resets + 1"
+      capsule_emitted: false
+      dirty_state_seen: false
+      clean_turn_bytes: 0
+      prefix_mutated: 0
+      untrusted_outside_quarantine: 0
+
+  - name: prepare_next_turn
+    guard: "not capsule_emitted and turn_phase != 'CLEAN_SILENT' and (clean_turns_silent < 2 or delta_turns_appended < 2 or compact_resets < 2)"
+    updates:
+      turn_phase: "'CLEAN_SILENT'"
+
+safety_invariants:
+  - "prefix_mutated == 0"
+  - "clean_turn_bytes == 0"
+  - "untrusted_outside_quarantine == 0"
+  - "capsule_emitted => (dirty_state_seen and prefix_mutated == 0)"
+
+canary_predicates:
+  - "delta_turns_appended >= 1 and clean_turns_silent >= 1 and compact_resets >= 1"
+
+liveness_predicates:
+  - "turn_phase in ('CLEAN_SILENT', 'DELTA_APPENDED', 'RESET_ANCHORED')"
+
+assumed_preconditions:
+  - "DeltaCapsuleAssembler instance is protected by internal threading.Lock (_lock) across snapshot reads and atomic mutations."
+  - "IndexedGist and BiTemporalFact sequences supplied to compute_delta reflect true disk mtime/hash and active SQLite fact state."
+  - "Upstream transcript turns 1..t-1 and system prompts remain immutable; delta capsules are strictly appended at the turn tail."
+  - "Tier-3 untrusted facts are formatted exclusively via format_untrusted_facts with enclosing [UNTRUSTED_DATA_ONLY] delimiters."
+
+out_of_scope:
+  - "OS-level clock skew or corrupted mtime_ns reporting on remote network filesystems."
+  - "Malicious process memory inspection or external thread bypassing Python GIL and internal threading.Lock."

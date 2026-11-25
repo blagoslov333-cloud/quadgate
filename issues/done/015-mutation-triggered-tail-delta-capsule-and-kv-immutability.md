@@ -16,10 +16,10 @@ Build the deep module `DeltaCapsuleAssembler` (`quadgate/index/delta_capsule.py`
 
 ## Acceptance criteria
 
-- [ ] Clean Turns `2..N` with unchanged files and active facts complete delta detection in `< 3 ms` and return `VerdictAction.ALLOW` with `tail_hints = []` and `0` bytes appended.
-- [ ] Simulated mid-session file edits (mtime/hash or AST function hash drift) or newly committed active `bi_temporal_facts` emit one canonically sorted, budget-capped `[STATE_DELTA_CAPSULE]` strictly at the tail of Turn `> 1`, while keeping system prompt and Turns `1..t-1` byte-for-byte identical.
-- [ ] Any `tier3_untrusted_data` deltas are escaped inside `[UNTRUSTED_DATA_ONLY]` blocks and any Tier-1 sensitive changes set `cloud_egress_allowed = False`; `compact_reset=True` clears prior snapshot state and emits a fresh Turn-1 anchor slice.
-- [ ] Triad spec + red-first mutation proof + `.formal/invariants.lock` + 3-line `SPEC_AUDIT.md` cover session snapshot transitions, silent clean turns, and upstream prefix immutability invariants.
+- [x] Clean Turns `2..N` with unchanged files and active facts complete delta detection in `< 3 ms` and return `VerdictAction.ALLOW` with `tail_hints = []` and `0` bytes appended.
+- [x] Simulated mid-session file edits (mtime/hash or AST function hash drift) or newly committed active `bi_temporal_facts` emit one canonically sorted, budget-capped `[STATE_DELTA_CAPSULE]` strictly at the tail of Turn `> 1`, while keeping system prompt and Turns `1..t-1` byte-for-byte identical.
+- [x] Any `tier3_untrusted_data` deltas are escaped inside `[UNTRUSTED_DATA_ONLY]` blocks and any Tier-1 sensitive changes set `cloud_egress_allowed = False`; `compact_reset=True` clears prior snapshot state and emits a fresh Turn-1 anchor slice.
+- [x] Triad spec + red-first mutation proof + `.formal/invariants.lock` + 3-line `SPEC_AUDIT.md` cover session snapshot transitions, silent clean turns, and upstream prefix immutability invariants.
 
 ## Blocked by
 

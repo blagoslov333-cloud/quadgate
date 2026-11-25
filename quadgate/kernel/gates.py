@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 import quadgate.pvq.property_shims as _property_shims_mod
 from quadgate.contracts import (
+    BiTemporalFact,
     CartridgeSpec,
     ClassifierHead,
     ClassifierRequest,
@@ -53,9 +54,12 @@ from quadgate.drivers.base import ClassifierDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer, extract_function_ast_and_yields
 from quadgate.index.cochange import CoChangeGraph
+from quadgate.index.delta_capsule import DeltaCapsuleAssembler
 from quadgate.index.slicer import HybridContextSlicer
 from quadgate.index.sqlite_fts import (
+    _SELECT_GISTS_COLUMNS,
     SqliteFtsStore,
+    _row_to_gist,
     is_sensitive_content,
     is_sensitive_file,
     is_sensitive_path,
@@ -1148,6 +1152,7 @@ class GateEngine:
         healing: Any | None = None,
         state_graph: StateGraphStore | None = None,
         slicer: HybridContextSlicer | None = None,
+        delta_assembler: DeltaCapsuleAssembler | None = None,
         tier2_queue: Any | None = None,
         tier2_enqueue_cb: Callable[[dict[str, Any]], Any] | None = None,
         tier_run_costs: dict[ModelTier | str, float] | None = None,
@@ -1181,6 +1186,7 @@ class GateEngine:
             self.slicer = HybridContextSlicer(fts_store, state_graph)
         else:
             self.slicer = None
+        self.delta_assembler = delta_assembler
         self.tier2_queue = tier2_queue
         self.tier2_enqueue_cb = tier2_enqueue_cb
 
@@ -1587,13 +1593,93 @@ class GateEngine:
 
         # Strict Warm-Cache Guard: preserve KV prefix caches untouched across turns 2..N.
         if event.turn_index > 1 and event.metadata.get("compact_reset") is not True:
-            return GateVerdict(
-                action=VerdictAction.ALLOW,
-                gate=GateType.INTAKE,
-                tail_hints=[],
-                reason=None,
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
+            if self.delta_assembler is None:
+                return GateVerdict(
+                    action=VerdictAction.ALLOW,
+                    gate=GateType.INTAKE,
+                    tail_hints=[],
+                    reason=None,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+
+            ws_hash = str(
+                event.metadata.get("workspace_hash")
+                or (
+                    self.indexer.workspace_hash
+                    if self.indexer is not None
+                    else _compute_workspace_hash(event.workspace_root)
+                )
             )
+
+            current_gists: list[IndexedGist] = []
+            if self.indexer is not None:
+                ws_path = Path(event.workspace_root)
+                if ws_path.exists():
+                    current_gists = await asyncio.to_thread(
+                        self.indexer.index_workspace,
+                        incremental=True,
+                    )
+            elif event.metadata.get("gists"):
+                current_gists = self._coerce_metadata_candidates(
+                    event.metadata.get("gists"),
+                    ws_hash,
+                    event.workspace_root,
+                )
+            elif self.fts_store is not None:
+                with self.fts_store._lock:
+                    conn = self.fts_store._ensure_initialized()
+                    rows = conn.execute(
+                        f"SELECT {_SELECT_GISTS_COLUMNS} FROM gists g WHERE g.workspace_hash = ?",
+                        (ws_hash,),
+                    ).fetchall()
+                    current_gists = [_row_to_gist(r) for r in rows]
+            elif event.metadata.get("candidates"):
+                current_gists = self._coerce_metadata_candidates(
+                    event.metadata.get("candidates"),
+                    ws_hash,
+                    event.workspace_root,
+                )
+
+            active_facts: list[BiTemporalFact] = []
+            if self.state_graph is not None:
+                active_facts = await asyncio.to_thread(
+                    self.state_graph.query_active_facts,
+                    ws_hash,
+                )
+            elif event.metadata.get("active_facts"):
+                active_facts = list(event.metadata["active_facts"])
+
+            token_budget = int(event.metadata.get("token_budget", 600))
+            capsule = self.delta_assembler.compute_delta(
+                session_id=event.session_id,
+                workspace_hash=ws_hash,
+                turn_index=event.turn_index,
+                current_gists=current_gists,
+                active_facts=active_facts,
+                token_budget=token_budget,
+                workspace_root=event.workspace_root,
+                prompt_text=event.prompt_text or "",
+            )
+
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if not capsule.has_deltas:
+                return GateVerdict(
+                    action=VerdictAction.ALLOW,
+                    gate=GateType.INTAKE,
+                    tail_hints=[],
+                    reason=None,
+                    cloud_egress_allowed=capsule.cloud_egress_allowed,
+                    latency_ms=elapsed_ms,
+                )
+            else:
+                return GateVerdict(
+                    action=VerdictAction.AUGMENT,
+                    gate=GateType.INTAKE,
+                    tail_hints=[capsule.capsule_text],
+                    reason="state_delta_capsule",
+                    cloud_egress_allowed=capsule.cloud_egress_allowed,
+                    latency_ms=elapsed_ms,
+                )
 
         prompt_text = (event.prompt_text or "").strip()
         if not prompt_text:
@@ -1613,6 +1699,9 @@ class GateEngine:
                 else _compute_workspace_hash(event.workspace_root)
             )
         )
+
+        if self.delta_assembler is not None and event.metadata.get("compact_reset") is True:
+            self.delta_assembler.reset_session(event.session_id, ws_hash)
 
         # Pass-0 air-gap check on prompt and workspace.
         cloud_egress_allowed = self._check_air_gap(
@@ -1705,6 +1794,49 @@ class GateEngine:
                     incremental=True,
                 )
                 _append_unique(indexed_gists)
+
+        if self.delta_assembler is not None:
+            baseline_gists: list[IndexedGist] = []
+            if self.indexer is not None:
+                ws_path = Path(event.workspace_root)
+                if ws_path.exists():
+                    baseline_gists = await asyncio.to_thread(
+                        self.indexer.index_workspace,
+                        incremental=True,
+                    )
+            if not baseline_gists:
+                baseline_gists = list(raw_candidates)
+            if not baseline_gists and self.fts_store is not None:
+                with self.fts_store._lock:
+                    conn = self.fts_store._ensure_initialized()
+                    rows = conn.execute(
+                        f"SELECT {_SELECT_GISTS_COLUMNS} FROM gists g WHERE g.workspace_hash = ?",
+                        (ws_hash,),
+                    ).fetchall()
+                    if rows:
+                        baseline_gists = [_row_to_gist(r) for r in rows]
+            if not baseline_gists and event.metadata.get("gists"):
+                baseline_gists = self._coerce_metadata_candidates(
+                    event.metadata.get("gists"),
+                    ws_hash,
+                    event.workspace_root,
+                )
+
+            baseline_facts: list[BiTemporalFact] = []
+            if self.state_graph is not None:
+                baseline_facts = await asyncio.to_thread(
+                    self.state_graph.query_active_facts,
+                    ws_hash,
+                )
+            elif event.metadata.get("active_facts"):
+                baseline_facts = list(event.metadata["active_facts"])
+
+            self.delta_assembler.record_snapshot(
+                session_id=event.session_id,
+                workspace_hash=ws_hash,
+                gists=baseline_gists,
+                active_facts=baseline_facts,
+            )
 
         if not self._check_air_gap(
             text=prompt_text,

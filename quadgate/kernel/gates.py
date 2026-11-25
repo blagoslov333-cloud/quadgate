@@ -53,12 +53,14 @@ from quadgate.drivers.base import ClassifierDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer, extract_function_ast_and_yields
 from quadgate.index.cochange import CoChangeGraph
+from quadgate.index.slicer import HybridContextSlicer
 from quadgate.index.sqlite_fts import (
     SqliteFtsStore,
     is_sensitive_content,
     is_sensitive_file,
     is_sensitive_path,
 )
+from quadgate.index.state_graph import StateGraphStore
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.pvq.locks import (
     check_atomicity_yield_parity,
@@ -1144,6 +1146,8 @@ class GateEngine:
         indexer: AstGistIndexer | None = None,
         cochange: CoChangeGraph | None = None,
         healing: Any | None = None,
+        state_graph: StateGraphStore | None = None,
+        slicer: HybridContextSlicer | None = None,
         tier2_queue: Any | None = None,
         tier2_enqueue_cb: Callable[[dict[str, Any]], Any] | None = None,
         tier_run_costs: dict[ModelTier | str, float] | None = None,
@@ -1170,6 +1174,13 @@ class GateEngine:
         self.indexer = indexer
         self.cochange = cochange
         self.healing = healing
+        self.state_graph = state_graph
+        if slicer is not None:
+            self.slicer: HybridContextSlicer | None = slicer
+        elif state_graph is not None and fts_store is not None:
+            self.slicer = HybridContextSlicer(fts_store, state_graph)
+        else:
+            self.slicer = None
         self.tier2_queue = tier2_queue
         self.tier2_enqueue_cb = tier2_enqueue_cb
 
@@ -1639,6 +1650,46 @@ class GateEngine:
                 fts_rank_by_path.setdefault(g.rel_path, rank_idx)
             _append_unique(fts_res.gists)
 
+        slice_bundle = None
+        if self.slicer is not None:
+            slice_bundle = await asyncio.to_thread(
+                self.slicer.slice,
+                prompt_text,
+                ws_hash,
+                workspace_root=event.workspace_root,
+                token_budget=int(event.metadata.get("token_budget", 2000)),
+                max_candidates=int(event.metadata.get("max_candidates", 32)),
+            )
+            if not slice_bundle.cloud_egress_allowed:
+                cloud_egress_allowed = False
+            for s_item in slice_bundle.items:
+                if s_item.is_private_tier1 or self._is_private_hint_path(
+                    s_item.rel_path, event.workspace_root
+                ):
+                    private_gist_paths.add(s_item.rel_path)
+                if s_item.rel_path not in seen_paths:
+                    s_gist = (
+                        self.fts_store.get_gist(ws_hash, s_item.rel_path)
+                        if self.fts_store is not None
+                        else None
+                    )
+                    if s_gist is None:
+                        s_gist = IndexedGist(
+                            workspace_hash=ws_hash,
+                            rel_path=s_item.rel_path,
+                            content_hash="",
+                            language="python" if s_item.rel_path.endswith(".py") else "unknown",
+                            semantic_gist=s_item.gist,
+                            symbols=s_item.symbols,
+                            is_private_tier1=s_item.is_private_tier1,
+                            function_hashes=s_item.function_hashes,
+                            yield_boundary_count=s_item.yield_boundary_count,
+                        )
+                    seen_paths.add(s_gist.rel_path)
+                    raw_candidates.append(s_gist)
+                fts_scores.setdefault(s_item.rel_path, s_item.score)
+                fts_rank_by_path.setdefault(s_item.rel_path, len(fts_rank_by_path))
+
         meta_gists = self._coerce_metadata_candidates(
             event.metadata.get("candidates"),
             ws_hash,
@@ -1742,6 +1793,15 @@ class GateEngine:
                     if fts_rank_by_path.get(rel_path, 99) < 3 and p0 >= 0.80 and dp >= 0.55:
                         dp = max(dp, min(0.95, 0.35 * dp + 0.65 * p0))
             base_scores[rel_path] = dp
+
+        if slice_bundle is not None:
+            for s_item in slice_bundle.items:
+                if s_item.rel_path not in private_gist_paths and not self._is_private_hint_path(
+                    s_item.rel_path, event.workspace_root
+                ):
+                    base_scores[s_item.rel_path] = max(
+                        base_scores.get(s_item.rel_path, 0.0), s_item.score
+                    )
 
         boosted_scores = dict(base_scores)
         non_private_paths = [

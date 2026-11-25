@@ -16,10 +16,10 @@ Build the deep module `HybridContextSlicer` (`quadgate/index/slicer.py`) and wir
 
 ## Acceptance criteria
 
-- [ ] `HybridContextSlicer.slice()` returns a strict `ContextSliceBundle` (`extra="forbid"`) respecting total token budget, assigning `Full` (gist, AST hashes/yields, active facts, bounded snippet), `Compact` (symbols, gist, edge reason), and `Skeleton` (path + top symbols) tiers cleanly.
-- [ ] Structured slice candidates are hard-capped at `<= 32` entries ordered deterministically by fused relevance score so downstream local CPU cross-encoders stay within budget.
-- [ ] Any Tier-1 private file/secret/PII in candidates or linked facts flips `cloud_egress_allowed = False` and redacts sensitive snippets from cloud-bound slices; `tier3_untrusted_data` facts render strictly inside `[UNTRUSTED_DATA_ONLY]` delimiters.
-- [ ] Turn-1 `GateEngine.evaluate_gate1_intake` uses hybrid graph + slice ranking when `StateGraphStore` / `HybridContextSlicer` is attached while preserving existing non-graph caller behavior and `< 5 ms` slice packing latency on standard workspaces.
+- [x] `HybridContextSlicer.slice()` returns a strict `ContextSliceBundle` (`extra="forbid"`) respecting total token budget, assigning `Full` (gist, AST hashes/yields, active facts, bounded snippet), `Compact` (symbols, gist, edge reason), and `Skeleton` (path + top symbols) tiers cleanly.
+- [x] Structured slice candidates are hard-capped at `<= 32` entries ordered deterministically by fused relevance score so downstream local CPU cross-encoders stay within budget.
+- [x] Any Tier-1 private file/secret/PII in candidates or linked facts flips `cloud_egress_allowed = False` and redacts sensitive snippets from cloud-bound slices; `tier3_untrusted_data` facts render strictly inside `[UNTRUSTED_DATA_ONLY]` delimiters.
+- [x] Turn-1 `GateEngine.evaluate_gate1_intake` uses hybrid graph + slice ranking when `StateGraphStore` / `HybridContextSlicer` is attached while preserving existing non-graph caller behavior and `< 5 ms` slice packing latency on standard workspaces.
 
 ## Blocked by
 

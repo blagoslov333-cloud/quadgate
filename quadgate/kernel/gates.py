@@ -9,6 +9,7 @@ import hashlib
 import inspect
 import io
 import json
+import logging
 import math
 import os
 import py_compile
@@ -23,6 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
 
 import quadgate.pvq.property_shims as _property_shims_mod
 from quadgate.contracts import (
@@ -1262,7 +1265,10 @@ class GateEngine:
                 pass
 
         checker = self.fts_store if self.fts_store is not None else self._airgap_checker
+        walk_t0 = time.monotonic()
         for root_str, dirnames, filenames in os.walk(ws_path):
+            if (time.monotonic() - walk_t0) > 0.35:
+                break
             dirnames[:] = [
                 d
                 for d in dirnames
@@ -1409,7 +1415,18 @@ class GateEngine:
                 cloud_egress_allowed=cloud_egress_allowed,
                 max_candidates=len(batch),
             )
-            resp = await driver.classify(req)
+            try:
+                resp = await driver.classify(req)
+            except Exception as exc:
+                if driver is self._airgap_driver:
+                    raise
+                logger.warning(
+                    "Classifier driver %s failed (%s); falling back to %s.",
+                    driver.driver_id,
+                    exc,
+                    self._airgap_driver.driver_id,
+                )
+                resp = await self._airgap_driver.classify(req)
             merged.update(resp.calibrated_probabilities)
         return merged
 
@@ -1612,7 +1629,9 @@ class GateEngine:
                     raw_candidates.append(g)
 
         if self.fts_store is not None:
-            fts_res = self.fts_store.search_candidates(prompt_text, ws_hash, limit=64)
+            fts_res = await asyncio.to_thread(
+                self.fts_store.search_candidates, prompt_text, ws_hash, limit=64
+            )
             if not fts_res.cloud_egress_allowed:
                 cloud_egress_allowed = False
             fts_scores = dict(getattr(fts_res, "scores", {}) or {})

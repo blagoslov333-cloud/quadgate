@@ -2292,10 +2292,16 @@ class AstGistIndexer:
         cartridge: CartridgeSpec | None = None,
         *,
         use_tree_sitter: bool = True,
+        max_files: int | None = None,
     ) -> None:
         self.workspace_root = Path(workspace_root)
         self.cartridge = cartridge
         self.use_tree_sitter = use_tree_sitter
+        self.max_files: int = (
+            max_files
+            if max_files is not None
+            else int(os.environ.get("QUADGATE_MAX_INDEX_FILES", "2000"))
+        )
         self._index_lock = threading.RLock()
         self._workspace_real = os.path.realpath(str(self.workspace_root))
         self._workspace_real_norm = os.path.normcase(self._workspace_real)
@@ -2979,6 +2985,8 @@ class AstGistIndexer:
 
             stack: list[tuple[str, str]] = [(self._workspace_real, "")]
             while stack:
+                if self.max_files > 0 and len(seen_paths) >= self.max_files:
+                    break
                 abs_dir, rel_dir = stack.pop()
                 prefix = f"{rel_dir}/" if rel_dir else ""
                 try:
@@ -3011,10 +3019,14 @@ class AstGistIndexer:
                                     and file_stats.get(rel_path) == sig
                                     and rel_path in records
                                 ):
+                                    if self.max_files > 0 and len(seen_paths) >= self.max_files:
+                                        break
                                     continue
                                 any_changed = True
                                 file_stats[rel_path] = sig
                                 pending_parse.append((entry.path, rel_path, st.st_mtime_ns))
+                                if self.max_files > 0 and len(seen_paths) >= self.max_files:
+                                    break
                             elif entry.is_dir(follow_symlinks=False):
                                 if name in excluded_dirs:
                                     continue

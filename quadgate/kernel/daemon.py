@@ -462,6 +462,7 @@ class QuadGateDaemon:
         self._running: bool = False
         self._lifecycle_lock: asyncio.Lock | None = None
         self._workspace_lock: asyncio.Lock | None = None
+        self._workspace_init_locks: dict[str, asyncio.Lock] = {}
         self._stopped_event: asyncio.Event | None = None
 
         self._fts_store = SqliteFtsStore(self.home_dir / "pass0.db")
@@ -704,7 +705,11 @@ class QuadGateDaemon:
                     )
             return ctx
 
-        async with self._get_workspace_lock():
+        ws_lock = self._workspace_init_locks.get(ws_hash)
+        if ws_lock is None:
+            ws_lock = asyncio.Lock()
+            self._workspace_init_locks[ws_hash] = ws_lock
+        async with ws_lock:
             ctx = self._workspaces.get(ws_hash)
             if ctx is not None:
                 ctx.last_used_monotonic = time.monotonic()

@@ -2942,7 +2942,7 @@ class AstGistIndexer:
     def index_workspace(self, incremental: bool = True) -> list[IndexedGist]:
         """Scan workspace files using mtime + content-hash delta skipping."""
         with self._index_lock:
-            if not self.workspace_root.exists():
+            if not self.workspace_root.exists() or self.max_files <= 0:
                 self.last_removed_paths = sorted(self._gists_by_path.keys())
                 self.last_changed_gists = []
                 self._dir_mtimes.clear()
@@ -3214,11 +3214,31 @@ def format_index_diagnostics(gists: Sequence[IndexedGist]) -> dict[str, Any]:
     }
 
 
+def extract_import_edges(gists: Sequence[IndexedGist]) -> list[tuple[str, str]]:
+    """Extract normalized (src_rel, dst_rel) import edge pairs from indexed gists."""
+    edges: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for gist in gists:
+        src = gist.rel_path.replace("\\", "/").strip("/")
+        if not src:
+            continue
+        for target in gist.imports:
+            dst = target.replace("\\", "/").strip("/")
+            if not dst or dst == src:
+                continue
+            edge = (src, dst)
+            if edge not in seen:
+                seen.add(edge)
+                edges.append(edge)
+    return edges
+
+
 __all__ = [
     "AstGistIndexer",
     "check_text_air_gap",
     "diff_function_hashes",
     "extract_function_ast_and_yields",
+    "extract_import_edges",
     "format_index_diagnostics",
     "is_sensitive_content",
     "is_sensitive_file",

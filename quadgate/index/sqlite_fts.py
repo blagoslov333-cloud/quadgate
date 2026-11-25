@@ -14,7 +14,12 @@ from typing import Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from quadgate.contracts import IndexedGist
+from quadgate.contracts import (
+    IndexCompactionReport,
+    IndexedGist,
+    TrigramMode,
+    WorkspaceStorageStats,
+)
 
 _CAMEL_BOUNDARY_1: Final[re.Pattern[str]] = re.compile(r"([a-z0-9])([A-Z])")
 _CAMEL_BOUNDARY_2: Final[re.Pattern[str]] = re.compile(r"([A-Z]+)([A-Z][a-z])")
@@ -703,8 +708,16 @@ def _normalize_pass0_scores(
 class SqliteFtsStore:
     """WAL-mode SQLite FTS5 + trigram candidate store (<4ms lookup)."""
 
-    def __init__(self, db_path: Path | str = ":memory:") -> None:
+    def __init__(
+        self,
+        db_path: Path | str = ":memory:",
+        *,
+        trigram_mode: TrigramMode | str = TrigramMode.BOUNDED,
+        default_ttl_days: int = 30,
+    ) -> None:
         self.db_path = db_path
+        self.trigram_mode = TrigramMode(trigram_mode)
+        self.default_ttl_days = default_ttl_days
         self._conn: sqlite3.Connection | None = None
         self._initialized: bool = False
         self._lock = threading.RLock()
@@ -738,6 +751,7 @@ class SqliteFtsStore:
                     Path(target).parent.mkdir(parents=True, exist_ok=True)
 
             conn = sqlite3.connect(target, check_same_thread=False)
+            conn.execute("PRAGMA auto_vacuum = INCREMENTAL;")
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
             conn.execute("PRAGMA temp_store=MEMORY;")
@@ -800,6 +814,99 @@ class SqliteFtsStore:
                     )
                     """
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS workspace_meta (
+                        workspace_hash TEXT PRIMARY KEY,
+                        workspace_root TEXT NOT NULL,
+                        last_accessed_ns INTEGER NOT NULL,
+                        last_indexed_ns INTEGER NOT NULL DEFAULT 0,
+                        file_count INTEGER NOT NULL DEFAULT 0,
+                        fact_count INTEGER NOT NULL DEFAULT 0,
+                        edge_count INTEGER NOT NULL DEFAULT 0,
+                        trigram_mode TEXT NOT NULL DEFAULT 'bounded',
+                        pinned INTEGER NOT NULL DEFAULT 0,
+                        ttl_days INTEGER NOT NULL DEFAULT 30
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_workspace_meta_accessed
+                        ON workspace_meta(pinned, last_accessed_ns)
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bi_temporal_facts (
+                        fact_id TEXT PRIMARY KEY,
+                        workspace_hash TEXT NOT NULL,
+                        subject_key TEXT NOT NULL,
+                        predicate TEXT NOT NULL,
+                        fact_text TEXT NOT NULL,
+                        fact_hash TEXT NOT NULL,
+                        source_type TEXT NOT NULL,
+                        writer_id TEXT NOT NULL,
+                        trust_tier TEXT NOT NULL CHECK (
+                            trust_tier IN ('tier1_verified', 'tier2_internal', 'tier3_untrusted_data')
+                        ),
+                        reviewed INTEGER NOT NULL DEFAULT 0,
+                        valid_from_ns INTEGER NOT NULL,
+                        valid_to_ns INTEGER,
+                        ingested_at_ns INTEGER NOT NULL,
+                        expires_at_ns INTEGER,
+                        is_private_tier1 INTEGER NOT NULL DEFAULT 0,
+                        metadata_json TEXT NOT NULL DEFAULT '{}'
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_facts_active
+                        ON bi_temporal_facts(workspace_hash, valid_to_ns, expires_at_ns, subject_key)
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_facts_temporal
+                        ON bi_temporal_facts(workspace_hash, subject_key, predicate, valid_from_ns)
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_facts_hash
+                        ON bi_temporal_facts(workspace_hash, fact_hash)
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS state_edges (
+                        workspace_hash TEXT NOT NULL,
+                        src_node TEXT NOT NULL,
+                        dst_node TEXT NOT NULL,
+                        edge_type TEXT NOT NULL CHECK (
+                            edge_type IN ('imports', 'cochange', 'miss_event', 'fact_ref', 'calls_hint')
+                        ),
+                        weight REAL NOT NULL DEFAULT 1.0,
+                        evidence_count INTEGER NOT NULL DEFAULT 1,
+                        updated_at_ns INTEGER NOT NULL,
+                        expires_at_ns INTEGER,
+                        PRIMARY KEY (workspace_hash, src_node, dst_node, edge_type)
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_edges_src
+                        ON state_edges(workspace_hash, src_node, edge_type, weight DESC)
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_edges_dst
+                        ON state_edges(workspace_hash, dst_node, edge_type, weight DESC)
+                    """
+                )
 
             self._conn = conn
             self._initialized = True
@@ -820,6 +927,22 @@ class SqliteFtsStore:
             paths_by_ws: dict[str, list[str]] = {}
             for ws_hash, rel_path in deduped:
                 paths_by_ws.setdefault(ws_hash, []).append(rel_path)
+
+            meta_rows = conn.execute(
+                f"SELECT workspace_hash, trigram_mode FROM workspace_meta WHERE workspace_hash IN ({','.join('?' for _ in paths_by_ws)})",
+                tuple(paths_by_ws.keys()),
+            ).fetchall()
+            ws_mode_map = {str(r[0]): TrigramMode(r[1]) for r in meta_rows}
+
+            trigram_counts: dict[str, int] = {}
+            for ws in paths_by_ws:
+                mode = ws_mode_map.get(ws, self.trigram_mode)
+                if mode == TrigramMode.BOUNDED:
+                    cnt_row = conn.execute(
+                        "SELECT count(*) FROM gists_trigram t JOIN gists g ON g.id = t.rowid WHERE g.workspace_hash = ?",
+                        (ws,),
+                    ).fetchone()
+                    trigram_counts[ws] = int(cnt_row[0]) if cnt_row else 0
 
             existing_by_key: dict[
                 tuple[str, str],
@@ -924,14 +1047,36 @@ class SqliteFtsStore:
                             """,
                             (row_id, gist.rel_path, symbols_str, gist.semantic_gist, expanded),
                         )
-                        conn.execute(
-                            """
-                            INSERT INTO gists_trigram (
-                                rowid, rel_path, symbols, semantic_gist
-                            ) VALUES (?, ?, ?, ?)
-                            """,
-                            (row_id, gist.rel_path, symbols_str, gist.semantic_gist),
-                        )
+                        mode = ws_mode_map.get(gist.workspace_hash, self.trigram_mode)
+                        if mode == TrigramMode.OFF:
+                            pass
+                        elif mode == TrigramMode.BOUNDED:
+                            if trigram_counts.get(gist.workspace_hash, 0) < 2000:
+                                conn.execute(
+                                    """
+                                    INSERT INTO gists_trigram (
+                                        rowid, rel_path, symbols, semantic_gist
+                                    ) VALUES (?, ?, ?, ?)
+                                    """,
+                                    (
+                                        row_id,
+                                        gist.rel_path,
+                                        " ".join(gist.symbols[:32]),
+                                        gist.semantic_gist[:240],
+                                    ),
+                                )
+                                trigram_counts[gist.workspace_hash] = (
+                                    trigram_counts.get(gist.workspace_hash, 0) + 1
+                                )
+                        else:
+                            conn.execute(
+                                """
+                                INSERT INTO gists_trigram (
+                                    rowid, rel_path, symbols, semantic_gist
+                                ) VALUES (?, ?, ?, ?)
+                                """,
+                                (row_id, gist.rel_path, symbols_str, gist.semantic_gist),
+                            )
                         written += 1
                         continue
 
@@ -1017,16 +1162,66 @@ class SqliteFtsStore:
                             (row_id, gist.rel_path, symbols_str, gist.semantic_gist, expanded),
                         )
                         conn.execute("DELETE FROM gists_trigram WHERE rowid = ?", (row_id,))
-                        conn.execute(
-                            """
-                            INSERT INTO gists_trigram (
-                                rowid, rel_path, symbols, semantic_gist
-                            ) VALUES (?, ?, ?, ?)
-                            """,
-                            (row_id, gist.rel_path, symbols_str, gist.semantic_gist),
-                        )
+                        mode = ws_mode_map.get(gist.workspace_hash, self.trigram_mode)
+                        if mode == TrigramMode.OFF:
+                            pass
+                        elif mode == TrigramMode.BOUNDED:
+                            if trigram_counts.get(gist.workspace_hash, 0) <= 2000:
+                                conn.execute(
+                                    """
+                                    INSERT INTO gists_trigram (
+                                        rowid, rel_path, symbols, semantic_gist
+                                    ) VALUES (?, ?, ?, ?)
+                                    """,
+                                    (
+                                        row_id,
+                                        gist.rel_path,
+                                        " ".join(gist.symbols[:32]),
+                                        gist.semantic_gist[:240],
+                                    ),
+                                )
+                        else:
+                            conn.execute(
+                                """
+                                INSERT INTO gists_trigram (
+                                    rowid, rel_path, symbols, semantic_gist
+                                ) VALUES (?, ?, ?, ?)
+                                """,
+                                (row_id, gist.rel_path, symbols_str, gist.semantic_gist),
+                            )
 
                     written += 1
+
+                now_ns = time.time_ns()
+                for ws_hash in paths_by_ws:
+                    conn.execute(
+                        """
+                        INSERT INTO workspace_meta (
+                            workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                            file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                        ) VALUES (
+                            ?, '', ?, ?,
+                            (SELECT count(*) FROM gists WHERE workspace_hash = ?),
+                            (SELECT count(*) FROM bi_temporal_facts WHERE workspace_hash = ?),
+                            (SELECT count(*) FROM state_edges WHERE workspace_hash = ?),
+                            ?, 0, ?
+                        )
+                        ON CONFLICT(workspace_hash) DO UPDATE SET
+                            last_accessed_ns = excluded.last_accessed_ns,
+                            last_indexed_ns = excluded.last_indexed_ns,
+                            file_count = (SELECT count(*) FROM gists WHERE workspace_hash = excluded.workspace_hash)
+                        """,
+                        (
+                            ws_hash,
+                            now_ns,
+                            now_ns,
+                            ws_hash,
+                            ws_hash,
+                            ws_hash,
+                            self.trigram_mode.value,
+                            self.default_ttl_days,
+                        ),
+                    )
 
             for ws_hash in paths_by_ws:
                 self._ws_counts.pop(ws_hash, None)
@@ -1070,8 +1265,560 @@ class SqliteFtsStore:
                         tuple(id_chunk),
                     )
 
+                now_ns = time.time_ns()
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                        file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                    ) VALUES (
+                        ?, '', ?, 0,
+                        (SELECT count(*) FROM gists WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM bi_temporal_facts WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM state_edges WHERE workspace_hash = ?),
+                        ?, 0, ?
+                    )
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        last_accessed_ns = excluded.last_accessed_ns,
+                        file_count = (SELECT count(*) FROM gists WHERE workspace_hash = excluded.workspace_hash)
+                    """,
+                    (
+                        workspace_hash,
+                        now_ns,
+                        workspace_hash,
+                        workspace_hash,
+                        workspace_hash,
+                        self.trigram_mode.value,
+                        self.default_ttl_days,
+                    ),
+                )
+
             self._ws_counts.pop(workspace_hash, None)
             return len(row_ids)
+
+    def register_workspace(
+        self,
+        workspace_hash: str,
+        workspace_root: str = "",
+        *,
+        trigram_mode: TrigramMode | str | None = None,
+        pinned: bool = False,
+        ttl_days: int | None = None,
+    ) -> None:
+        """Register or update workspace metadata, retention policy, and trigram mode."""
+        if not workspace_hash:
+            return
+        with self._lock:
+            conn = self._ensure_initialized()
+            mode_val = (
+                TrigramMode(trigram_mode).value
+                if trigram_mode is not None
+                else self.trigram_mode.value
+            )
+            ttl_val = ttl_days if ttl_days is not None else self.default_ttl_days
+            now_ns = time.time_ns()
+            pinned_int = 1 if pinned else 0
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                        file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                    ) VALUES (
+                        ?, ?, ?, 0,
+                        (SELECT count(*) FROM gists WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM bi_temporal_facts WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM state_edges WHERE workspace_hash = ?),
+                        ?, ?, ?
+                    )
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        workspace_root = CASE WHEN excluded.workspace_root != '' THEN excluded.workspace_root ELSE workspace_meta.workspace_root END,
+                        trigram_mode = excluded.trigram_mode,
+                        pinned = excluded.pinned,
+                        ttl_days = excluded.ttl_days,
+                        last_accessed_ns = excluded.last_accessed_ns
+                    """,
+                    (
+                        workspace_hash,
+                        workspace_root,
+                        now_ns,
+                        workspace_hash,
+                        workspace_hash,
+                        workspace_hash,
+                        mode_val,
+                        pinned_int,
+                        ttl_val,
+                    ),
+                )
+                if mode_val == TrigramMode.OFF.value:
+                    conn.execute(
+                        """
+                        DELETE FROM gists_trigram
+                        WHERE rowid IN (SELECT id FROM gists WHERE workspace_hash = ?)
+                        """,
+                        (workspace_hash,),
+                    )
+
+    def touch_workspace(self, workspace_hash: str, now_ns: int | None = None) -> None:
+        """Update last_accessed_ns timestamp for a workspace."""
+        if not workspace_hash:
+            return
+        ts = now_ns if now_ns is not None else time.time_ns()
+        with self._lock:
+            conn = self._ensure_initialized()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                        file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                    ) VALUES (
+                        ?, '', ?, 0,
+                        (SELECT count(*) FROM gists WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM bi_temporal_facts WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM state_edges WHERE workspace_hash = ?),
+                        ?, 0, ?
+                    )
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        last_accessed_ns = excluded.last_accessed_ns
+                    """,
+                    (
+                        workspace_hash,
+                        ts,
+                        workspace_hash,
+                        workspace_hash,
+                        workspace_hash,
+                        self.trigram_mode.value,
+                        self.default_ttl_days,
+                    ),
+                )
+
+    def set_workspace_pinned(self, workspace_hash: str, pinned: bool) -> None:
+        """Set or clear the pinned retention flag for a workspace."""
+        if not workspace_hash:
+            return
+        pinned_int = 1 if pinned else 0
+        now_ns = time.time_ns()
+        with self._lock:
+            conn = self._ensure_initialized()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                        file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                    ) VALUES (
+                        ?, '', ?, 0,
+                        (SELECT count(*) FROM gists WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM bi_temporal_facts WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM state_edges WHERE workspace_hash = ?),
+                        ?, ?, ?
+                    )
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        pinned = excluded.pinned,
+                        last_accessed_ns = excluded.last_accessed_ns
+                    """,
+                    (
+                        workspace_hash,
+                        now_ns,
+                        workspace_hash,
+                        workspace_hash,
+                        workspace_hash,
+                        self.trigram_mode.value,
+                        pinned_int,
+                        self.default_ttl_days,
+                    ),
+                )
+
+    def set_workspace_trigram_mode(self, workspace_hash: str, mode: TrigramMode | str) -> None:
+        """Configure trigram indexing mode ('bounded', 'off', 'full') for a workspace."""
+        if not workspace_hash:
+            return
+        norm_mode = TrigramMode(mode)
+        now_ns = time.time_ns()
+        with self._lock:
+            conn = self._ensure_initialized()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                        file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                    ) VALUES (
+                        ?, '', ?, 0,
+                        (SELECT count(*) FROM gists WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM bi_temporal_facts WHERE workspace_hash = ?),
+                        (SELECT count(*) FROM state_edges WHERE workspace_hash = ?),
+                        ?, 0, ?
+                    )
+                    ON CONFLICT(workspace_hash) DO UPDATE SET
+                        trigram_mode = excluded.trigram_mode,
+                        last_accessed_ns = excluded.last_accessed_ns
+                    """,
+                    (
+                        workspace_hash,
+                        now_ns,
+                        workspace_hash,
+                        workspace_hash,
+                        workspace_hash,
+                        norm_mode.value,
+                        self.default_ttl_days,
+                    ),
+                )
+                if norm_mode == TrigramMode.OFF:
+                    conn.execute(
+                        """
+                        DELETE FROM gists_trigram
+                        WHERE rowid IN (SELECT id FROM gists WHERE workspace_hash = ?)
+                        """,
+                        (workspace_hash,),
+                    )
+
+    def _measure_db_bytes(self) -> int:
+        """Calculate total SQLite disk bytes (main + WAL + SHM) or memory page footprint."""
+        if isinstance(self.db_path, Path):
+            base_path = self.db_path
+        elif (
+            isinstance(self.db_path, str)
+            and self.db_path != ":memory:"
+            and not self.db_path.startswith("file:")
+        ):
+            base_path = Path(self.db_path)
+        else:
+            base_path = None
+
+        if base_path is not None and base_path.exists():
+            total = 0
+            for p in (base_path, Path(str(base_path) + "-wal"), Path(str(base_path) + "-shm")):
+                try:
+                    if p.exists():
+                        total += p.stat().st_size
+                except OSError:
+                    pass
+            return total
+
+        conn = self._conn
+        if conn is not None:
+            try:
+                row_cnt = conn.execute("PRAGMA page_count;").fetchone()
+                row_sz = conn.execute("PRAGMA page_size;").fetchone()
+                if row_cnt is not None and row_sz is not None:
+                    return int(row_cnt[0]) * int(row_sz[0])
+            except sqlite3.Error:
+                return 0
+        return 0
+
+    def _get_workspace_storage_stats(self) -> list[WorkspaceStorageStats]:
+        """Aggregate workspace storage stats and metadata across the store."""
+        conn = self._ensure_initialized()
+        rows = conn.execute(
+            """
+            SELECT workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                   file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+            FROM workspace_meta
+            ORDER BY last_accessed_ns ASC
+            """
+        ).fetchall()
+        stats: list[WorkspaceStorageStats] = []
+        for r in rows:
+            stats.append(
+                WorkspaceStorageStats(
+                    workspace_hash=str(r[0]),
+                    workspace_root=str(r[1]),
+                    last_accessed_ns=int(r[2]),
+                    last_indexed_ns=int(r[3]),
+                    file_count=int(r[4]),
+                    fact_count=int(r[5]),
+                    edge_count=int(r[6]),
+                    trigram_mode=TrigramMode(r[7]),
+                    pinned=bool(r[8]),
+                    ttl_days=int(r[9]),
+                )
+            )
+        existing_hashes = {s.workspace_hash for s in stats}
+        extra_rows = conn.execute(
+            """
+            SELECT workspace_hash, count(*), coalesce(max(mtime_ns), 0)
+            FROM gists
+            GROUP BY workspace_hash
+            """
+        ).fetchall()
+        for er in extra_rows:
+            wh = str(er[0])
+            if wh not in existing_hashes:
+                stats.append(
+                    WorkspaceStorageStats(
+                        workspace_hash=wh,
+                        workspace_root="",
+                        last_accessed_ns=int(er[2] or 0),
+                        last_indexed_ns=int(er[2] or 0),
+                        file_count=int(er[1]),
+                        fact_count=0,
+                        edge_count=0,
+                        trigram_mode=self.trigram_mode,
+                        pinned=False,
+                        ttl_days=self.default_ttl_days,
+                    )
+                )
+        return stats
+
+    def evict_expired(
+        self,
+        *,
+        now_ns: int | None = None,
+        ttl_days_override: int | None = None,
+    ) -> dict[str, int]:
+        """Purge idle unpinned workspaces and expired temporal facts/edges."""
+        now = now_ns if now_ns is not None else time.time_ns()
+        with self._lock:
+            conn = self._ensure_initialized()
+
+            # Ensure any legacy workspaces in gists have meta entries
+            with conn:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO workspace_meta (
+                        workspace_hash, workspace_root, last_accessed_ns, last_indexed_ns,
+                        file_count, fact_count, edge_count, trigram_mode, pinned, ttl_days
+                    )
+                    SELECT workspace_hash, '', coalesce(max(mtime_ns), 0), coalesce(max(mtime_ns), 0),
+                           count(*), 0, 0, ?, 0, ?
+                    FROM gists
+                    WHERE workspace_hash NOT IN (SELECT workspace_hash FROM workspace_meta)
+                    GROUP BY workspace_hash
+                    """,
+                    (self.trigram_mode.value, self.default_ttl_days),
+                )
+
+            # Query unpinned workspaces
+            rows = conn.execute(
+                """
+                SELECT workspace_hash, last_accessed_ns, ttl_days
+                FROM workspace_meta
+                WHERE pinned = 0
+                """
+            ).fetchall()
+
+            expired_ws: list[str] = []
+            ns_per_day = 86_400_000_000_000
+            for r in rows:
+                ws_hash = str(r[0])
+                last_accessed = int(r[1])
+                ttl = ttl_days_override if ttl_days_override is not None else int(r[2])
+                cutoff_ns = ttl * ns_per_day
+                if (now - last_accessed) > cutoff_ns:
+                    expired_ws.append(ws_hash)
+
+            purged_gists_count = 0
+            purged_facts_count = 0
+            purged_edges_count = 0
+
+            with conn:
+                for ws_hash in expired_ws:
+                    gist_rows = conn.execute(
+                        "SELECT id FROM gists WHERE workspace_hash = ?", (ws_hash,)
+                    ).fetchall()
+                    row_ids = [int(r[0]) for r in gist_rows]
+                    purged_gists_count += len(row_ids)
+                    if row_ids:
+                        for idx in range(0, len(row_ids), 500):
+                            chunk = row_ids[idx : idx + 500]
+                            placeholders = ",".join("?" for _ in chunk)
+                            conn.execute(
+                                f"DELETE FROM gists_fts WHERE rowid IN ({placeholders})",
+                                tuple(chunk),
+                            )
+                            conn.execute(
+                                f"DELETE FROM gists_trigram WHERE rowid IN ({placeholders})",
+                                tuple(chunk),
+                            )
+                            conn.execute(
+                                f"DELETE FROM gists WHERE id IN ({placeholders})",
+                                tuple(chunk),
+                            )
+
+                    cur = conn.execute(
+                        "DELETE FROM bi_temporal_facts WHERE workspace_hash = ?",
+                        (ws_hash,),
+                    )
+                    purged_facts_count += max(0, cur.rowcount)
+
+                    cur = conn.execute(
+                        "DELETE FROM state_edges WHERE workspace_hash = ?",
+                        (ws_hash,),
+                    )
+                    purged_edges_count += max(0, cur.rowcount)
+
+                    conn.execute(
+                        "DELETE FROM workspace_meta WHERE workspace_hash = ?",
+                        (ws_hash,),
+                    )
+                    self._ws_counts.pop(ws_hash, None)
+
+                # Purge expired temporal facts and edges across remaining workspaces
+                cur_facts = conn.execute(
+                    "DELETE FROM bi_temporal_facts WHERE expires_at_ns IS NOT NULL AND expires_at_ns <= ?",
+                    (now,),
+                )
+                purged_facts_count += max(0, cur_facts.rowcount)
+
+                cur_edges = conn.execute(
+                    "DELETE FROM state_edges WHERE expires_at_ns IS NOT NULL AND expires_at_ns <= ?",
+                    (now,),
+                )
+                purged_edges_count += max(0, cur_edges.rowcount)
+
+            return {
+                "purged_workspaces": len(expired_ws),
+                "purged_gists": purged_gists_count,
+                "purged_facts": purged_facts_count,
+                "purged_edges": purged_edges_count,
+            }
+
+    def compact(
+        self,
+        *,
+        now_ns: int | None = None,
+        evict_ttl: bool = True,
+        trigram_mode: TrigramMode | str | None = None,
+        vacuum_pages: int = 0,
+    ) -> IndexCompactionReport:
+        """Compact storage, evict expired state, and execute incremental vacuuming."""
+        t0 = time.perf_counter()
+        with self._lock:
+            conn = self._ensure_initialized()
+            pre_bytes = self._measure_db_bytes()
+
+            purged_workspaces = 0
+            purged_gists = 0
+            purged_facts = 0
+            purged_edges = 0
+            if evict_ttl:
+                evict_res = self.evict_expired(now_ns=now_ns)
+                purged_workspaces = evict_res.get("purged_workspaces", 0)
+                purged_gists = evict_res.get("purged_gists", 0)
+                purged_facts = evict_res.get("purged_facts", 0)
+                purged_edges = evict_res.get("purged_edges", 0)
+
+            purged_rows = purged_gists + purged_facts + purged_edges
+
+            if trigram_mode is not None:
+                norm_trigram_mode = TrigramMode(trigram_mode)
+                self.trigram_mode = norm_trigram_mode
+                with conn:
+                    if norm_trigram_mode == TrigramMode.OFF:
+                        conn.execute("DELETE FROM gists_trigram;")
+                        conn.execute("UPDATE workspace_meta SET trigram_mode = 'off';")
+                    elif norm_trigram_mode == TrigramMode.BOUNDED:
+                        conn.execute("DELETE FROM gists_trigram;")
+                        conn.execute("UPDATE workspace_meta SET trigram_mode = 'bounded';")
+                        ws_rows = conn.execute("SELECT DISTINCT workspace_hash FROM gists").fetchall()
+                        for ws_row in ws_rows:
+                            ws_hash = ws_row[0]
+                            gist_rows = conn.execute(
+                                """
+                                SELECT id, rel_path, symbols_json, semantic_gist
+                                FROM gists
+                                WHERE workspace_hash = ?
+                                ORDER BY fan_in_count DESC, id ASC
+                                LIMIT 2000
+                                """,
+                                (ws_hash,),
+                            ).fetchall()
+                            for g_id, rel_path, sym_json, gist_text in gist_rows:
+                                try:
+                                    sym_list = json.loads(sym_json)
+                                except (json.JSONDecodeError, TypeError):
+                                    sym_list = []
+                                bounded_syms = " ".join(sym_list[:32])
+                                bounded_gist = (gist_text or "")[:240]
+                                conn.execute(
+                                    """
+                                    INSERT INTO gists_trigram (
+                                        rowid, rel_path, symbols, semantic_gist
+                                    ) VALUES (?, ?, ?, ?)
+                                    """,
+                                    (g_id, rel_path, bounded_syms, bounded_gist),
+                                )
+                    elif norm_trigram_mode == TrigramMode.FULL:
+                        conn.execute("DELETE FROM gists_trigram;")
+                        conn.execute("UPDATE workspace_meta SET trigram_mode = 'full';")
+                        gist_rows = conn.execute(
+                            "SELECT id, rel_path, symbols_json, semantic_gist FROM gists"
+                        ).fetchall()
+                        for g_id, rel_path, sym_json, gist_text in gist_rows:
+                            try:
+                                sym_list = json.loads(sym_json)
+                            except (json.JSONDecodeError, TypeError):
+                                sym_list = []
+                            conn.execute(
+                                """
+                                INSERT INTO gists_trigram (
+                                    rowid, rel_path, symbols, semantic_gist
+                                ) VALUES (?, ?, ?, ?)
+                                """,
+                                (g_id, rel_path, " ".join(sym_list), gist_text or ""),
+                            )
+
+            with conn:
+                try:
+                    conn.execute("INSERT INTO gists_fts(gists_fts) VALUES('optimize');")
+                    conn.execute("INSERT INTO gists_trigram(gists_trigram) VALUES('optimize');")
+                except sqlite3.Error:
+                    pass
+
+            auto_vac = conn.execute("PRAGMA auto_vacuum;").fetchone()[0]
+            migrated_auto_vacuum = False
+            if int(auto_vac) == 0:
+                conn.execute("PRAGMA auto_vacuum = INCREMENTAL;")
+                conn.execute("VACUUM;")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                migrated_auto_vacuum = True
+            else:
+                if vacuum_pages > 0:
+                    conn.execute(f"PRAGMA incremental_vacuum({vacuum_pages});")
+                else:
+                    conn.execute("PRAGMA incremental_vacuum;")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+
+            post_bytes = self._measure_db_bytes()
+            reclaimed_bytes = max(0, pre_bytes - post_bytes)
+            workspaces = self._get_workspace_storage_stats()
+            duration_ms = (time.perf_counter() - t0) * 1000.0
+
+            return IndexCompactionReport(
+                db_path=str(self.db_path),
+                pre_bytes=pre_bytes,
+                post_bytes=post_bytes,
+                reclaimed_bytes=reclaimed_bytes,
+                purged_workspaces=purged_workspaces,
+                purged_rows=purged_rows,
+                purged_facts=purged_facts,
+                purged_edges=purged_edges,
+                migrated_auto_vacuum=migrated_auto_vacuum,
+                duration_ms=duration_ms,
+                workspaces=workspaces,
+            )
+
+    def get_storage_stats(self) -> IndexCompactionReport:
+        """Report storage metrics, page counts, and per-workspace telemetry."""
+        with self._lock:
+            self._ensure_initialized()
+            curr_bytes = self._measure_db_bytes()
+            workspaces = self._get_workspace_storage_stats()
+            return IndexCompactionReport(
+                db_path=str(self.db_path),
+                pre_bytes=curr_bytes,
+                post_bytes=curr_bytes,
+                reclaimed_bytes=0,
+                purged_workspaces=0,
+                purged_rows=0,
+                purged_facts=0,
+                purged_edges=0,
+                migrated_auto_vacuum=False,
+                duration_ms=0.0,
+                workspaces=workspaces,
+            )
 
     def check_air_gap(self, text: str, workspace_root: str = "") -> bool:
         """Return False if Tier-1 paths, PII/HIPAA/PHI, or secrets prohibit cloud egress."""
@@ -1217,8 +1964,11 @@ class SqliteFtsStore:
 
 
 __all__ = [
+    "IndexCompactionReport",
     "Pass0CandidateResult",
     "SqliteFtsStore",
+    "TrigramMode",
+    "WorkspaceStorageStats",
     "check_text_air_gap",
     "is_sensitive_content",
     "is_sensitive_file",

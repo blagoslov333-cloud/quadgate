@@ -118,6 +118,40 @@ class DriftClass(StrEnum):
     INVARIANT_BREAKING = "invariant_breaking"
 
 
+class TrigramMode(StrEnum):
+    """Pass-0 trigram indexing policy for controlling storage bloat."""
+
+    BOUNDED = "bounded"
+    OFF = "off"
+    FULL = "full"
+
+
+class TrustTier(StrEnum):
+    """Provenance trust tier for bi-temporal facts and ingested memory."""
+
+    TIER1_VERIFIED = "tier1_verified"
+    TIER2_INTERNAL = "tier2_internal"
+    TIER3_UNTRUSTED_DATA = "tier3_untrusted_data"
+
+
+class EdgeType(StrEnum):
+    """Persistent graph edge classifications in the atomic state graph."""
+
+    IMPORTS = "imports"
+    COCHANGE = "cochange"
+    MISS_EVENT = "miss_event"
+    FACT_REF = "fact_ref"
+    CALLS_HINT = "calls_hint"
+
+
+class SliceTier(StrEnum):
+    """Detail level assigned to packed context candidates."""
+
+    FULL = "full"
+    COMPACT = "compact"
+    SKELETON = "skeleton"
+
+
 class ViolationReceipt(BaseModel):
     """Actionable receipt returned when Gate 2 blocks a mutation or command."""
 
@@ -467,6 +501,151 @@ class SpecAuditCard(BaseModel):
     external_vendor_assumptions: list[str] = Field(default_factory=list)
 
 
+class WorkspaceStorageStats(BaseModel):
+    """Per-workspace storage telemetry and retention budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_hash: str = Field(min_length=1)
+    workspace_root: str = Field(default="")
+    last_accessed_ns: int = Field(default=0, ge=0)
+    last_indexed_ns: int = Field(default=0, ge=0)
+    file_count: int = Field(default=0, ge=0)
+    fact_count: int = Field(default=0, ge=0)
+    edge_count: int = Field(default=0, ge=0)
+    trigram_mode: TrigramMode = TrigramMode.BOUNDED
+    pinned: bool = False
+    ttl_days: int = Field(default=30, ge=1)
+    bytes_estimate: int = Field(default=0, ge=0)
+
+
+class IndexCompactionReport(BaseModel):
+    """Storage compaction, vacuum, and TTL eviction audit report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    db_path: str = Field(default="")
+    pre_bytes: int = Field(default=0, ge=0)
+    post_bytes: int = Field(default=0, ge=0)
+    reclaimed_bytes: int = Field(default=0)
+    purged_workspaces: int = Field(default=0, ge=0)
+    purged_rows: int = Field(default=0, ge=0)
+    purged_facts: int = Field(default=0, ge=0)
+    purged_edges: int = Field(default=0, ge=0)
+    migrated_auto_vacuum: bool = False
+    duration_ms: float = Field(default=0.0, ge=0.0)
+    workspaces: list[WorkspaceStorageStats] = Field(default_factory=list)
+
+
+class BiTemporalFact(BaseModel):
+    """Bi-temporal operational fact with mandatory provenance and TTL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fact_id: str = Field(min_length=1)
+    workspace_hash: str = Field(min_length=1)
+    subject_key: str = Field(min_length=1)
+    predicate: str = Field(min_length=1)
+    fact_text: str = Field(min_length=1)
+    fact_hash: str = Field(default="")
+    source_type: str = Field(default="user")
+    writer_id: str = Field(default="session")
+    trust_tier: TrustTier = TrustTier.TIER2_INTERNAL
+    reviewed: bool = False
+    valid_from_ns: int = Field(default=0, ge=0)
+    valid_to_ns: int | None = None
+    ingested_at_ns: int = Field(default=0, ge=0)
+    expires_at_ns: int | None = None
+    is_private_tier1: bool = False
+    metadata_json: str = "{}"
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class StateEdge(BaseModel):
+    """Persistent structural, co-change, or miss-event state graph edge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_hash: str = Field(min_length=1)
+    src_node: str = Field(min_length=1)
+    dst_node: str = Field(min_length=1)
+    edge_type: EdgeType = EdgeType.IMPORTS
+    weight: float = Field(default=1.0, ge=0.0)
+    evidence_count: int = Field(default=1, ge=1)
+    updated_at_ns: int = Field(default=0, ge=0)
+    expires_at_ns: int | None = None
+
+
+class ContextSliceItem(BaseModel):
+    """Single ranked context candidate packed under a slice tier."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rel_path: str = Field(min_length=1)
+    tier: SliceTier = SliceTier.COMPACT
+    score: float = Field(default=0.0)
+    gist: str = Field(default="")
+    symbols: list[str] = Field(default_factory=list)
+    edge_reasons: list[str] = Field(default_factory=list)
+    facts: list[BiTemporalFact] = Field(default_factory=list)
+    snippet: str | None = None
+    token_count: int = Field(default=0, ge=0)
+    is_private_tier1: bool = False
+    function_hashes: dict[str, str] = Field(default_factory=dict)
+    yield_boundary_count: dict[str, int] = Field(default_factory=dict)
+
+
+class ContextSliceBundle(BaseModel):
+    """Packaged 3-tier context slice bundle capped at <= 32 candidates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_hash: str = Field(min_length=1)
+    query: str = Field(default="")
+    candidate_count: int = Field(default=0, ge=0, le=32)
+    items: list[ContextSliceItem] = Field(default_factory=list, max_length=32)
+    total_tokens: int = Field(default=0, ge=0)
+    token_budget: int = Field(default=2000, ge=0)
+    cloud_egress_allowed: bool = True
+    slice_latency_ms: float = Field(default=0.0, ge=0.0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sync_candidate_count(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            items = data.get("items")
+            if isinstance(items, list) and "candidate_count" not in data:
+                data["candidate_count"] = len(items)
+        return data
+
+    @model_validator(mode="after")
+    def _validate_bundle_counts(self) -> ContextSliceBundle:
+        if len(self.items) > 32:
+            raise ValueError("items length must not exceed 32")
+        if self.candidate_count != len(self.items):
+            self.candidate_count = len(self.items)
+        return self
+
+
+class StateDeltaCapsule(BaseModel):
+    """Mutation-triggered append-only delta capsule for Turn > 1 KV preservation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(min_length=1)
+    workspace_hash: str = Field(min_length=1)
+    turn_index: int = Field(default=1, ge=1)
+    has_deltas: bool = False
+    changed_files: list[str] = Field(default_factory=list)
+    changed_facts: list[BiTemporalFact] = Field(default_factory=list)
+    capsule_text: str = Field(default="")
+    cloud_egress_allowed: bool = True
+    token_count: int = Field(default=0, ge=0)
+    delta_latency_ms: float = Field(default=0.0, ge=0.0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 def deterministic_domination_allows(
     oracle_passed: bool,
     classifier_accept_prob: float = 1.0,
@@ -480,31 +659,42 @@ def deterministic_domination_allows(
 
 
 __all__ = [
+    "BiTemporalFact",
     "CartridgeSpec",
     "ClassifierHead",
     "ClassifierRequest",
     "ClassifierResponse",
+    "ContextSliceBundle",
+    "ContextSliceItem",
     "ContextUnitSpec",
     "CounterexampleRootCause",
     "DriftClass",
+    "EdgeType",
     "GateEvent",
     "GateType",
     "GateVerdict",
     "HarnessType",
     "HeadCategory",
+    "IndexCompactionReport",
     "IndexedGist",
     "InvariantLockEntry",
     "InvariantSpec",
     "ModelTier",
     "QuestionType",
+    "SliceTier",
     "SolverBackend",
     "SpecAuditCard",
+    "StateDeltaCapsule",
+    "StateEdge",
     "TriadCheckResult",
+    "TrigramMode",
+    "TrustTier",
     "TruthOracleSpec",
     "VerdictAction",
     "VerificationReceipt",
     "VerificationStatus",
     "VerificationTier",
     "ViolationReceipt",
+    "WorkspaceStorageStats",
     "deterministic_domination_allows",
 ]

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "spec_path": "specs/pillar3_storage_hygiene.yaml",
+      "invariant_id": "SAFETY_1",
+      "kind": "safety",
+      "sha256": "86433d28794a58cc1bdd178bf3b7d6e983310959923b13e30abd585f0d6716eb",
+      "canonical_text": "pinned_gists == 2 and active_gists == 2",
+      "updated_at_iso": "2026-11-25T22:59:25.914543+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_storage_hygiene.yaml",
+      "invariant_id": "SAFETY_2",
+      "kind": "safety",
+      "sha256": "471e76a098a33924ece88e9a69bff9efdf0e72c43d91573d0fb569066b389a50",
+      "canonical_text": "compacted => (auto_vacuum_mode == 2 and expired_unpinned_gists == 0)",
+      "updated_at_iso": "2026-11-25T22:59:25.914543+00:00"
+    },
+    {
+      "spec_path": "specs/pillar3_storage_hygiene.yaml",
+      "invariant_id": "SAFETY_3",
+      "kind": "safety",
+      "sha256": "5c9fcf7b39ccce50dc4adb09521a42ef803cfa413b3d582ea66ffd8df5a042be",
+      "canonical_text": "evicted_expired => (expired_unpinned_gists == 0 and pinned_gists == 2 and active_gists == 2)",
+      "updated_at_iso": "2026-11-25T22:59:25.914543+00:00"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+# source_file: quadgate/index/sqlite_fts.py
+# target_fn: compact
+spec_id: pillar3_storage_hygiene
+fn_name: compact
+verified_atomic_db_guard: true
+yield_boundary_count: 6
+
+constants:
+  source_file: "quadgate/index/sqlite_fts.py"
+  target_fn: "compact"
+  max_index_files: 2000
+  default_ttl_days: 30
+
+initial_state:
+  phase: "init"
+  status: "PENDING"
+  pinned_gists: 2
+  active_gists: 2
+  idle_unpinned_gists: 3
+  expired_unpinned_gists: 0
+  freelist_pages: 0
+  evicted_expired: false
+  trigram_bounded: false
+  auto_vacuum_mode: 0
+  migrated_auto_vacuum: false
+  wal_truncated: false
+  compacted: false
+
+actions:
+  - name: expire_unpinned_idle
+    guard: "phase == 'init' and idle_unpinned_gists > 0"
+    updates:
+      expired_unpinned_gists: "idle_unpinned_gists"
+      idle_unpinned_gists: 0
+      phase: "'expired_ready'"
+
+  - name: evict_expired
+    guard: "phase == 'expired_ready' and expired_unpinned_gists > 0 and not evicted_expired"
+    updates:
+      freelist_pages: "freelist_pages + expired_unpinned_gists"
+      expired_unpinned_gists: 0
+      evicted_expired: true
+      phase: "'evicted'"
+
+  - name: bound_trigram_and_optimize_fts
+    guard: "phase == 'evicted' and evicted_expired and not trigram_bounded"
+    updates:
+      trigram_bounded: true
+      freelist_pages: "freelist_pages + 2"
+      phase: "'fts_optimized'"
+
+  - name: migrate_or_vacuum
+    guard: "phase == 'fts_optimized' and trigram_bounded"
+    updates:
+      auto_vacuum_mode: 2
+      migrated_auto_vacuum: "True if auto_vacuum_mode == 0 else migrated_auto_vacuum"
+      freelist_pages: 0
+      wal_truncated: true
+      phase: "'vacuumed'"
+
+  - name: compact_done
+    guard: "phase == 'vacuumed' and auto_vacuum_mode == 2 and expired_unpinned_gists == 0 and wal_truncated and not compacted"
+    updates:
+      compacted: true
+      status: "'COMPACTED'"
+      phase: "'done'"
+
+safety_invariants:
+  - "pinned_gists == 2 and active_gists == 2"
+  - "compacted => (auto_vacuum_mode == 2 and expired_unpinned_gists == 0)"
+  - "evicted_expired => (expired_unpinned_gists == 0 and pinned_gists == 2 and active_gists == 2)"
+
+canary_predicates:
+  - "compacted == True and expired_unpinned_gists == 0 and pinned_gists == 2"
+
+liveness_predicates:
+  - "compacted == True and auto_vacuum_mode == 2"
+
+assumed_preconditions:
+  - "SQLite connection holds RLock and transactional `with conn:` guard across gist, FTS5, trigram, and workspace_meta mutations."
+  - "Filesystem permits atomic WAL truncation and VACUUM temp file creation when migrating legacy auto_vacuum=0 databases."
+
+out_of_scope:
+  - "OS-level disk full errors during one-time legacy SQLite VACUUM rewrite."
+  - "External processes mutating pass0.db outside SqliteFtsStore locking protocol."

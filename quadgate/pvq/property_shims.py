@@ -1185,6 +1185,8 @@ class HypothesisStatefulRunner:
         ws: Path | str | None,
         t0: float,
     ) -> PropertyRunResult | None:
+        if isinstance(machine_cls, type) and issubclass(machine_cls, StatefulMachine):
+            return None
         try:
             hyp_spec = importlib.util.find_spec("hypothesis")
         except (ImportError, ValueError):

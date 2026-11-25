@@ -1045,6 +1045,46 @@ async def _cmd_bench(ns: argparse.Namespace) -> int:
     if repo_str not in sys.path:
         sys.path.insert(0, repo_str)
 
+    if str(ns.suite) == "pvq":
+        from benchmarks.pvq_benchmark import run_pvq_benchmark_async
+
+        output_path = Path(str(getattr(ns, "output", "benchmarks/reports/PVQ_BENCHMARK_REPORT.md")))
+        pvq_summary = await run_pvq_benchmark_async(
+            live_decision1=bool(getattr(ns, "live", False)),
+            rounds=max(1, int(ns.runs)),
+            output_dir=output_path.parent,
+        )
+        pvq_payload: dict[str, Any] = {
+            "status": "ok" if pvq_summary.all_gates_passed else "failed",
+            "suite": "pvq",
+            "defects_caught": pvq_summary.defects_caught,
+            "defects_total": pvq_summary.defects_total,
+            "s8_clean_skip": pvq_summary.s8_clean_skip,
+            "s8_latency_ms": pvq_summary.s8_latency_ms,
+            "s10_sla_surfaced": pvq_summary.s10_sla_surfaced,
+            "gate4_p50_ms": pvq_summary.gate4_p50_ms,
+            "gate4_p95_ms": pvq_summary.gate4_p95_ms,
+            "gate4_under_500ms": pvq_summary.gate4_under_500ms,
+            "kv_prefix_invalidations": pvq_summary.kv_prefix_invalidations,
+            "overall_calibrated_ece": pvq_summary.overall_calibrated_ece,
+            "all_ece_under_004": pvq_summary.all_ece_under_004,
+            "all_gates_passed": pvq_summary.all_gates_passed,
+            "report_sha256": pvq_summary.report_sha256,
+            "report_path": str(output_path.parent / "PVQ_BENCHMARK_REPORT.md"),
+        }
+        pvq_lines = [
+            f"QuadGate PVQ bench (runs={ns.runs}, live={bool(getattr(ns, 'live', False))}):",
+            f"  defects:   {pvq_summary.defects_caught}/{pvq_summary.defects_total}",
+            f"  S8 skip:   {pvq_summary.s8_clean_skip} ({pvq_summary.s8_latency_ms:.3f} ms)",
+            f"  S10 SLA:   {pvq_summary.s10_sla_surfaced}",
+            f"  Gate 4:    p50={pvq_summary.gate4_p50_ms:.2f} ms | p95={pvq_summary.gate4_p95_ms:.2f} ms",
+            f"  KV cache:  {pvq_summary.kv_prefix_invalidations} invalidations ({pvq_summary.kv_cache_preserved_pct:.0f}%)",
+            f"  ECE:       {pvq_summary.overall_calibrated_ece:.4f} (all <= 0.04: {pvq_summary.all_ece_under_004})",
+            f"  report:    {output_path.parent / 'PVQ_BENCHMARK_REPORT.md'}",
+        ]
+        _render_output(pvq_payload, pvq_lines, as_json=bool(getattr(ns, "json", False)))
+        return 0 if pvq_summary.all_gates_passed else 1
+
     from benchmarks.runner import BenchmarkRunner
 
     dry_replay = not bool(getattr(ns, "live", False))
@@ -1172,6 +1212,7 @@ def build_parser() -> argparse.ArgumentParser:
             "stress_adversarial_resilience",
             "stress_all",
             "everything",
+            "pvq",
         ],
         default="all",
     )

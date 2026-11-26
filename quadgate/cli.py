@@ -33,7 +33,15 @@ from quadgate.drivers.layaa import LayaaDriver
 from quadgate.drivers.logprob_fallback import LogprobFallbackDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer, format_index_diagnostics
+from quadgate.index.slicer import HybridContextSlicer, render_slice
 from quadgate.index.sqlite_fts import SqliteFtsStore
+from quadgate.index.state_graph import (
+    PoisonRejectionError,
+    StateGraphStore,
+    check_facts_air_gap,
+    format_untrusted_facts,
+    format_verified_facts,
+)
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.daemon import (
     DaemonConfig,
@@ -1146,6 +1154,331 @@ async def _cmd_bench(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_index_db_path(ns: argparse.Namespace) -> Path:
+    if getattr(ns, "db", None):
+        db_path = Path(str(ns.db)).expanduser().resolve()
+    else:
+        home_override = (
+            Path(str(ns.home)).expanduser().resolve()
+            if getattr(ns, "home", None)
+            else None
+        )
+        home_dir = resolve_quadgate_home(home_override)
+        db_path = home_dir / "pass0.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    return db_path
+
+
+def _cmd_index_status(fts_store: SqliteFtsStore, as_json: bool) -> int:
+    report = fts_store.get_storage_stats()
+    lines = [
+        f"QuadGate index status (db={report.db_path}):",
+        f"  size_bytes:        {report.pre_bytes}",
+        f"  active_workspaces: {len(report.workspaces)}",
+    ]
+    for ws in report.workspaces:
+        lines.append(
+            f"    - {ws.workspace_hash[:12]} ({ws.workspace_root or 'unknown'}): "
+            f"files={ws.file_count}, facts={ws.fact_count}, edges={ws.edge_count}, "
+            f"pinned={ws.pinned}, trigram={ws.trigram_mode.value}, ttl_days={ws.ttl_days}"
+        )
+    _render_output(report.model_dump(mode="json"), lines, as_json=as_json)
+    return 0
+
+
+def _cmd_index_compact(
+    fts_store: SqliteFtsStore,
+    ns: argparse.Namespace,
+    ws_hash: str,
+    as_json: bool,
+) -> int:
+    if getattr(ns, "pin", False):
+        fts_store.set_workspace_pinned(ws_hash, True)
+    elif getattr(ns, "unpin", False):
+        fts_store.set_workspace_pinned(ws_hash, False)
+
+    trigram_mode_val = getattr(ns, "trigram_mode", None)
+    if trigram_mode_val:
+        fts_store.set_workspace_trigram_mode(ws_hash, trigram_mode_val)
+
+    no_evict = bool(getattr(ns, "no_evict", False))
+    report = fts_store.compact(
+        evict_ttl=not no_evict,
+        trigram_mode=trigram_mode_val,
+    )
+    lines = [
+        f"QuadGate index compaction complete (db={report.db_path}):",
+        f"  pre_bytes:         {report.pre_bytes}",
+        f"  post_bytes:        {report.post_bytes}",
+        f"  reclaimed_bytes:   {report.reclaimed_bytes}",
+        f"  purged_workspaces: {report.purged_workspaces}",
+        f"  purged_rows:       {report.purged_rows} (facts={report.purged_facts}, edges={report.purged_edges})",
+        f"  auto_vacuum:       {'migrated' if report.migrated_auto_vacuum else 'incremental'}",
+        f"  duration_ms:       {report.duration_ms:.2f} ms",
+    ]
+    _render_output(report.model_dump(mode="json"), lines, as_json=as_json)
+    return 0
+
+
+def _cmd_index_evict(
+    fts_store: SqliteFtsStore,
+    db_path: Path,
+    ns: argparse.Namespace,
+    as_json: bool,
+) -> int:
+    ttl_days = getattr(ns, "ttl_days", None)
+    evicted = fts_store.evict_expired(ttl_days_override=ttl_days)
+    payload = {
+        "status": "ok",
+        "db_path": str(db_path),
+        "ttl_days_override": ttl_days,
+        "evicted": evicted,
+    }
+    lines = [
+        f"QuadGate index eviction complete (db={db_path}):",
+        f"  purged_workspaces: {evicted.get('purged_workspaces', 0)}",
+        f"  purged_gists:      {evicted.get('purged_gists', 0)}",
+        f"  purged_facts:      {evicted.get('purged_facts', 0)}",
+        f"  purged_edges:      {evicted.get('purged_edges', 0)}",
+    ]
+    _render_output(payload, lines, as_json=as_json)
+    return 0
+
+
+def _cmd_index_slice(
+    fts_store: SqliteFtsStore,
+    graph_store: StateGraphStore,
+    ns: argparse.Namespace,
+    ws_path: Path,
+    ws_root: str,
+    ws_hash: str,
+    as_json: bool,
+) -> int:
+    with fts_store._lock:
+        conn = fts_store._ensure_initialized()
+        cnt_row = conn.execute(
+            "SELECT count(*) FROM gists WHERE workspace_hash = ?",
+            (ws_hash,),
+        ).fetchone()
+        gist_count = int(cnt_row[0]) if cnt_row else 0
+
+    reindex = bool(getattr(ns, "reindex", False))
+    if gist_count == 0 or reindex:
+        indexer = AstGistIndexer(ws_path)
+        gists = indexer.index_workspace(incremental=False)
+        fts_store.upsert_gists(gists)
+        graph_store.sync_import_edges(ws_hash, gists)
+
+    query = str(getattr(ns, "query", "") or "")
+    budget = int(getattr(ns, "budget", 2000) or 2000)
+    max_cands = int(getattr(ns, "max_candidates", 32) or 32)
+
+    slicer = HybridContextSlicer(fts_store, graph_store)
+    bundle = slicer.slice(
+        query=query,
+        workspace_hash=ws_hash,
+        workspace_root=ws_root,
+        token_budget=budget,
+        max_candidates=max_cands,
+    )
+    if as_json:
+        _render_output(bundle.model_dump(mode="json"), [], as_json=True)
+    else:
+        sys.stdout.write(render_slice(bundle) + "\n")
+    return 0
+
+
+def _cmd_index_facts(
+    graph_store: StateGraphStore,
+    ns: argparse.Namespace,
+    ws_root: str,
+    ws_hash: str,
+    as_json: bool,
+) -> int:
+    fact_action = str(getattr(ns, "fact_action", "query") or "query")
+    subject = getattr(ns, "subject", None)
+    predicate = getattr(ns, "predicate", None)
+
+    if fact_action == "query":
+        facts = graph_store.query_active_facts(
+            ws_hash,
+            subject_key=subject,
+            predicate=predicate,
+        )
+        cloud_egress = check_facts_air_gap(facts, workspace_root=ws_root)
+        verified_text = format_verified_facts(facts)
+        untrusted_text = format_untrusted_facts(facts)
+        payload = {
+            "status": "ok",
+            "action": "query",
+            "workspace_hash": ws_hash,
+            "count": len(facts),
+            "cloud_egress_allowed": cloud_egress,
+            "facts": [f.model_dump(mode="json") for f in facts],
+            "verified_text": verified_text,
+            "untrusted_data_block": untrusted_text,
+        }
+        lines = [
+            f"Active facts for workspace {ws_hash[:12]} ({len(facts)} total, cloud_egress_allowed={cloud_egress}):",
+        ]
+        if verified_text:
+            lines.append("Verified facts:")
+            lines.extend(f"  {ln}" for ln in verified_text.splitlines())
+        if untrusted_text:
+            lines.append("Untrusted facts:")
+            lines.extend(f"  {ln}" for ln in untrusted_text.splitlines())
+        if not facts:
+            lines.append("  (No active facts)")
+        _render_output(payload, lines, as_json=as_json)
+        return 0
+
+    if fact_action == "upsert":
+        text = getattr(ns, "text", None)
+        source_type = str(getattr(ns, "source_type", "cli") or "cli")
+        writer_id = str(getattr(ns, "writer_id", "cli-user") or "cli-user")
+        trust_tier = str(getattr(ns, "trust_tier", "tier2_internal") or "tier2_internal")
+        reviewed = bool(getattr(ns, "reviewed", False))
+        fact_ttl = getattr(ns, "fact_ttl", None)
+        ttl_sec = float(fact_ttl) if fact_ttl is not None else None
+
+        try:
+            fact = graph_store.upsert_fact(
+                ws_hash,
+                subject_key=subject or "",
+                predicate=predicate or "",
+                fact_text=text or "",
+                source_type=source_type,
+                writer_id=writer_id,
+                trust_tier=trust_tier,
+                reviewed=reviewed,
+                ttl_seconds=ttl_sec,
+            )
+            cloud_egress = check_facts_air_gap([fact], workspace_root=ws_root)
+            payload = {
+                "status": "ok",
+                "action": "upsert",
+                "workspace_hash": ws_hash,
+                "cloud_egress_allowed": cloud_egress,
+                "fact": fact.model_dump(mode="json"),
+            }
+            lines = [
+                f"Upserted fact {fact.fact_id} ({fact.trust_tier.value}):",
+                f"  subject:   {fact.subject_key}",
+                f"  predicate: {fact.predicate}",
+                f"  text:      {fact.fact_text}",
+                f"  egress:    {cloud_egress}",
+            ]
+            _render_output(payload, lines, as_json=as_json)
+            return 0
+        except PoisonRejectionError as exc:
+            err_payload = {
+                "status": "rejected",
+                "action": "upsert",
+                "cloud_egress_allowed": False,
+                "error": str(exc),
+                "violation_receipt": exc.receipt.model_dump(mode="json"),
+            }
+            _render_output(
+                err_payload,
+                [
+                    f"Fact upsert REJECTED: {exc}",
+                    f"  rule_id:     {exc.receipt.rule_id}",
+                    f"  remediation: {exc.receipt.remediation}",
+                ],
+                as_json=as_json,
+            )
+            return 1
+
+    if fact_action == "retract":
+        fact_id = getattr(ns, "fact_id", None)
+        retracted = graph_store.retract_fact(
+            ws_hash,
+            subject_key=subject or "",
+            predicate=predicate,
+            fact_id=fact_id,
+        )
+        payload = {
+            "status": "ok",
+            "action": "retract",
+            "workspace_hash": ws_hash,
+            "retracted_count": retracted,
+        }
+        lines = [
+            f"Retracted {retracted} fact(s) for workspace {ws_hash[:12]}",
+        ]
+        _render_output(payload, lines, as_json=as_json)
+        return 0
+
+    if fact_action == "as_of":
+        as_of_val = getattr(ns, "as_of", None)
+        as_of_ns = int(as_of_val) if as_of_val is not None else time.time_ns()
+        facts = graph_store.query_facts_as_of(
+            ws_hash,
+            as_of_ns=as_of_ns,
+            subject_key=subject,
+            predicate=predicate,
+        )
+        cloud_egress = check_facts_air_gap(facts, workspace_root=ws_root)
+        verified_text = format_verified_facts(facts)
+        untrusted_text = format_untrusted_facts(facts)
+        payload = {
+            "status": "ok",
+            "action": "as_of",
+            "workspace_hash": ws_hash,
+            "as_of_ns": as_of_ns,
+            "count": len(facts),
+            "cloud_egress_allowed": cloud_egress,
+            "facts": [f.model_dump(mode="json") for f in facts],
+            "verified_text": verified_text,
+            "untrusted_data_block": untrusted_text,
+        }
+        lines = [
+            f"Facts as of {as_of_ns} for workspace {ws_hash[:12]} ({len(facts)} total, cloud_egress_allowed={cloud_egress}):",
+        ]
+        if verified_text:
+            lines.append("Verified facts:")
+            lines.extend(f"  {ln}" for ln in verified_text.splitlines())
+        if untrusted_text:
+            lines.append("Untrusted facts:")
+            lines.extend(f"  {ln}" for ln in untrusted_text.splitlines())
+        if not facts:
+            lines.append("  (No facts found as of timestamp)")
+        _render_output(payload, lines, as_json=as_json)
+        return 0
+
+    raise ValueError(f"Unknown fact-action: {fact_action}")
+
+
+def _cmd_index(ns: argparse.Namespace) -> int:
+    db_path = _resolve_index_db_path(ns)
+    as_json = bool(getattr(ns, "json", False))
+    ws_path = Path(getattr(ns, "workspace", ".")).resolve()
+    ws_root = str(ws_path)
+    ws_hash = _workspace_hash_cli(ws_root)
+
+    fts_store = SqliteFtsStore(db_path)
+    graph_store = StateGraphStore(fts_store)
+    try:
+        fts_store.initialize()
+        action = getattr(ns, "action", "")
+        if action == "status":
+            return _cmd_index_status(fts_store, as_json)
+        if action == "compact":
+            return _cmd_index_compact(fts_store, ns, ws_hash, as_json)
+        if action == "evict":
+            return _cmd_index_evict(fts_store, db_path, ns, as_json)
+        if action == "slice":
+            return _cmd_index_slice(
+                fts_store, graph_store, ns, ws_path, ws_root, ws_hash, as_json
+            )
+        if action == "facts":
+            return _cmd_index_facts(graph_store, ns, ws_root, ws_hash, as_json)
+        raise ValueError(f"Unknown index action: {action}")
+    finally:
+        graph_store.close()
+        fts_store.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the CLI argument parser for all QuadGate subcommands."""
     parser = argparse.ArgumentParser(
@@ -1226,6 +1559,55 @@ def build_parser() -> argparse.ArgumentParser:
     codex_p.add_argument("codex_args", nargs=argparse.REMAINDER)
 
     subparsers.add_parser("mcp", help="Run stdio MCP server bridge.")
+
+    index_p = subparsers.add_parser(
+        "index",
+        help="Pass-0 AST index, storage hygiene, and atomic state graph.",
+    )
+    index_p.add_argument(
+        "action",
+        choices=["status", "compact", "evict", "slice", "facts"],
+        help="Index operation to execute.",
+    )
+    index_p.add_argument("--db", default=None, help="Explicit SQLite database path for pass0.db.")
+    index_p.add_argument("--home", default=None, help="QuadGate home directory override.")
+    index_p.add_argument("--workspace", default=".", help="Workspace root path.")
+    index_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    index_p.add_argument("--ttl-days", type=int, default=None, help="TTL days override for eviction.")
+    index_p.add_argument(
+        "--trigram-mode",
+        choices=["bounded", "off", "full"],
+        default=None,
+        help="Trigram indexing policy.",
+    )
+    index_p.add_argument("--pin", action="store_true", help="Pin workspace to prevent TTL eviction.")
+    index_p.add_argument("--unpin", action="store_true", help="Unpin workspace to allow TTL eviction.")
+    index_p.add_argument("--no-evict", action="store_true", help="Skip TTL eviction during compaction.")
+    index_p.add_argument("--query", default="", help="Query string for context slicing.")
+    index_p.add_argument("--budget", type=int, default=2000, help="Token budget for context slice.")
+    index_p.add_argument("--max-candidates", type=int, default=32, help="Max candidates in context slice.")
+    index_p.add_argument("--reindex", action="store_true", help="Force reindexing workspace before slicing.")
+    index_p.add_argument(
+        "--fact-action",
+        choices=["query", "upsert", "retract", "as_of"],
+        default="query",
+        help="Fact operation to perform.",
+    )
+    index_p.add_argument("--subject", default=None, help="Subject key for fact operation.")
+    index_p.add_argument("--predicate", default=None, help="Predicate for fact operation.")
+    index_p.add_argument("--text", default=None, help="Fact text content.")
+    index_p.add_argument("--source-type", default="cli", help="Source type for fact provenance.")
+    index_p.add_argument("--writer-id", default="cli-user", help="Writer ID for fact provenance.")
+    index_p.add_argument(
+        "--trust-tier",
+        choices=["tier1_verified", "tier2_internal", "tier3_untrusted_data"],
+        default="tier2_internal",
+        help="Trust tier for fact.",
+    )
+    index_p.add_argument("--reviewed", action="store_true", help="Mark fact as human reviewed.")
+    index_p.add_argument("--fact-id", default=None, help="Fact ID for retraction.")
+    index_p.add_argument("--as-of", type=int, default=None, help="Point-in-time timestamp (ns) for query.")
+    index_p.add_argument("--fact-ttl", type=int, default=None, help="Fact TTL in seconds.")
     return parser
 
 
@@ -1262,6 +1644,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             mcp_adapter.close()
     if ns.command == "bench":
         return asyncio.run(_cmd_bench(ns))
+    if ns.command == "index":
+        return _cmd_index(ns)
     raise NotImplementedError(f"Unsupported command: {ns.command}")
 
 

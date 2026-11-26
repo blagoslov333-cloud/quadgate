@@ -36,6 +36,7 @@ from quadgate.contracts import (
     SolverBackend,
     SpecAuditCard,
     TriadCheckResult,
+    TrustTier,
     VerdictAction,
     VerificationStatus,
 )
@@ -47,7 +48,16 @@ from quadgate.drivers.logprob_fallback import LogprobFallbackDriver
 from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer
 from quadgate.index.cochange import CoChangeGraph
+from quadgate.index.delta_capsule import DeltaCapsuleAssembler
+from quadgate.index.slicer import HybridContextSlicer, render_slice
 from quadgate.index.sqlite_fts import SqliteFtsStore
+from quadgate.index.state_graph import (
+    PoisonRejectionError,
+    StateGraphStore,
+    check_facts_air_gap,
+    format_untrusted_facts,
+    format_verified_facts,
+)
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.gates import GateEngine, ThresholdConfig, TierModelConfig
 from quadgate.kernel.healing import SelfHealingEngine
@@ -412,6 +422,7 @@ class QuadGateDaemon:
         thresholds: ThresholdConfig | None = None,
         tiers: TierModelConfig | None = None,
         idle_timeout_seconds: float | None = None,
+        hygiene_interval_seconds: float | None = None,
         calibration_dir: Path | str | None = None,
     ) -> None:
         self.config = config or DaemonConfig()
@@ -447,6 +458,15 @@ class QuadGateDaemon:
         else:
             self._idle_timeout_seconds = float(self.config.idle_shutdown_minutes) * 60.0
 
+        if hygiene_interval_seconds is not None:
+            if hygiene_interval_seconds <= 0:
+                raise ValueError(
+                    f"hygiene_interval_seconds must be > 0; got {hygiene_interval_seconds!r}."
+                )
+            self._hygiene_interval_seconds = float(hygiene_interval_seconds)
+        else:
+            self._hygiene_interval_seconds = 300.0
+
         self.bound_port: int = self.config.port
         self._auth_token: str | None = None
         self._wrote_token: bool = False
@@ -458,6 +478,7 @@ class QuadGateDaemon:
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._idle_task: asyncio.Task[None] | None = None
+        self._hygiene_task: asyncio.Task[None] | None = None
         self._shutdown_task: asyncio.Task[None] | None = None
         self._running: bool = False
         self._lifecycle_lock: asyncio.Lock | None = None
@@ -467,6 +488,9 @@ class QuadGateDaemon:
 
         self._fts_store = SqliteFtsStore(self.home_dir / "pass0.db")
         self._fts_initialized: bool = False
+        self._state_graph = StateGraphStore(self._fts_store)
+        self._slicer = HybridContextSlicer(self._fts_store, self._state_graph)
+        self._delta_assembler = DeltaCapsuleAssembler()
         self.tier2_queue = Tier2VerificationQueue(db_path=self.home_dir / "pvq_receipts.db")
         self._workspaces: dict[str, _WorkspaceContext] = {}
 
@@ -487,6 +511,7 @@ class QuadGateDaemon:
         port: int | None = None,
         idle_shutdown_minutes: int | None = None,
         idle_timeout_seconds: float | None = None,
+        hygiene_interval_seconds: float | None = None,
         home_dir: Path | str | None = None,
         token_path: Path | str | None = None,
         state_path: Path | str | None = None,
@@ -541,6 +566,7 @@ class QuadGateDaemon:
             thresholds=thresholds,
             tiers=tiers,
             idle_timeout_seconds=idle_timeout_seconds,
+            hygiene_interval_seconds=hygiene_interval_seconds,
         )
 
     @property
@@ -629,6 +655,16 @@ class QuadGateDaemon:
                 self._fts_store.upsert_gists(changed_gists)
         if cochange is not None:
             cochange.build_from_git_log()
+            strong_pairs = cochange.export_strong_pairs(min_weight=0.40)
+            if strong_pairs:
+                self._state_graph.sync_cochange_edges(
+                    indexer.workspace_hash, strong_pairs, min_weight=0.40
+                )
+        self._fts_store.register_workspace(
+            indexer.workspace_hash, str(indexer.workspace_root)
+        )
+        if gists:
+            self._state_graph.sync_import_edges(indexer.workspace_hash, gists)
 
     @staticmethod
     def _classify_resync_need(ctx: _WorkspaceContext, now_mono: float) -> str | None:
@@ -731,6 +767,7 @@ class QuadGateDaemon:
                 workspace_root=resolved,
                 grey_zone_log_path=grey_zone_log,
                 tiers=self.tiers,
+                state_graph=self._state_graph,
             )
             engine = GateEngine(
                 self.cartridge,
@@ -741,6 +778,9 @@ class QuadGateDaemon:
                 indexer=indexer,
                 cochange=cochange,
                 healing=healing,
+                state_graph=self._state_graph,
+                slicer=self._slicer,
+                delta_assembler=self._delta_assembler,
                 tier2_queue=self.tier2_queue,
             )
             sync_mono = time.monotonic()
@@ -1216,6 +1256,316 @@ class QuadGateDaemon:
             status=200,
         )
 
+    async def _http_index_slice(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        query = body.get("query")
+        if not isinstance(query, str) or not query.strip():
+            return web.json_response(
+                {"error": "Field 'query' must be a non-empty string."},
+                status=400,
+            )
+
+        workspace_root = str(body.get("workspace_root") or ".")
+        try:
+            token_budget = int(body.get("token_budget", 2000))
+        except (TypeError, ValueError):
+            token_budget = 2000
+
+        try:
+            max_candidates = int(body.get("max_candidates", 32))
+        except (TypeError, ValueError):
+            max_candidates = 32
+
+        self._inflight_requests += 1
+        self._last_activity_monotonic = time.monotonic()
+        try:
+            ctx = await self._get_or_create_workspace(
+                workspace_root,
+                reindex_if_intake_turn1=True,
+            )
+            bundle = await asyncio.to_thread(
+                self._slicer.slice,
+                query=query,
+                workspace_hash=ctx.workspace_hash,
+                workspace_root=str(ctx.workspace_root),
+                token_budget=token_budget,
+                max_candidates=max_candidates,
+            )
+            rendered = render_slice(bundle)
+            return web.json_response(
+                {
+                    "status": "ok",
+                    "bundle": bundle.model_dump(mode="json"),
+                    "rendered_text": rendered,
+                    "cloud_egress_allowed": bundle.cloud_egress_allowed,
+                },
+                status=200,
+            )
+        finally:
+            self._inflight_requests = max(0, self._inflight_requests - 1)
+            self._last_activity_monotonic = time.monotonic()
+
+    async def _http_index_facts(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        action = str(body.get("action") or "query").strip().lower()
+        workspace_root = str(body.get("workspace_root") or ".")
+        resolved, ws_hash = _workspace_hash_for_path(workspace_root)
+        ws_root_str = str(resolved)
+
+        if not self._fts_initialized or getattr(self._fts_store, "_conn", None) is None:
+            self._fts_store.initialize()
+            self._fts_initialized = True
+
+        self._inflight_requests += 1
+        self._last_activity_monotonic = time.monotonic()
+        try:
+            if action == "query":
+                now_ns = body.get("now_ns")
+                include_untrusted = bool(body.get("include_untrusted", True))
+                facts = await asyncio.to_thread(
+                    self._state_graph.query_active_facts,
+                    ws_hash,
+                    subject_key=body.get("subject_key"),
+                    predicate=body.get("predicate"),
+                    now_ns=int(now_ns) if now_ns is not None else None,
+                    include_untrusted=include_untrusted,
+                )
+                verified_text = format_verified_facts(facts)
+                untrusted_data_block = format_untrusted_facts(facts)
+                cloud_egress_allowed = check_facts_air_gap(facts, workspace_root=ws_root_str)
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "facts": [f.model_dump(mode="json") for f in facts],
+                        "verified_text": verified_text,
+                        "untrusted_data_block": untrusted_data_block,
+                        "cloud_egress_allowed": cloud_egress_allowed,
+                    },
+                    status=200,
+                )
+
+            if action == "as_of":
+                as_of_ns = body.get("as_of_ns")
+                target_as_of = int(as_of_ns) if as_of_ns is not None else time.time_ns()
+                facts = await asyncio.to_thread(
+                    self._state_graph.query_facts_as_of,
+                    ws_hash,
+                    target_as_of,
+                    subject_key=body.get("subject_key"),
+                    predicate=body.get("predicate"),
+                )
+                verified_text = format_verified_facts(facts)
+                untrusted_data_block = format_untrusted_facts(facts)
+                cloud_egress_allowed = check_facts_air_gap(facts, workspace_root=ws_root_str)
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "facts": [f.model_dump(mode="json") for f in facts],
+                        "verified_text": verified_text,
+                        "untrusted_data_block": untrusted_data_block,
+                        "cloud_egress_allowed": cloud_egress_allowed,
+                    },
+                    status=200,
+                )
+
+            if action == "upsert":
+                subject_key = body.get("subject_key")
+                predicate = body.get("predicate")
+                fact_text = body.get("fact_text")
+                source_type = body.get("source_type") or "internal"
+                writer_id = body.get("writer_id") or "daemon"
+                trust_tier = body.get("trust_tier") or TrustTier.TIER2_INTERNAL
+                reviewed = bool(body.get("reviewed", False))
+                valid_from_ns = body.get("valid_from_ns")
+                expires_at_ns = body.get("expires_at_ns")
+                ttl_seconds = body.get("ttl_seconds")
+                metadata = body.get("metadata")
+                jaccard_threshold = float(body.get("jaccard_threshold", 0.85))
+                now_ns = body.get("now_ns")
+
+                try:
+                    fact = await asyncio.to_thread(
+                        self._state_graph.upsert_fact,
+                        ws_hash,
+                        subject_key=str(subject_key or ""),
+                        predicate=str(predicate or ""),
+                        fact_text=str(fact_text or ""),
+                        source_type=str(source_type),
+                        writer_id=str(writer_id),
+                        trust_tier=trust_tier,
+                        reviewed=reviewed,
+                        valid_from_ns=int(valid_from_ns) if valid_from_ns is not None else None,
+                        expires_at_ns=int(expires_at_ns) if expires_at_ns is not None else None,
+                        ttl_seconds=float(ttl_seconds) if ttl_seconds is not None else None,
+                        metadata=metadata if isinstance(metadata, dict) else None,
+                        jaccard_threshold=jaccard_threshold,
+                        now_ns=int(now_ns) if now_ns is not None else None,
+                    )
+                except PoisonRejectionError as exc:
+                    return web.json_response(
+                        {
+                            "status": "rejected",
+                            "action": action,
+                            "cloud_egress_allowed": False,
+                            "violation_receipt": exc.receipt.model_dump(mode="json"),
+                        },
+                        status=422,
+                    )
+                except ValueError as exc:
+                    return web.json_response({"error": str(exc)}, status=400)
+
+                verified_text = format_verified_facts([fact])
+                untrusted_data_block = format_untrusted_facts([fact])
+                cloud_egress_allowed = check_facts_air_gap([fact], workspace_root=ws_root_str)
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "fact": fact.model_dump(mode="json"),
+                        "verified_text": verified_text,
+                        "untrusted_data_block": untrusted_data_block,
+                        "cloud_egress_allowed": cloud_egress_allowed,
+                    },
+                    status=200,
+                )
+
+            if action == "retract":
+                subject_key = str(body.get("subject_key") or "")
+                predicate = body.get("predicate")
+                fact_id = body.get("fact_id")
+                now_ns = body.get("now_ns")
+                retracted_count = await asyncio.to_thread(
+                    self._state_graph.retract_fact,
+                    ws_hash,
+                    subject_key=subject_key,
+                    predicate=str(predicate) if predicate is not None else None,
+                    fact_id=str(fact_id) if fact_id is not None else None,
+                    now_ns=int(now_ns) if now_ns is not None else None,
+                )
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "retracted_count": retracted_count,
+                        "verified_text": "",
+                        "untrusted_data_block": "",
+                        "cloud_egress_allowed": True,
+                    },
+                    status=200,
+                )
+
+            return web.json_response({"error": f"Unsupported facts action: {action!r}"}, status=400)
+        finally:
+            self._inflight_requests = max(0, self._inflight_requests - 1)
+            self._last_activity_monotonic = time.monotonic()
+
+    async def _http_index_maintain(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        action = str(body.get("action") or "status").strip().lower()
+        workspace_root = body.get("workspace_root")
+
+        if not self._fts_initialized or getattr(self._fts_store, "_conn", None) is None:
+            self._fts_store.initialize()
+            self._fts_initialized = True
+
+        self._inflight_requests += 1
+        self._last_activity_monotonic = time.monotonic()
+        try:
+            if workspace_root is not None and str(workspace_root).strip():
+                _, ws_hash = _workspace_hash_for_path(str(workspace_root))
+                if body.get("pinned") is not None:
+                    await asyncio.to_thread(
+                        self._fts_store.set_workspace_pinned, ws_hash, bool(body["pinned"])
+                    )
+                if body.get("trigram_mode") is not None:
+                    await asyncio.to_thread(
+                        self._fts_store.set_workspace_trigram_mode, ws_hash, str(body["trigram_mode"])
+                    )
+
+            if action == "status":
+                report = await asyncio.to_thread(self._fts_store.get_storage_stats)
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "report": report.model_dump(mode="json"),
+                    },
+                    status=200,
+                )
+
+            if action == "compact":
+                evict_ttl = bool(body.get("evict_ttl", True))
+                trigram_mode = body.get("trigram_mode")
+                report = await asyncio.to_thread(
+                    self._fts_store.compact,
+                    evict_ttl=evict_ttl,
+                    trigram_mode=str(trigram_mode) if trigram_mode is not None else None,
+                )
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "report": report.model_dump(mode="json"),
+                    },
+                    status=200,
+                )
+
+            if action == "evict":
+                ttl_days_override = body.get("ttl_days_override")
+                evicted = await asyncio.to_thread(
+                    self._fts_store.evict_expired,
+                    ttl_days_override=int(ttl_days_override) if ttl_days_override is not None else None,
+                )
+                report = await asyncio.to_thread(self._fts_store.get_storage_stats)
+                return web.json_response(
+                    {
+                        "status": "ok",
+                        "action": action,
+                        "evicted": evicted,
+                        "report": report.model_dump(mode="json"),
+                    },
+                    status=200,
+                )
+
+            return web.json_response({"error": f"Unsupported maintain action: {action!r}"}, status=400)
+        finally:
+            self._inflight_requests = max(0, self._inflight_requests - 1)
+            self._last_activity_monotonic = time.monotonic()
+
+    async def _hygiene_monitor_loop(self) -> None:
+        if self._hygiene_interval_seconds <= 0:
+            return
+        while self._running:
+            try:
+                await asyncio.sleep(self._hygiene_interval_seconds)
+            except asyncio.CancelledError:
+                break
+            if not self._running:
+                break
+            try:
+                await asyncio.to_thread(self._run_hygiene_cycle)
+            except asyncio.CancelledError:
+                break
+            except Exception:  # noqa: BLE001, S110
+                pass
+
+    def _run_hygiene_cycle(self) -> None:
+        if not self._fts_initialized or getattr(self._fts_store, "_conn", None) is None:
+            return
+        with contextlib.suppress(Exception):
+            self._fts_store.compact(evict_ttl=True, vacuum_pages=100)
+
     async def _idle_monitor_loop(self) -> None:
         if self._idle_timeout_seconds <= 0:
             return
@@ -1254,6 +1604,9 @@ class QuadGateDaemon:
             app.router.add_post("/v1/pvq/solve", self._http_pvq_solve)
             app.router.add_post("/v1/pvq/check-invariants", self._http_pvq_check_invariants)
             app.router.add_post("/v1/pvq/triage-trace", self._http_pvq_triage_trace)
+            app.router.add_post("/v1/index/slice", self._http_index_slice)
+            app.router.add_post("/v1/index/facts", self._http_index_facts)
+            app.router.add_post("/v1/index/maintain", self._http_index_maintain)
 
             runner = web.AppRunner(app, access_log=None)
             await runner.setup()
@@ -1305,6 +1658,11 @@ class QuadGateDaemon:
             else:
                 self._idle_task = None
 
+            if self._hygiene_interval_seconds > 0:
+                self._hygiene_task = asyncio.create_task(self._hygiene_monitor_loop())
+            else:
+                self._hygiene_task = None
+
     async def stop(self) -> None:
         """Flush telemetry, shut down server, and remove runtime state cleanly."""
         async with self._get_lifecycle_lock():
@@ -1318,6 +1676,17 @@ class QuadGateDaemon:
                 idle_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await idle_task
+
+            hygiene_task = self._hygiene_task
+            self._hygiene_task = None
+            if (
+                hygiene_task is not None
+                and hygiene_task is not current
+                and not hygiene_task.done()
+            ):
+                hygiene_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await hygiene_task
 
             shutdown_task = self._shutdown_task
             self._shutdown_task = None
@@ -1353,6 +1722,9 @@ class QuadGateDaemon:
 
             with contextlib.suppress(Exception):
                 await self.tier2_queue.stop()
+
+            with contextlib.suppress(Exception):
+                self._state_graph.close()
 
             with contextlib.suppress(Exception):
                 self._fts_store.close()

@@ -16,10 +16,10 @@ Wire Pillar 3 capabilities across every user- and agent-facing entrypoint: add `
 
 ## Acceptance criteria
 
-- [ ] `quadgate index status`, `compact`, `evict`, `slice`, and `facts` run cleanly offline from CLI returning deterministic JSON (`--json`) and human-readable storage/slice/fact summaries.
-- [ ] `QuadGateDaemon` initializes `StateGraphStore` / `HybridContextSlicer` / `DeltaCapsuleAssembler` on unified `pass0.db`, syncs structural/co-change edges alongside `_sync_workspace_index`, persists `miss_event` edges, and schedules non-blocking idle TTL eviction + incremental vacuuming.
-- [ ] `McpBridgeAdapter` exposes `quadgate_context_slice`, `quadgate_state_facts`, and `quadgate_index_maintain` over JSON-RPC stdio, enforcing Tier-1 air-gap & anti-poisoning rules identically whether connected to a live daemon or falling back in-memory.
-- [ ] End-to-end CLI, daemon IPC, and MCP bridge integration tests verify clean error handling, air-gap parity, and backward compatibility of existing tools.
+- [x] `quadgate index status`, `compact`, `evict`, `slice`, and `facts` run cleanly offline from CLI returning deterministic JSON (`--json`) and human-readable storage/slice/fact summaries.
+- [x] `QuadGateDaemon` initializes `StateGraphStore` / `HybridContextSlicer` / `DeltaCapsuleAssembler` on unified `pass0.db`, syncs structural/co-change edges alongside `_sync_workspace_index`, persists `miss_event` edges, and schedules non-blocking idle TTL eviction + incremental vacuuming.
+- [x] `McpBridgeAdapter` exposes `quadgate_context_slice`, `quadgate_state_facts`, and `quadgate_index_maintain` over JSON-RPC stdio, enforcing Tier-1 air-gap & anti-poisoning rules identically whether connected to a live daemon or falling back in-memory.
+- [x] End-to-end CLI, daemon IPC, and MCP bridge integration tests verify clean error handling, air-gap parity, and backward compatibility of existing tools.
 
 ## Blocked by
 

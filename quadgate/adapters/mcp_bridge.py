@@ -33,13 +33,23 @@ from quadgate.contracts import (
     SolverBackend,
     SpecAuditCard,
     TriadCheckResult,
+    TrigramMode,
+    TrustTier,
     VerdictAction,
     VerificationStatus,
     ViolationReceipt,
 )
 from quadgate.drivers.onnx_local import ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer
+from quadgate.index.slicer import HybridContextSlicer, render_slice
 from quadgate.index.sqlite_fts import SqliteFtsStore
+from quadgate.index.state_graph import (
+    PoisonRejectionError,
+    StateGraphStore,
+    check_facts_air_gap,
+    format_untrusted_facts,
+    format_verified_facts,
+)
 from quadgate.kernel.daemon import (
     _read_contained_spec_path,
     resolve_quadgate_home,
@@ -541,6 +551,154 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "quadgate_context_slice",
+        "description": (
+            "Slice ranked workspace context candidates into 3 progressive tiers (Full, "
+            "Compact, Skeleton) under a token budget, enforcing Tier-1 air-gap and fact quarantine."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Context slice query text for semantic and lexical matching.",
+                },
+                "workspace_root": {
+                    "type": "string",
+                    "description": "Workspace root directory path.",
+                },
+                "token_budget": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 2000,
+                    "description": "Token budget cap across all 3 progressive tiers.",
+                },
+                "max_candidates": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 32,
+                    "default": 32,
+                    "description": "Maximum candidate files to rank and pack (hard cap <= 32).",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "quadgate_state_facts",
+        "description": (
+            "Query, upsert, retract, or time-travel query bi-temporal operational facts "
+            "in the unified StateGraphStore with deterministic anti-poisoning screening."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["query", "upsert", "retract", "as_of"],
+                    "default": "query",
+                    "description": "Bi-temporal fact operation to execute.",
+                },
+                "workspace_root": {
+                    "type": "string",
+                    "description": "Workspace root directory path.",
+                },
+                "subject_key": {
+                    "type": "string",
+                    "description": "Primary subject identifier for the fact.",
+                },
+                "predicate": {
+                    "type": "string",
+                    "description": "Predicate or relationship name.",
+                },
+                "fact_text": {
+                    "type": "string",
+                    "description": "Fact statement text (screened against prompt injection/poisoning).",
+                },
+                "source_type": {
+                    "type": "string",
+                    "description": "Fact origin source type (e.g. user, external, agent).",
+                },
+                "writer_id": {
+                    "type": "string",
+                    "description": "Agent or session writer identifier.",
+                },
+                "trust_tier": {
+                    "type": "string",
+                    "enum": ["tier1_verified", "tier2_internal", "tier3_untrusted_data"],
+                    "description": "Trust tier classification.",
+                },
+                "reviewed": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Whether the fact has been human-reviewed.",
+                },
+                "fact_id": {
+                    "type": "string",
+                    "description": "Specific fact ID (for targeted retraction).",
+                },
+                "as_of_ns": {
+                    "type": "integer",
+                    "description": "Point-in-time nanosecond timestamp for historical fact query.",
+                },
+                "ttl_seconds": {
+                    "type": "number",
+                    "description": "Optional time-to-live duration in seconds.",
+                },
+                "include_untrusted": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Whether to include Tier-3 untrusted data in query results.",
+                },
+                "metadata": {
+                    "type": "object",
+                    "description": "Optional additional metadata JSON dictionary.",
+                },
+            },
+        },
+    },
+    {
+        "name": "quadgate_index_maintain",
+        "description": (
+            "Run Pass-0 / StateGraphStore index maintenance: status inspection, storage compaction, "
+            "incremental vacuuming, and TTL eviction."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["status", "compact", "evict"],
+                    "default": "status",
+                    "description": "Index maintenance operation to execute.",
+                },
+                "workspace_root": {
+                    "type": "string",
+                    "description": "Workspace root directory path.",
+                },
+                "ttl_days_override": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional workspace TTL eviction override in days.",
+                },
+                "trigram_mode": {
+                    "type": "string",
+                    "enum": ["bounded", "off", "full"],
+                    "description": "Trigram index indexing mode.",
+                },
+                "pinned": {
+                    "type": "boolean",
+                    "description": "Whether to pin the workspace against TTL eviction.",
+                },
+                "evict_ttl": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Whether to run TTL eviction during compaction.",
+                },
+            },
+        },
+    },
 ]
 
 _TOOL_NAMES: Final[frozenset[str]] = frozenset(tool["name"] for tool in TOOLS)
@@ -722,6 +880,16 @@ def _classify_http_status_error(status: int, url: str, detail: str = "") -> Exce
 async def _extract_response_payload(resp_obj: Any, url: str) -> Any:
     if isinstance(resp_obj, tuple) and len(resp_obj) == 2 and isinstance(resp_obj[0], int):
         status, body = resp_obj
+        if status == 422:
+            if isinstance(body, dict):
+                return body
+            if isinstance(body, str):
+                try:
+                    parsed_body = json.loads(body)
+                    if isinstance(parsed_body, dict):
+                        return parsed_body
+                except json.JSONDecodeError:
+                    pass
         if status != 200:
             raise _classify_http_status_error(status, url, str(body)[:200])
         return body
@@ -729,6 +897,28 @@ async def _extract_response_payload(resp_obj: Any, url: str) -> Any:
         return resp_obj
 
     status = int(getattr(resp_obj, "status", getattr(resp_obj, "status_code", 200)))
+    if status == 422:
+        json_attr = getattr(resp_obj, "json", None)
+        if callable(json_attr):
+            parsed = json_attr()
+            data = await parsed if asyncio.iscoroutine(parsed) else parsed
+            if isinstance(data, dict):
+                return data
+        elif isinstance(json_attr, dict):
+            return json_attr
+        text_attr = getattr(resp_obj, "text", None)
+        if callable(text_attr):
+            maybe_txt = text_attr()
+            raw_text = str(await maybe_txt if asyncio.iscoroutine(maybe_txt) else maybe_txt)
+        else:
+            raw_text = str(text_attr or "")
+        try:
+            parsed_text = json.loads(raw_text)
+            if isinstance(parsed_text, dict):
+                return parsed_text
+        except json.JSONDecodeError:
+            pass
+
     if status != 200:
         detail = ""
         text_attr = getattr(resp_obj, "text", None)
@@ -795,6 +985,9 @@ class McpBridgeAdapter(HarnessAdapter):
 
         self._engine_cache: dict[tuple[str, str], GateEngine] = {}
         self._pass0_cache: dict[str, tuple[AstGistIndexer, SqliteFtsStore]] = {}
+        self._fallback_index_cache: dict[
+            str, tuple[AstGistIndexer, SqliteFtsStore, StateGraphStore, HybridContextSlicer]
+        ] = {}
         self._fallback_strikes: dict[tuple[str, str], int] = {}
 
     @property
@@ -842,6 +1035,26 @@ class McpBridgeAdapter(HarnessAdapter):
             self._cartridge_name = self._cartridge_spec.name
         return self._cartridge_spec
 
+    def _get_fallback_index_suite(
+        self,
+        workspace_root: str,
+        cartridge: CartridgeSpec | None = None,
+    ) -> tuple[AstGistIndexer, SqliteFtsStore, StateGraphStore, HybridContextSlicer]:
+        ws_key = _canonical_workspace_key(workspace_root)
+        cached = self._fallback_index_cache.get(ws_key)
+        if cached is not None:
+            return cached
+        ws_path = Path(os.path.realpath(os.path.expanduser(workspace_root or ".")))
+        active_cartridge = cartridge or self._get_cartridge()
+        indexer = AstGistIndexer(ws_path, cartridge=active_cartridge)
+        fts_store = SqliteFtsStore(":memory:")
+        fts_store.initialize()
+        state_graph = StateGraphStore(fts_store)
+        slicer = HybridContextSlicer(fts_store, state_graph)
+        suite = (indexer, fts_store, state_graph, slicer)
+        self._fallback_index_cache[ws_key] = suite
+        return suite
+
     def _get_engine(self, workspace_root: str) -> GateEngine:
         if self._default_gate_engine is not None:
             return self._default_gate_engine
@@ -853,14 +1066,15 @@ class McpBridgeAdapter(HarnessAdapter):
         if engine is not None:
             return engine
 
-        ws_path = Path(os.path.realpath(os.path.expanduser(workspace_root or ".")))
-        indexer = AstGistIndexer(ws_path, cartridge=cartridge)
-        fts_store = SqliteFtsStore(":memory:")
-        fts_store.initialize()
+        indexer, fts_store, state_graph, slicer = self._get_fallback_index_suite(
+            workspace_root, cartridge
+        )
         engine = GateEngine(
             cartridge=cartridge,
             fts_store=fts_store,
             indexer=indexer,
+            state_graph=state_graph,
+            slicer=slicer,
         )
         self._engine_cache[cache_key] = engine
         return engine
@@ -870,15 +1084,7 @@ class McpBridgeAdapter(HarnessAdapter):
         workspace_root: str,
         cartridge: CartridgeSpec,
     ) -> tuple[AstGistIndexer, SqliteFtsStore]:
-        ws_key = _canonical_workspace_key(workspace_root)
-        cached = self._pass0_cache.get(ws_key)
-        if cached is not None:
-            return cached
-        ws_path = Path(os.path.realpath(os.path.expanduser(workspace_root or ".")))
-        indexer = AstGistIndexer(ws_path, cartridge=cartridge)
-        fts_store = SqliteFtsStore(":memory:")
-        fts_store.initialize()
-        self._pass0_cache[ws_key] = (indexer, fts_store)
+        indexer, fts_store, _, _ = self._get_fallback_index_suite(workspace_root, cartridge)
         return indexer, fts_store
 
     async def aclose(self) -> None:
@@ -886,14 +1092,21 @@ class McpBridgeAdapter(HarnessAdapter):
         self.close()
 
     def close(self) -> None:
-        """Close any cached fallback in-memory SQLite FTS stores."""
+        """Close any cached fallback in-memory SQLite FTS and StateGraph stores."""
         for engine in self._engine_cache.values():
             if engine.fts_store is not None:
                 engine.fts_store.close()
+            state_graph_store = getattr(engine, "state_graph", None)
+            if state_graph_store is not None:
+                state_graph_store.close()
         self._engine_cache.clear()
         for _, fts_store in self._pass0_cache.values():
             fts_store.close()
         self._pass0_cache.clear()
+        for _, fts_store, state_graph, _ in self._fallback_index_cache.values():
+            state_graph.close()
+            fts_store.close()
+        self._fallback_index_cache.clear()
 
     def parse_event(self, gate: GateType, raw_payload: dict[str, Any]) -> GateEvent:
         """Translate MCP tool arguments or call envelopes into a canonical GateEvent."""
@@ -1178,6 +1391,13 @@ class McpBridgeAdapter(HarnessAdapter):
                     session.post(url, json=payload, headers=headers) as resp,
                 ):
                     raw_text = await resp.text()
+                    if resp.status == 422:
+                        try:
+                            parsed_422 = json.loads(raw_text)
+                            if isinstance(parsed_422, dict):
+                                return parsed_422
+                        except json.JSONDecodeError:
+                            pass
                     if resp.status != 200:
                         raise _classify_http_status_error(resp.status, url, raw_text[:200])
                     data = json.loads(raw_text) if raw_text else None
@@ -1800,6 +2020,258 @@ class McpBridgeAdapter(HarnessAdapter):
             self._fallback_pvq_triage_trace,
         )
 
+    async def _fallback_context_slice(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        query = _coerce_optional_str(arguments.get("query"), "query")
+        if not query or not query.strip():
+            raise ValueError("Field 'query' must be a non-empty string.")
+
+        ws_root = _coerce_optional_str(arguments.get("workspace_root"), "workspace_root") or "."
+        token_budget = _coerce_int(arguments.get("token_budget"), "token_budget", 2000)
+        max_candidates = min(32, max(1, _coerce_int(arguments.get("max_candidates"), "max_candidates", 32)))
+
+        indexer, fts_store, state_graph, slicer = self._get_fallback_index_suite(ws_root)
+        ws_path = Path(os.path.realpath(os.path.expanduser(ws_root)))
+        if ws_path.is_dir():
+            gists = await asyncio.to_thread(indexer.index_workspace, incremental=True)
+            if gists:
+                await asyncio.to_thread(fts_store.upsert_gists, gists)
+                await asyncio.to_thread(state_graph.sync_import_edges, indexer.workspace_hash, gists)
+
+        bundle = await asyncio.to_thread(
+            slicer.slice,
+            query.strip(),
+            indexer.workspace_hash,
+            workspace_root=str(ws_path),
+            token_budget=token_budget,
+            max_candidates=max_candidates,
+        )
+        rendered_text = render_slice(bundle)
+        return {
+            "bundle": bundle.model_dump(mode="json"),
+            "rendered_text": rendered_text,
+            "cloud_egress_allowed": bundle.cloud_egress_allowed,
+            "fallback_mode": True,
+        }
+
+    async def _run_context_slice(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._call_pvq_via_daemon_or_fallback(
+            "/v1/index/slice",
+            arguments,
+            self._fallback_context_slice,
+        )
+
+    async def _fallback_state_facts(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        action_raw = _coerce_optional_str(arguments.get("action"), "action") or "query"
+        action = action_raw.strip().lower()
+        ws_root = _coerce_optional_str(arguments.get("workspace_root"), "workspace_root") or "."
+        indexer, _, state_graph, _ = self._get_fallback_index_suite(ws_root)
+        ws_hash = indexer.workspace_hash
+
+        if action == "query":
+            subject_key = _coerce_optional_str(arguments.get("subject_key"), "subject_key")
+            predicate = _coerce_optional_str(arguments.get("predicate"), "predicate")
+            include_untrusted = _coerce_bool(arguments.get("include_untrusted"), "include_untrusted", True)
+            facts = await asyncio.to_thread(
+                state_graph.query_active_facts,
+                ws_hash,
+                subject_key=subject_key,
+                predicate=predicate,
+                include_untrusted=include_untrusted,
+            )
+            cloud_egress = check_facts_air_gap(facts, workspace_root=ws_root)
+            verified_facts = [f for f in facts if f.trust_tier != TrustTier.TIER3_UNTRUSTED_DATA]
+            untrusted_facts = [f for f in facts if f.trust_tier == TrustTier.TIER3_UNTRUSTED_DATA]
+            return {
+                "status": "ok",
+                "action": "query",
+                "facts": [f.model_dump(mode="json") for f in facts],
+                "verified_text": format_verified_facts(verified_facts),
+                "untrusted_data_block": format_untrusted_facts(untrusted_facts) if untrusted_facts else "",
+                "cloud_egress_allowed": cloud_egress,
+                "fallback_mode": True,
+            }
+
+        if action == "upsert":
+            subject_key = _coerce_optional_str(arguments.get("subject_key"), "subject_key")
+            predicate = _coerce_optional_str(arguments.get("predicate"), "predicate")
+            fact_text = _coerce_optional_str(arguments.get("fact_text"), "fact_text")
+            if not subject_key or not predicate or fact_text is None:
+                raise ValueError("Fields 'subject_key', 'predicate', and 'fact_text' are required for action='upsert'.")
+
+            source_type = _coerce_optional_str(arguments.get("source_type"), "source_type") or "user"
+            writer_id = _coerce_optional_str(arguments.get("writer_id"), "writer_id") or "session"
+            raw_tier = _coerce_optional_str(arguments.get("trust_tier"), "trust_tier")
+            trust_tier = TrustTier(raw_tier.strip().lower()) if raw_tier else TrustTier.TIER2_INTERNAL
+            reviewed = _coerce_bool(arguments.get("reviewed"), "reviewed", False)
+
+            ttl_sec = arguments.get("ttl_seconds")
+            ttl_seconds = float(ttl_sec) if ttl_sec is not None else None
+
+            raw_meta = arguments.get("metadata")
+            metadata = dict(raw_meta) if isinstance(raw_meta, dict) else None
+
+            try:
+                fact = await asyncio.to_thread(
+                    state_graph.upsert_fact,
+                    ws_hash,
+                    subject_key,
+                    predicate,
+                    fact_text,
+                    source_type=source_type,
+                    writer_id=writer_id,
+                    trust_tier=trust_tier,
+                    reviewed=reviewed,
+                    ttl_seconds=ttl_seconds,
+                    metadata=metadata,
+                )
+                cloud_egress = check_facts_air_gap([fact], workspace_root=ws_root)
+                return {
+                    "status": "ok",
+                    "action": "upsert",
+                    "fact": fact.model_dump(mode="json"),
+                    "cloud_egress_allowed": cloud_egress,
+                    "fallback_mode": True,
+                }
+            except PoisonRejectionError as exc:
+                return {
+                    "status": "rejected",
+                    "action": "upsert",
+                    "cloud_egress_allowed": False,
+                    "violation_receipt": exc.receipt.model_dump(mode="json"),
+                    "error": str(exc),
+                    "fallback_mode": True,
+                }
+
+        if action == "retract":
+            subject_key = _coerce_optional_str(arguments.get("subject_key"), "subject_key")
+            if not subject_key:
+                raise ValueError("Field 'subject_key' is required for action='retract'.")
+            predicate = _coerce_optional_str(arguments.get("predicate"), "predicate")
+            fact_id = _coerce_optional_str(arguments.get("fact_id"), "fact_id")
+            retracted = await asyncio.to_thread(
+                state_graph.retract_fact,
+                ws_hash,
+                subject_key,
+                predicate=predicate,
+                fact_id=fact_id,
+            )
+            return {
+                "status": "ok",
+                "action": "retract",
+                "retracted_count": retracted,
+                "cloud_egress_allowed": True,
+                "fallback_mode": True,
+            }
+
+        if action == "as_of":
+            raw_as_of = arguments.get("as_of_ns")
+            if raw_as_of is None:
+                raise ValueError("Field 'as_of_ns' is required for action='as_of'.")
+            as_of_ns = int(raw_as_of)
+            subject_key = _coerce_optional_str(arguments.get("subject_key"), "subject_key")
+            predicate = _coerce_optional_str(arguments.get("predicate"), "predicate")
+            facts = await asyncio.to_thread(
+                state_graph.query_facts_as_of,
+                ws_hash,
+                as_of_ns=as_of_ns,
+                subject_key=subject_key,
+                predicate=predicate,
+            )
+            cloud_egress = check_facts_air_gap(facts, workspace_root=ws_root)
+            verified_facts = [f for f in facts if f.trust_tier != TrustTier.TIER3_UNTRUSTED_DATA]
+            untrusted_facts = [f for f in facts if f.trust_tier == TrustTier.TIER3_UNTRUSTED_DATA]
+            return {
+                "status": "ok",
+                "action": "as_of",
+                "facts": [f.model_dump(mode="json") for f in facts],
+                "verified_text": format_verified_facts(verified_facts),
+                "untrusted_data_block": format_untrusted_facts(untrusted_facts) if untrusted_facts else "",
+                "cloud_egress_allowed": cloud_egress,
+                "fallback_mode": True,
+            }
+
+        raise ValueError(f"Unknown action {action!r} for quadgate_state_facts.")
+
+    async def _run_state_facts(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._call_pvq_via_daemon_or_fallback(
+            "/v1/index/facts",
+            arguments,
+            self._fallback_state_facts,
+        )
+
+    async def _fallback_index_maintain(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        action_raw = _coerce_optional_str(arguments.get("action"), "action") or "status"
+        action = action_raw.strip().lower()
+        ws_root = _coerce_optional_str(arguments.get("workspace_root"), "workspace_root")
+        ttl_days_override = (
+            _coerce_int(arguments.get("ttl_days_override"), "ttl_days_override", 0)
+            if arguments.get("ttl_days_override") is not None
+            else None
+        )
+        raw_trigram = _coerce_optional_str(arguments.get("trigram_mode"), "trigram_mode")
+        trigram_mode = TrigramMode(raw_trigram.strip().lower()) if raw_trigram else None
+        pinned = (
+            _coerce_bool(arguments.get("pinned"), "pinned")
+            if arguments.get("pinned") is not None
+            else None
+        )
+        evict_ttl = _coerce_bool(arguments.get("evict_ttl"), "evict_ttl", True)
+
+        ws_target = ws_root or "."
+        indexer, fts_store, _, _ = self._get_fallback_index_suite(ws_target)
+        ws_hash = indexer.workspace_hash
+
+        if ws_root:
+            if pinned is not None:
+                await asyncio.to_thread(fts_store.set_workspace_pinned, ws_hash, pinned)
+            if trigram_mode is not None:
+                await asyncio.to_thread(fts_store.set_workspace_trigram_mode, ws_hash, trigram_mode)
+
+        if action == "status":
+            report = await asyncio.to_thread(fts_store.get_storage_stats)
+            return {
+                "status": "ok",
+                "action": "status",
+                "report": report.model_dump(mode="json"),
+                "fallback_mode": True,
+            }
+
+        if action == "compact":
+            report = await asyncio.to_thread(
+                fts_store.compact,
+                evict_ttl=evict_ttl,
+                trigram_mode=trigram_mode,
+            )
+            return {
+                "status": "ok",
+                "action": "compact",
+                "report": report.model_dump(mode="json"),
+                "fallback_mode": True,
+            }
+
+        if action == "evict":
+            evicted = await asyncio.to_thread(
+                fts_store.evict_expired,
+                ttl_days_override=ttl_days_override,
+            )
+            report = await asyncio.to_thread(fts_store.get_storage_stats)
+            return {
+                "status": "ok",
+                "action": "evict",
+                "evicted": evicted,
+                "report": report.model_dump(mode="json"),
+                "fallback_mode": True,
+            }
+
+        raise ValueError(f"Unknown action {action!r} for quadgate_index_maintain.")
+
+    async def _run_index_maintain(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        return await self._call_pvq_via_daemon_or_fallback(
+            "/v1/index/maintain",
+            arguments,
+            self._fallback_index_maintain,
+        )
+
     @staticmethod
     def _rpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": req_id, "result": result}
@@ -1895,8 +2367,20 @@ class McpBridgeAdapter(HarnessAdapter):
                     result = await self._run_pvq_solve(arguments)
                 elif tool_name == "pvq_check_invariants":
                     result = await self._run_pvq_check_invariants(arguments)
-                else:
+                elif tool_name == "pvq_triage_trace":
                     result = await self._run_pvq_triage_trace(arguments)
+                elif tool_name == "quadgate_context_slice":
+                    result = await self._run_context_slice(arguments)
+                elif tool_name == "quadgate_state_facts":
+                    result = await self._run_state_facts(arguments)
+                elif tool_name == "quadgate_index_maintain":
+                    result = await self._run_index_maintain(arguments)
+                else:
+                    return self._rpc_error(
+                        req_id,
+                        -32602,
+                        f"Invalid params: unknown tool {tool_name!r}.",
+                    )
             except (ValueError, TypeError, ValidationError) as exc:
                 return self._rpc_error(req_id, -32602, f"Invalid params: {exc}")
             except Exception as exc:  # noqa: BLE001

@@ -167,13 +167,13 @@ def _sample_valid_triad_spec() -> dict[str, Any]:
 
 
 async def test_mcp_pvq_solve_fallback_and_live_daemon_modes(tmp_path: Path) -> None:
-    # 1. Fallback mode (no daemon configured) exposes 6 tools and runs SyncTier1Runner + Tier-2 trace
+    # 1. Fallback mode (no daemon configured) exposes 9 tools and runs SyncTier1Runner + Tier-2 trace
     adapter = McpBridgeAdapter(fallback_mode=True)
     list_resp = await adapter.handle_rpc_request(
         {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     )
     assert list_resp is not None
-    assert len(list_resp["result"]["tools"]) == len(TOOLS) == 6
+    assert len(list_resp["result"]["tools"]) == len(TOOLS) == 9
     assert [t["name"] for t in list_resp["result"]["tools"]] == [
         "quadgate_context_sieve",
         "quadgate_verify_mutation",
@@ -181,6 +181,9 @@ async def test_mcp_pvq_solve_fallback_and_live_daemon_modes(tmp_path: Path) -> N
         "pvq_solve",
         "pvq_check_invariants",
         "pvq_triage_trace",
+        "quadgate_context_slice",
+        "quadgate_state_facts",
+        "quadgate_index_maintain",
     ]
 
     # Sync Triad pass via fallback

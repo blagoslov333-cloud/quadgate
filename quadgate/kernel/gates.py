@@ -1798,12 +1798,16 @@ class GateEngine:
         if self.delta_assembler is not None:
             baseline_gists: list[IndexedGist] = []
             if self.indexer is not None:
-                ws_path = Path(event.workspace_root)
-                if ws_path.exists():
-                    baseline_gists = await asyncio.to_thread(
-                        self.indexer.index_workspace,
-                        incremental=True,
-                    )
+                cached_gists = getattr(self.indexer, "_cached_result", None)
+                if cached_gists is not None:
+                    baseline_gists = list(cached_gists)
+                else:
+                    ws_path = Path(event.workspace_root)
+                    if ws_path.exists():
+                        baseline_gists = await asyncio.to_thread(
+                            self.indexer.index_workspace,
+                            incremental=True,
+                        )
             if not baseline_gists:
                 baseline_gists = list(raw_candidates)
             if not baseline_gists and self.fts_store is not None:

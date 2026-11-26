@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import collections
 import json
+import os
 import time
-from pathlib import Path
 
 from quadgate.contracts import (
     BiTemporalFact,
@@ -17,7 +17,9 @@ from quadgate.contracts import (
     TrustTier,
 )
 from quadgate.index.sqlite_fts import (
+    _SELECT_GISTS_COLUMNS,
     SqliteFtsStore,
+    _row_to_gist,
     check_text_air_gap,
     is_sensitive_content,
 )
@@ -41,12 +43,19 @@ def _read_bounded_snippet(
     max_lines: int = 50,
     max_bytes: int = 2400,
 ) -> str | None:
-    """Safely read bounded head snippet of a workspace file."""
+    """Safely read bounded head snippet of a workspace file without repeated resolve syscalls."""
     if not workspace_root or not rel_path:
         return None
+    norm_rel = rel_path.replace("\\", "/")
+    if norm_rel.startswith("/") or os.path.isabs(rel_path) or ".." in norm_rel.split("/"):
+        return None
     try:
-        full_path = (Path(workspace_root) / rel_path).resolve()
-        if not full_path.is_file():
+        base_norm = os.path.normcase(os.path.normpath(workspace_root))
+        full_path = os.path.normpath(os.path.join(workspace_root, rel_path))
+        full_norm = os.path.normcase(full_path)
+        if full_norm != base_norm and not full_norm.startswith(base_norm + os.sep):
+            return None
+        if not os.path.isfile(full_path):
             return None
         with open(full_path, "r", encoding="utf-8", errors="replace") as f:
             lines: list[str] = []
@@ -92,6 +101,7 @@ class HybridContextSlicer:
     ) -> None:
         self.fts_store = fts_store
         self.state_graph = state_graph
+        self._snippet_cache: dict[tuple[str, str, int], str | None] = {}
 
     def _fetch_top_gists(self, workspace_hash: str, limit: int = 32) -> list[IndexedGist]:
         """Fetch top workspace gists ordered by fan-in as FTS fallback."""
@@ -181,72 +191,155 @@ class HybridContextSlicer:
 
         if self.state_graph is not None:
             active_facts = self.state_graph.query_active_facts(workspace_hash, now_ns=now_ns)
-            for fact in active_facts:
-                if (
-                    fact.is_private_tier1
-                    or not check_text_air_gap(fact.fact_text, workspace_root=workspace_root)
-                    or not check_text_air_gap(fact.subject_key, workspace_root=workspace_root)
-                    or is_sensitive_content(fact.fact_text, include_tags=True)
-                    or is_sensitive_content(fact.subject_key, include_tags=True)
-                ):
-                    cloud_egress_allowed = False
-
-                if fact.trust_tier == TrustTier.TIER3_UNTRUSTED_DATA:
-                    all_untrusted_facts.append(fact)
-
-                # Associate facts with matching candidates
+            if active_facts:
+                cand_names: dict[str, tuple[str, str]] = {}
                 for cand_path in gists_by_path:
-                    cand_stem = Path(cand_path).stem
-                    cand_name = Path(cand_path).name
+                    norm_p = cand_path.replace("\\", "/")
+                    c_name = norm_p.rsplit("/", 1)[-1]
+                    dot = c_name.rfind(".")
+                    c_stem = c_name[:dot] if dot > 0 else c_name
+                    cand_names[cand_path] = (c_name, c_stem)
+
+                for fact in active_facts:
                     if (
-                        fact.subject_key == cand_path
-                        or fact.subject_key == cand_name
-                        or fact.subject_key == cand_stem
-                        or fact.subject_key in cand_path
+                        fact.is_private_tier1
+                        or not check_text_air_gap(fact.fact_text, workspace_root=workspace_root)
+                        or not check_text_air_gap(fact.subject_key, workspace_root=workspace_root)
+                        or is_sensitive_content(fact.fact_text, include_tags=True)
+                        or is_sensitive_content(fact.subject_key, include_tags=True)
                     ):
-                        facts_by_path[cand_path].append(fact)
+                        cloud_egress_allowed = False
+
+                    if fact.trust_tier == TrustTier.TIER3_UNTRUSTED_DATA:
+                        all_untrusted_facts.append(fact)
+
+                    # Associate facts with matching candidates
+                    s_key = fact.subject_key
+                    for cand_path, (cand_name, cand_stem) in cand_names.items():
+                        if (
+                            s_key == cand_path
+                            or s_key == cand_name
+                            or s_key == cand_stem
+                            or s_key in cand_path
+                        ):
+                            facts_by_path[cand_path].append(fact)
 
             # Expand 1-hop state edges for current seeds
             current_seed_paths = list(gists_by_path.keys())
-            for path in current_seed_paths:
-                neighbors = self.state_graph.get_neighbors(
-                    workspace_hash,
-                    path,
-                    direction="both",
-                    min_weight=0.0,
-                    now_ns=now_ns,
+            missing_nbr_paths: list[str] = []
+            seen_missing: set[str] = set()
+            projected_total = len(gists_by_path)
+
+            if (
+                current_seed_paths
+                and getattr(self.state_graph, "fts_store", None) is self.fts_store
+            ):
+                eff_now_ns = time.time_ns() if now_ns is None else int(now_ns)
+                placeholders = ",".join("?" for _ in current_seed_paths)
+                seed_set = set(current_seed_paths)
+                with self.fts_store._lock:
+                    conn = self.fts_store._ensure_initialized()
+                    edge_rows = conn.execute(
+                        f"""
+                        SELECT src_node, dst_node, edge_type, weight
+                        FROM state_edges
+                        WHERE workspace_hash = ?
+                          AND (expires_at_ns IS NULL OR expires_at_ns > ?)
+                          AND (src_node IN ({placeholders}) OR dst_node IN ({placeholders}))
+                        ORDER BY weight DESC, updated_at_ns DESC
+                        """,
+                        (workspace_hash, eff_now_ns, *current_seed_paths, *current_seed_paths),
+                    ).fetchall()
+
+                edges_by_seed: dict[str, list[tuple[str, EdgeType, float]]] = collections.defaultdict(
+                    list
                 )
-                for edge in neighbors:
-                    nbr = edge.dst_node if edge.src_node == path else edge.src_node
-                    if not nbr or nbr == path:
+                for row in edge_rows:
+                    src_n = str(row[0])
+                    dst_n = str(row[1])
+                    try:
+                        etype = EdgeType(str(row[2]))
+                    except ValueError:
                         continue
-                    w = edge.weight
-                    if edge.edge_type == EdgeType.COCHANGE and w <= 0.40:
-                        continue
+                    w_val = float(row[3])  # type: ignore[arg-type]
+                    if src_n in seed_set:
+                        edges_by_seed[src_n].append((dst_n, etype, w_val))
+                    if dst_n in seed_set and dst_n != src_n:
+                        edges_by_seed[dst_n].append((src_n, etype, w_val))
 
-                    if edge.edge_type == EdgeType.COCHANGE:
-                        edge_reasons_by_path[nbr].append(f"cochange:{w:.2f}")
-                        edge_weights_by_path[nbr] = max(
-                            edge_weights_by_path[nbr], 0.12 * min(1.0, w)
+                for path in current_seed_paths:
+                    for nbr, etype, w in edges_by_seed.get(path, ()):
+                        if not nbr or nbr == path:
+                            continue
+                        if etype == EdgeType.COCHANGE and w <= 0.40:
+                            continue
+                        self._record_edge_bonus(
+                            path=path,
+                            nbr=nbr,
+                            edge_type=etype,
+                            weight=w,
+                            edge_reasons_by_path=edge_reasons_by_path,
+                            edge_weights_by_path=edge_weights_by_path,
                         )
-                    elif edge.edge_type == EdgeType.IMPORTS:
-                        edge_reasons_by_path[nbr].append(f"imports:{path}")
-                        edge_weights_by_path[nbr] = max(edge_weights_by_path[nbr], 0.15)
-                    elif edge.edge_type == EdgeType.MISS_EVENT:
-                        edge_reasons_by_path[nbr].append(f"miss_event:{path}")
-                        edge_weights_by_path[nbr] = max(
-                            edge_weights_by_path[nbr], 0.20 * min(1.0, w)
+                        if (
+                            nbr not in gists_by_path
+                            and nbr not in seen_missing
+                            and projected_total < 32
+                        ):
+                            seen_missing.add(nbr)
+                            missing_nbr_paths.append(nbr)
+                            projected_total += 1
+            else:
+                for path in current_seed_paths:
+                    neighbors = self.state_graph.get_neighbors(
+                        workspace_hash,
+                        path,
+                        direction="both",
+                        min_weight=0.0,
+                        now_ns=now_ns,
+                    )
+                    for edge in neighbors:
+                        nbr = edge.dst_node if edge.src_node == path else edge.src_node
+                        if not nbr or nbr == path:
+                            continue
+                        w = edge.weight
+                        if edge.edge_type == EdgeType.COCHANGE and w <= 0.40:
+                            continue
+                        self._record_edge_bonus(
+                            path=path,
+                            nbr=nbr,
+                            edge_type=edge.edge_type,
+                            weight=w,
+                            edge_reasons_by_path=edge_reasons_by_path,
+                            edge_weights_by_path=edge_weights_by_path,
                         )
-                    else:
-                        edge_reasons_by_path[nbr].append(f"{edge.edge_type.value}:{path}")
-                        edge_weights_by_path[nbr] = max(edge_weights_by_path[nbr], 0.10)
+                        if (
+                            nbr not in gists_by_path
+                            and nbr not in seen_missing
+                            and projected_total < 32
+                        ):
+                            seen_missing.add(nbr)
+                            missing_nbr_paths.append(nbr)
+                            projected_total += 1
 
-                    # Add neighbor gist if not already present and below cap
-                    if nbr not in gists_by_path and len(gists_by_path) < 32:
-                        nbr_gist = self.fts_store.get_gist(workspace_hash, nbr)
-                        if nbr_gist is not None:
-                            gists_by_path[nbr] = nbr_gist
-                            bm25_scores[nbr] = 0.0
+            if missing_nbr_paths:
+                ph = ",".join("?" for _ in missing_nbr_paths)
+                with self.fts_store._lock:
+                    conn = self.fts_store._ensure_initialized()
+                    nbr_rows = conn.execute(
+                        f"""
+                        SELECT {_SELECT_GISTS_COLUMNS}
+                        FROM gists g
+                        WHERE g.workspace_hash = ? AND g.rel_path IN ({ph})
+                        """,
+                        (workspace_hash, *missing_nbr_paths),
+                    ).fetchall()
+                fetched_by_path = {str(r[1]): _row_to_gist(r) for r in nbr_rows}
+                for nbr in missing_nbr_paths:
+                    nbr_gist = fetched_by_path.get(nbr)
+                    if nbr_gist is not None and nbr not in gists_by_path and len(gists_by_path) < 32:
+                        gists_by_path[nbr] = nbr_gist
+                        bm25_scores[nbr] = 0.0
 
         # 4. Deterministic hybrid scoring
         max_fan_in = max((g.fan_in_count for g in gists_by_path.values()), default=1)
@@ -360,6 +453,30 @@ class HybridContextSlicer:
             metadata=metadata,
         )
 
+    @staticmethod
+    def _record_edge_bonus(
+        *,
+        path: str,
+        nbr: str,
+        edge_type: EdgeType,
+        weight: float,
+        edge_reasons_by_path: dict[str, list[str]],
+        edge_weights_by_path: dict[str, float],
+    ) -> None:
+        """Record 1-hop edge explanation and rank bonus for a neighbor node."""
+        if edge_type == EdgeType.COCHANGE:
+            edge_reasons_by_path[nbr].append(f"cochange:{weight:.2f}")
+            edge_weights_by_path[nbr] = max(edge_weights_by_path[nbr], 0.12 * min(1.0, weight))
+        elif edge_type == EdgeType.IMPORTS:
+            edge_reasons_by_path[nbr].append(f"imports:{path}")
+            edge_weights_by_path[nbr] = max(edge_weights_by_path[nbr], 0.15)
+        elif edge_type == EdgeType.MISS_EVENT:
+            edge_reasons_by_path[nbr].append(f"miss_event:{path}")
+            edge_weights_by_path[nbr] = max(edge_weights_by_path[nbr], 0.20 * min(1.0, weight))
+        else:
+            edge_reasons_by_path[nbr].append(f"{edge_type.value}:{path}")
+            edge_weights_by_path[nbr] = max(edge_weights_by_path[nbr], 0.10)
+
     def _build_item(
         self,
         tier: SliceTier,
@@ -377,12 +494,19 @@ class HybridContextSlicer:
             if is_priv:
                 snippet = "[REDACTED_TIER1_PRIVATE]"
             elif workspace_root:
-                raw_snippet = _read_bounded_snippet(workspace_root, path)
-                if raw_snippet is not None:
-                    if is_sensitive_content(raw_snippet, include_tags=True):
-                        snippet = "[REDACTED_TIER1_PRIVATE]"
-                    else:
-                        snippet = raw_snippet
+                cache_key = (workspace_root, path, gist.mtime_ns)
+                if cache_key in self._snippet_cache:
+                    snippet = self._snippet_cache[cache_key]
+                else:
+                    raw_snippet = _read_bounded_snippet(workspace_root, path)
+                    if raw_snippet is not None:
+                        if is_sensitive_content(raw_snippet, include_tags=True):
+                            snippet = "[REDACTED_TIER1_PRIVATE]"
+                        else:
+                            snippet = raw_snippet
+                    if len(self._snippet_cache) >= 256:
+                        self._snippet_cache.clear()
+                    self._snippet_cache[cache_key] = snippet
 
             verified_facts = [
                 f

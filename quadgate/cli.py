@@ -1093,6 +1093,44 @@ async def _cmd_bench(ns: argparse.Namespace) -> int:
         _render_output(pvq_payload, pvq_lines, as_json=bool(getattr(ns, "json", False)))
         return 0 if pvq_summary.all_gates_passed else 1
 
+    if str(ns.suite) == "pillar3":
+        from benchmarks.pillar3_benchmark import run_pillar3_benchmark_async
+
+        output_path = Path(
+            str(getattr(ns, "output", "benchmarks/reports/PILLAR3_BENCHMARK_REPORT.md"))
+        )
+        p3_summary = await run_pillar3_benchmark_async(
+            runs=max(1, int(ns.runs)),
+            output_dir=output_path.parent,
+        )
+        p3_payload: dict[str, Any] = {
+            "status": "ok" if p3_summary.all_gates_passed else "failed",
+            "suite": "pillar3",
+            "storage_shrinkage_pct": p3_summary.storage_shrinkage_pct,
+            "storage_post_bytes": p3_summary.storage_post_bytes,
+            "poison_block_rate_pct": p3_summary.poison_block_rate_pct,
+            "slicer_token_reduction_pct": p3_summary.slicer_token_reduction_pct,
+            "slicer_candidates_count": p3_summary.slicer_candidates_count,
+            "slicer_p95_ms": p3_summary.slicer_p95_ms,
+            "kv_prefix_invalidations": p3_summary.kv_prefix_invalidations,
+            "delta_clean_p95_ms": p3_summary.delta_clean_p95_ms,
+            "pvq_specs_passed": f"{p3_summary.pvq_specs_passed}/{p3_summary.pvq_specs_total}",
+            "all_gates_passed": p3_summary.all_gates_passed,
+            "report_sha256": p3_summary.report_sha256,
+            "report_path": str(output_path.parent / "PILLAR3_BENCHMARK_REPORT.md"),
+        }
+        p3_lines = [
+            f"QuadGate Pillar 3 bench (runs={ns.runs}):",
+            f"  storage:     {p3_summary.storage_shrinkage_pct:.2f}% shrinkage ({p3_summary.storage_post_bytes / (1024 * 1024):.2f} MB active)",
+            f"  poisoning:   {p3_summary.poison_tests_blocked}/{p3_summary.poison_tests_run} ({p3_summary.poison_block_rate_pct:.0f}%) blocked",
+            f"  slicer:      {p3_summary.slicer_token_reduction_pct:.2f}% token reduction, {p3_summary.slicer_candidates_count} candidates, {p3_summary.slicer_p95_ms:.2f} ms p95",
+            f"  KV cache:    {p3_summary.kv_prefix_invalidations} prefix invalidations, {p3_summary.delta_clean_p95_ms:.2f} ms delta p95",
+            f"  PVQ parity:  {p3_summary.pvq_specs_passed}/{p3_summary.pvq_specs_total} specs passed, lock intact={p3_summary.pvq_lock_intact}",
+            f"  report:      {output_path.parent / 'PILLAR3_BENCHMARK_REPORT.md'}",
+        ]
+        _render_output(p3_payload, p3_lines, as_json=bool(getattr(ns, "json", False)))
+        return 0 if p3_summary.all_gates_passed else 1
+
     from benchmarks.runner import BenchmarkRunner
 
     dry_replay = not bool(getattr(ns, "live", False))
@@ -1546,6 +1584,7 @@ def build_parser() -> argparse.ArgumentParser:
             "stress_all",
             "everything",
             "pvq",
+            "pillar3",
         ],
         default="all",
     )

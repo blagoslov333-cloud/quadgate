@@ -698,3 +698,45 @@ def test_extract_import_edges() -> None:
     # Self loops and empty targets excluded
     assert ("pkg/alpha.py", "pkg/alpha.py") not in edges
     assert len(edges) == 3
+
+
+def test_compact_incremental_vacuum_reclaims_already_incremental_db(tmp_path: Path) -> None:
+    """Verify compact() steps PRAGMA incremental_vacuum and shrinks auto_vacuum=2 DBs."""
+    db_file = tmp_path / "inc_vac_already.db"
+    now_ns = time.time_ns()
+    expired_ns = now_ns - (35 * 86_400 * 1_000_000_000)
+
+    with SqliteFtsStore(db_file) as store:
+        store.initialize()
+        store.register_workspace("ws_stale", workspace_root="/tmp/stale")
+        stale_gists = [
+            IndexedGist(
+                workspace_hash="ws_stale",
+                rel_path=f"stale_{i:03d}.py",
+                content_hash=f"h_{i}",
+                language="python",
+                semantic_gist=("Large duplicated module summary text " * 20),
+                symbols=[f"fn_{i}_{j}" for j in range(12)],
+                mtime_ns=expired_ns,
+            )
+            for i in range(180)
+        ]
+        store.upsert_gists(stale_gists)
+        with store._lock:
+            c = store._ensure_initialized()
+            c.execute(
+                "UPDATE workspace_meta SET last_accessed_ns = ?, pinned = 0 WHERE workspace_hash = ?",
+                (expired_ns, "ws_stale"),
+            )
+            c.commit()
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
+
+        report = store.compact(now_ns=now_ns, trigram_mode=TrigramMode.BOUNDED)
+        assert report.migrated_auto_vacuum is False
+        assert report.purged_workspaces == 1
+        assert report.reclaimed_bytes > 0
+        assert report.post_bytes < report.pre_bytes * 0.5
+
+        with store._lock:
+            freelist = int(store._ensure_initialized().execute("PRAGMA freelist_count;").fetchone()[0])
+        assert freelist == 0

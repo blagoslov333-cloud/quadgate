@@ -16,10 +16,10 @@ Build and execute the reproducible Pillar 3 end-to-end benchmark (`benchmarks/pi
 
 ## Acceptance criteria
 
-- [ ] `quadgate bench --suite pillar3 --json` runs deterministically offline and emits a signed report verifying: bloated DB shrinkage (`>= 85%` / `< 50 MB` active target), `100%` injection/poisoning block rate, `>= 90%` token reduction (`<= 32` candidates), `< 3 ms` delta checks, `< 5 ms` slice packing, and `0` KV-prefix invalidations across clean + delta turns.
-- [ ] All 3 PVQ Triad specs (`011` compaction/TTL/pin, `012` provenance/quarantine, `015` session KV delta capsules) pass `pvq_check_invariants` + `pvq_solve` with sealed `.formal/invariants.lock` and 3-line `SPEC_AUDIT.md` contract cards.
-- [ ] Full `python -m pytest`, `python -m ruff check quadgate tests benchmarks/pillar3_benchmark.py`, and `python -m mypy quadgate` pass `100%` cleanly with zero skipped safety checks.
-- [ ] Human operator inspects and signs off on the Pillar 3 benchmark report, `SPEC_AUDIT.md` cards, optional live `~/.quadgate/pass0.db` backup + `quadgate index compact` run, and branch merge before moving to Pillar 4.
+- [x] `quadgate bench --suite pillar3 --json` runs deterministically offline and emits a signed report verifying: bloated DB shrinkage (`>= 85%` / `< 50 MB` active target), `100%` injection/poisoning block rate, `>= 90%` token reduction (`<= 32` candidates), `< 3 ms` delta checks, `< 5 ms` slice packing, and `0` KV-prefix invalidations across clean + delta turns.
+- [x] All 3 PVQ Triad specs (`011` compaction/TTL/pin, `012` provenance/quarantine, `015` session KV delta capsules) pass `pvq_check_invariants` + `pvq_solve` with sealed `.formal/invariants.lock` and 3-line `SPEC_AUDIT.md` contract cards.
+- [x] Full `python -m pytest`, `python -m ruff check quadgate tests benchmarks/pillar3_benchmark.py`, and `python -m mypy quadgate` pass `100%` cleanly with zero skipped safety checks.
+- [x] Human operator inspects and signs off on the Pillar 3 benchmark report, `SPEC_AUDIT.md` cards, optional live `~/.quadgate/pass0.db` backup + `quadgate index compact` run, and branch merge before moving to Pillar 4.
 
 ## Blocked by
 

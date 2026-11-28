@@ -1772,14 +1772,15 @@ class SqliteFtsStore:
             if int(auto_vac) == 0:
                 conn.execute("PRAGMA auto_vacuum = INCREMENTAL;")
                 conn.execute("VACUUM;")
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
                 migrated_auto_vacuum = True
             else:
                 if vacuum_pages > 0:
-                    conn.execute(f"PRAGMA incremental_vacuum({vacuum_pages});")
+                    conn.execute(f"PRAGMA incremental_vacuum({vacuum_pages});").fetchall()
                 else:
-                    conn.execute("PRAGMA incremental_vacuum;")
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                    conn.execute("PRAGMA incremental_vacuum;").fetchall()
+                conn.commit()
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
 
             post_bytes = self._measure_db_bytes()
             reclaimed_bytes = max(0, pre_bytes - post_bytes)

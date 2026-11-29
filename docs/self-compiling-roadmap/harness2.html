@@ -1,0 +1,1527 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Harness² &amp; Recursive Loops — Plain-English Visual Guide</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --background: #F7F5F0;
+      --surface: #FFFFFF;
+      --surface-subtle: #F2EFE9;
+      --foreground: #37352F;
+      --muted-foreground: #5C5A54;
+      --primary: #2563C9;
+      --primary-foreground: #FFFFFF;
+      --primary-soft: #EEF4FD;
+      --accent: #B47B09;
+      --accent-soft: #FDF6E3;
+      --border: #E6E3DC;
+      --border-strong: #D6D2C7;
+
+      --ready-bg: #ECFDF5;
+      --ready-fg: #065F46;
+      --ready-border: #A7F3D0;
+
+      --next-bg: #EFF6FF;
+      --next-fg: #1E40AF;
+      --next-border: #BFDBFE;
+
+      --future-bg: #FEF9E7;
+      --future-fg: #92400E;
+      --future-border: #FDE68A;
+
+      --stop-bg: #FEF2F2;
+      --stop-fg: #991B1B;
+      --stop-border: #FECACA;
+
+      --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
+      --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+      --radius-outer: 8px;
+      --radius-inner: 4px;
+      --shadow-card: 0 1px 2px rgba(55, 53, 47, 0.06);
+      --focus-ring: 2px solid var(--primary);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--background);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--background);
+      color: var(--foreground);
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 16px;
+      top: -100px;
+      z-index: 100;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      padding: 10px 16px;
+      border-radius: var(--radius-inner);
+      font-weight: 500;
+      text-decoration: none;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .skip-link:focus {
+      top: 12px;
+      outline: var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background-color: var(--background);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-weight: 600;
+      font-size: 1.05rem;
+      color: var(--foreground);
+      text-decoration: none;
+      min-height: 44px;
+      padding: 4px 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      color: var(--muted-foreground);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 8px 12px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      border-radius: var(--radius-inner);
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    .nav-links a:hover {
+      background-color: var(--surface-subtle);
+      color: var(--foreground);
+    }
+
+    .nav-links a.nav-back {
+      background-color: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--next-border);
+      font-weight: 600;
+    }
+
+    .nav-links a.nav-back:hover {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 36px 24px 80px;
+    }
+
+    section {
+      margin-top: 56px;
+      scroll-margin-top: 76px;
+    }
+
+    .hero {
+      margin-top: 8px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 4px 10px;
+      margin-bottom: 16px;
+    }
+
+    h1, h2, h3 {
+      font-family: var(--font-display);
+      color: var(--foreground);
+      letter-spacing: -0.01em;
+      margin-top: 0;
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4vw, 2.75rem);
+      font-weight: 600;
+      line-height: 1.15;
+      margin-bottom: 16px;
+    }
+
+    h2 {
+      font-size: clamp(1.45rem, 2.6vw, 1.85rem);
+      font-weight: 600;
+      line-height: 1.25;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    h3 {
+      font-size: 1.22rem;
+      font-weight: 600;
+      line-height: 1.3;
+      margin-bottom: 6px;
+    }
+
+    .lead {
+      font-size: 1.1rem;
+      color: var(--foreground);
+      max-width: 68ch;
+      margin: 0 0 24px;
+    }
+
+    .section-intro {
+      color: var(--muted-foreground);
+      margin: 0 0 24px;
+      max-width: 66ch;
+    }
+
+    /* Icons & Status Badges */
+    .icon {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .icon-lg {
+      width: 22px;
+      height: 22px;
+      color: var(--primary);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: var(--radius-inner);
+      border: 1px solid transparent;
+      white-space: nowrap;
+      line-height: 1.4;
+    }
+
+    .badge-ready {
+      background-color: var(--ready-bg);
+      color: var(--ready-fg);
+      border-color: var(--ready-border);
+    }
+
+    .badge-next {
+      background-color: var(--next-bg);
+      color: var(--next-fg);
+      border-color: var(--next-border);
+    }
+
+    .badge-future {
+      background-color: var(--future-bg);
+      color: var(--future-fg);
+      border-color: var(--future-border);
+    }
+
+    .badge-stop {
+      background-color: var(--stop-bg);
+      color: var(--stop-fg);
+      border-color: var(--stop-border);
+    }
+
+    /* Stack Frames & Visuals */
+    .stack-frame {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 22px;
+    }
+
+    .stack-layers {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .layer-box {
+      border-radius: var(--radius-outer);
+      padding: 16px 18px;
+      border: 1px solid var(--border);
+    }
+
+    .layer-top {
+      background-color: var(--accent-soft);
+      border-color: var(--future-border);
+    }
+
+    .layer-mid {
+      background-color: var(--primary-soft);
+      border-color: var(--next-border);
+    }
+
+    .layer-base {
+      background-color: var(--ready-bg);
+      border-color: var(--ready-border);
+    }
+
+    .layer-neutral {
+      background-color: var(--surface-subtle);
+      border-color: var(--border-strong);
+    }
+
+    .layer-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+
+    .layer-title {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+
+    .layer-desc {
+      margin: 0;
+      font-size: 0.95rem;
+      color: var(--foreground);
+    }
+
+    .layer-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      padding: 2px 0;
+    }
+
+    .diagram-caption {
+      font-size: 0.88rem;
+      color: var(--muted-foreground);
+      margin: 14px 0 0;
+    }
+
+    .svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      padding: 4px 0;
+    }
+
+    .svg-diagram {
+      width: 100%;
+      min-width: 600px;
+      height: auto;
+      display: block;
+    }
+
+    /* Cards & Surfaces */
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 24px;
+    }
+
+    .card + .card {
+      margin-top: 20px;
+    }
+
+    .thread-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .thread-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--muted-foreground);
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .thread-subtitle {
+      font-size: 1.02rem;
+      font-weight: 500;
+      color: var(--primary);
+      margin: 0 0 12px;
+    }
+
+    .plain-list {
+      margin: 12px 0 0;
+      padding-left: 20px;
+    }
+
+    .plain-list li {
+      margin-bottom: 8px;
+    }
+
+    .plain-list li:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Flat Sub-Grids */
+    .subgrid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .subgrid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .subitem {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 14px 16px;
+    }
+
+    .subitem-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+
+    .subitem-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: var(--foreground);
+    }
+
+    .subitem p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--muted-foreground);
+    }
+
+    .stat-tile {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 12px 14px;
+    }
+
+    .stat-label {
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .stat-value {
+      font-family: var(--font-mono);
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+
+    /* Callouts */
+    .callout {
+      background-color: var(--primary-soft);
+      border: 1px solid var(--next-border);
+      border-left: 4px solid var(--primary);
+      border-radius: var(--radius-outer);
+      padding: 18px 22px;
+      margin-bottom: 20px;
+    }
+
+    .callout-warm {
+      background-color: var(--accent-soft);
+      border-color: var(--future-border);
+      border-left-color: var(--accent);
+    }
+
+    .callout-title {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 600;
+      margin: 0 0 6px;
+      color: var(--foreground);
+    }
+
+    .callout p {
+      margin: 0;
+    }
+
+    /* Buttons & Interactive Controls */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .filter-btn {
+      appearance: none;
+      background-color: var(--surface);
+      color: var(--foreground);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-inner);
+      padding: 8px 14px;
+      min-height: 44px;
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+    }
+
+    .filter-btn:hover {
+      background-color: var(--surface-subtle);
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    .filter-count {
+      font-size: 0.88rem;
+      color: var(--muted-foreground);
+      font-weight: 500;
+    }
+
+    .mode-panel {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 20px 22px;
+      margin-top: 20px;
+    }
+
+    .mode-summary {
+      margin: 12px 0 0;
+      font-size: 0.94rem;
+      color: var(--foreground);
+    }
+
+    /* Collapsible Details */
+    details.proof-box {
+      margin-top: 18px;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+    }
+
+    details.proof-box summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 44px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--primary);
+      padding: 6px 8px;
+      margin: 0 -8px;
+      border-radius: var(--radius-inner);
+      transition: background-color 180ms ease;
+    }
+
+    details.proof-box summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.proof-box summary:hover {
+      background-color: var(--primary-soft);
+    }
+
+    details.proof-box summary .chevron {
+      transition: transform 180ms ease;
+    }
+
+    details.proof-box[open] summary .chevron {
+      transform: rotate(180deg);
+    }
+
+    .proof-body {
+      padding: 10px 0 4px;
+      font-size: 0.93rem;
+      color: var(--foreground);
+    }
+
+    .proof-body ul {
+      margin: 6px 0 0;
+      padding-left: 20px;
+    }
+
+    .proof-body li {
+      margin-bottom: 6px;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.92rem;
+    }
+
+    th, td {
+      padding: 13px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background-color: var(--surface-subtle);
+      font-weight: 600;
+      color: var(--foreground);
+      font-size: 0.85rem;
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    tr[hidden] {
+      display: none;
+    }
+
+    /* 3-Column Grid */
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .status-card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .status-card h3 {
+      font-size: 1.1rem;
+      margin: 0;
+    }
+
+    .status-card p {
+      margin: 0;
+      font-size: 0.93rem;
+      color: var(--foreground);
+    }
+
+    .status-card ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 0.92rem;
+    }
+
+    .status-card li {
+      margin-bottom: 8px;
+    }
+
+    .status-card li:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Twin Mapping Rows */
+    .twin-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .twin-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      font-size: 0.86rem;
+      flex-wrap: wrap;
+    }
+
+    .twin-left {
+      font-family: var(--font-mono);
+      font-weight: 500;
+      color: var(--foreground);
+    }
+
+    .twin-right {
+      color: var(--muted-foreground);
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 1px 5px;
+    }
+
+    .footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      font-size: 0.88rem;
+      color: var(--muted-foreground);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .footer a {
+      color: var(--primary);
+      font-weight: 500;
+      text-decoration: none;
+    }
+
+    .footer a:hover {
+      text-decoration: underline;
+    }
+
+    @media (max-width: 780px) {
+      .status-grid,
+      .subgrid-2 {
+        grid-template-columns: 1fr;
+      }
+      .subgrid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 520px) {
+      .container {
+        padding: 24px 16px 64px;
+      }
+      .topbar-inner {
+        padding: 8px 16px;
+      }
+      .card, .stack-frame, .mode-panel {
+        padding: 18px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2 3 7l9 5 9-5-9-5Z"></path>
+          <path d="m3 12 9 5 9-5"></path>
+          <path d="m3 17 9 5 9-5"></path>
+        </svg>
+        <span>Simple Stack Guide</span>
+      </a>
+      <nav class="nav-links" aria-label="Page navigation">
+        <a class="nav-back" href="index.html">← Main Stack Guide</a>
+        <a href="#top">One-Glance</a>
+        <a href="#loops">Recursive Loops</a>
+        <a href="#antigravity">Antigravity?</a>
+        <a href="#compare">Compare All 6</a>
+        <a href="#stack">Super-Stack</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <!-- Hero / One-Glance Car Analogy -->
+    <section id="top" class="hero" aria-labelledby="hero-title">
+      <div class="eyebrow">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="m9 12 2 2 4-4"></path>
+        </svg>
+        <span>Companion Guide · google-research/harness2 (arXiv:2610.14224)</span>
+      </div>
+
+      <h1 id="hero-title">Harness², Recursive Loops &amp; Your Antigravity Stack in One Glance</h1>
+      <p class="lead">
+        Think of AI coding like racing a car: the <strong>AI Model</strong> is the engine,
+        <strong>Antigravity</strong> is the car itself (your harness), <strong>QuadGate &amp; PVQ-Stack</strong>
+        are the smart dashboard and unbribable safety judge <em>inside</em> the car, and Google Research’s
+        <strong>Harness²</strong> is an automated pit crew <em>outside</em> the car that test-drives tweaks to the car’s setup.
+      </p>
+
+      <!-- One-Glance Visual Diagram -->
+      <div class="stack-frame" role="region" aria-label="One-glance visual map of Harness2 vs Antigravity, QuadGate, and PVQ-Stack">
+        <div class="svg-wrap">
+          <svg class="svg-diagram" viewBox="0 0 820 265" role="img" aria-label="Diagram: Harness2 sits outside the car to edit 8 harness parts across test runs; Antigravity is the car; QuadGate, PVQ-Stack, and the 4 Pillars run inside the car on every turn.">
+            <!-- Outer Pit Crew Box: Harness2 -->
+            <rect x="6" y="8" width="808" height="248" rx="10" fill="#FDF6E3" stroke="#FDE68A" stroke-width="1.5" stroke-dasharray="6 4"></rect>
+            <text x="24" y="34" font-family="Newsreader, Georgia, serif" font-size="16" font-weight="600" fill="#92400E">OUTSIDE THE CAR · Harness² (Automated Pit Crew — Runs Offline Across Test Drives)</text>
+            <text x="24" y="54" font-family="Inter, sans-serif" font-size="12.5" fill="#5C5A54">Never changes engine weights. Copies the car, tweaks 8 setup files, test-drives 4k times, picks winner blindly, saves 1 lesson.</text>
+
+            <!-- Car Box: Antigravity / OpenCode / Codex -->
+            <rect x="24" y="70" width="520" height="168" rx="8" fill="#FFFFFF" stroke="#D6D2C7" stroke-width="1.5"></rect>
+            <text x="40" y="95" font-family="Newsreader, Georgia, serif" font-size="16" font-weight="600" fill="#37352F">THE CAR (Harness) · Antigravity / OpenCode / Codex</text>
+            <text x="40" y="114" font-family="Inter, sans-serif" font-size="12" fill="#5C5A54">Your rules, skills, memory, tool hints, helper scripts, subagents &amp; hooks around the AI model.</text>
+
+            <!-- Inside the Car: Engine -->
+            <rect x="40" y="130" width="142" height="90" rx="6" fill="#F2EFE9" stroke="#D6D2C7" stroke-width="1.2"></rect>
+            <text x="52" y="154" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#37352F">AI Model</text>
+            <text x="52" y="173" font-family="Inter, sans-serif" font-size="11.5" fill="#5C5A54">The Engine</text>
+            <text x="52" y="191" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">(Gemini, Claude,</text>
+            <text x="52" y="206" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">Codex, GLM-5)</text>
+
+            <!-- Inside the Car: Live Plugins -->
+            <rect x="196" y="130" width="166" height="90" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.2"></rect>
+            <text x="208" y="154" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#065F46">QuadGate + PVQ</text>
+            <text x="208" y="173" font-family="Inter, sans-serif" font-size="11.5" fill="#065F46">Inside-Car Plugins</text>
+            <text x="208" y="191" font-family="Inter, sans-serif" font-size="11" fill="#37352F">-79% bill · 0/286 leaks</text>
+            <text x="208" y="206" font-family="Inter, sans-serif" font-size="11" fill="#37352F">&lt;20 ms math lock</text>
+
+            <!-- Inside the Car: 4 Pillars -->
+            <rect x="376" y="130" width="152" height="90" rx="6" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"></rect>
+            <text x="388" y="154" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#1E40AF">The 4 Pillars</text>
+            <text x="388" y="173" font-family="Inter, sans-serif" font-size="11.5" fill="#1E40AF">Next Engine Upgrade</text>
+            <text x="388" y="191" font-family="Inter, sans-serif" font-size="11" fill="#37352F">$0 compiled scripts</text>
+            <text x="388" y="206" font-family="Inter, sans-serif" font-size="11" fill="#37352F">-99% SQLite map</text>
+
+            <!-- Right Box: External Cousin (Jev) -->
+            <rect x="564" y="70" width="232" height="168" rx="8" fill="#FFFFFF" stroke="#E6E3DC" stroke-width="1.5"></rect>
+            <text x="580" y="95" font-family="Newsreader, Georgia, serif" font-size="15.5" font-weight="600" fill="#37352F">External Cloud Brain</text>
+            <text x="580" y="114" font-family="Inter, sans-serif" font-size="12" fill="#5C5A54">TypeSafe AI · Jev Harness</text>
+            <rect x="580" y="130" width="200" height="90" rx="6" fill="#F2EFE9" stroke="#E6E3DC" stroke-width="1.2"></rect>
+            <text x="592" y="154" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#37352F">Paid Reflex Model</text>
+            <text x="592" y="174" font-family="Inter, sans-serif" font-size="11.5" fill="#5C5A54">~$0.0004 / choice call</text>
+            <text x="592" y="191" font-family="Inter, sans-serif" font-size="11.5" fill="#5C5A54">70-500 ms · 67.8% acc</text>
+            <text x="592" y="208" font-family="Inter, sans-serif" font-size="11.5" fill="#1E40AF">Pillar 4 replaces this ($0)</text>
+          </svg>
+        </div>
+        <p class="diagram-caption">
+          <strong>Key takeaway:</strong> You do not throw away Antigravity, QuadGate, or PVQ-Stack. Antigravity <em>is</em> your car; QuadGate &amp; PVQ protect every turn inside it; Harness² is a recipe for how an outside pit crew evolves the car’s setup.
+        </p>
+      </div>
+    </section>
+
+    <!-- Section 1: Recursive Loops Explained Simply -->
+    <section id="loops" aria-labelledby="loops-title">
+      <h2 id="loops-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+          <path d="M21 3v6h-6"></path>
+        </svg>
+        Recursive Loops Explained in One Glance
+      </h2>
+      <p class="section-intro">
+        A <strong>recursive loop</strong> just means: <em>run once, inspect what went wrong, upgrade the setup, and run again</em>.
+        Like cooking: instead of only re-cooking the same burnt omelette, you actually rewrite the <strong>recipe card</strong> so every future omelette comes out better.
+      </p>
+
+      <div class="callout">
+        <p class="callout-title">Yes — you already have recursive loops! Here is what each loop actually edits:</p>
+        <p>
+          <strong>PVQ-Stack</strong> loops to fix your <strong>app’s code</strong> against frozen math rules.
+          <strong>The 4 Pillars</strong> loop to turn repeated wins into <strong>free Python code &amp; local weights</strong>.
+          <strong>Harness²</strong> adds a loop that rewrites the <strong>AI’s own instructions, skills, and tools</strong>.
+        </p>
+      </div>
+
+      <!-- 4 Cards: Do I already have recursive loops? -->
+      <div class="subgrid-2">
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">1. PVQ-Stack Loop</span>
+            <span class="badge badge-ready">Already Built</span>
+          </div>
+          <p><strong>What it edits:</strong> App code (<code>1-strike healer</code>).</p>
+          <p style="margin-top:6px;">Code fails a <code>&lt;20 ms</code> Z3/Hypothesis math check → gets a minimal counterexample → AI patches code once → re-verifies. <strong>Rules stay frozen</strong> in <code>.formal/invariants.lock</code> so the AI cannot cheat.</p>
+        </div>
+
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">2. Antigravity Loops B &amp; D</span>
+            <span class="badge badge-ready">Already Live</span>
+          </div>
+          <p><strong>What it edits:</strong> Branches &amp; mid-task tools.</p>
+          <p style="margin-top:6px;"><code>Swarm</code> tries multiple solutions in parallel Git branches; <code>tool-forge</code> invents temporary Python/PowerShell scripts and <code>SKILL.md</code> bundles mid-task—but usually resets after that job.</p>
+        </div>
+
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">3. The 4 Pillars Loops</span>
+            <span class="badge badge-next">Next 45–60 Days</span>
+          </div>
+          <p><strong>What it edits:</strong> Compiled scripts &amp; local router weights.</p>
+          <p style="margin-top:6px;"><strong>Pillar 1</strong> compiles repeating workflows into <code>$0</code> Python scripts (and auto-demotes back to AI if data drifts). <strong>Pillar 4</strong> retrains a <code>&lt;6 ms</code> local router on verified runs.</p>
+        </div>
+
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">4. Harness²’s 2 Nested Loops</span>
+            <span class="badge badge-future">What’s New</span>
+          </div>
+          <p><strong>What it edits:</strong> The harness itself (all 8 setup parts).</p>
+          <p style="margin-top:6px;"><strong>Inner loop:</strong> tries edited versions of prompts/skills/scripts/hooks on the same task and picks the best output blindly. <strong>Outer loop:</strong> logs what actually helped vs. what was guesswork into a per-domain library.</p>
+        </div>
+      </div>
+
+      <!-- Visual Diagram of Harness2's 2 Nested Loops -->
+      <div class="card" style="margin-top: 24px;">
+        <div class="thread-header">
+          <div>
+            <span class="thread-kicker">HOW HARNESS² WORKS STEP BY STEP</span>
+            <h3>Two Nested Loops (No Model Weight Training)</h3>
+          </div>
+          <span class="badge badge-future">4k Runs per Task</span>
+        </div>
+        <p>
+          Harness² never touches the AI model’s weights and never looks at an answer key. Instead, it splits improvement into two smart editor voices—<strong><code>INV</code></strong> (how to use tools &amp; finish cleanly) and <strong><code>DOM</code></strong> (expert rules for that domain)—tests competing setups, and writes down one honest lesson.
+        </p>
+
+        <div class="svg-wrap" style="margin-top: 12px;">
+          <svg class="svg-diagram" viewBox="0 0 800 185" role="img" aria-label="Flowchart of Harness2: Step 1 Base run, Step 2 Propose INV and DOM edits, Step 3 Probe edited harnesses, Step 4 Compose final harness, Step 5 Blind pick, Step 6 Experience Reflector saves to Domain Library.">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#5C5A54"></path>
+              </marker>
+            </defs>
+
+            <!-- Inner Loop Box -->
+            <rect x="4" y="6" width="628" height="114" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"></rect>
+            <text x="16" y="25" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="#1E40AF">INNER LOOP · SAME TASK (PROPOSE → PROBE → COMPOSE)</text>
+
+            <!-- Boxes 1-5 -->
+            <rect x="16" y="38" width="104" height="66" rx="6" fill="#FFFFFF" stroke="#BFDBFE"></rect>
+            <text x="26" y="58" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#37352F">1. Base Run</text>
+            <text x="26" y="75" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">Run car as-is</text>
+            <text x="26" y="90" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">to spot mistakes</text>
+
+            <line x1="120" y1="71" x2="140" y2="71" stroke="#5C5A54" stroke-width="1.5" marker-end="url(#arrow)"></line>
+
+            <rect x="142" y="38" width="114" height="66" rx="6" fill="#FFFFFF" stroke="#BFDBFE"></rect>
+            <text x="152" y="58" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#37352F">2. Propose</text>
+            <text x="152" y="75" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">INV (workflow)</text>
+            <text x="152" y="90" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">+ DOM (domain)</text>
+
+            <line x1="256" y1="71" x2="276" y2="71" stroke="#5C5A54" stroke-width="1.5" marker-end="url(#arrow)"></line>
+
+            <rect x="278" y="38" width="104" height="66" rx="6" fill="#FFFFFF" stroke="#BFDBFE"></rect>
+            <text x="288" y="58" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#37352F">3. Probe</text>
+            <text x="288" y="75" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">Test-drive both</text>
+            <text x="288" y="90" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">edited setups</text>
+
+            <line x1="382" y1="71" x2="402" y2="71" stroke="#5C5A54" stroke-width="1.5" marker-end="url(#arrow)"></line>
+
+            <rect x="404" y="38" width="104" height="66" rx="6" fill="#FFFFFF" stroke="#BFDBFE"></rect>
+            <text x="414" y="58" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#37352F">4. Compose</text>
+            <text x="414" y="75" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">Merge best ideas</text>
+            <text x="414" y="90" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">into final car</text>
+
+            <line x1="508" y1="71" x2="528" y2="71" stroke="#5C5A54" stroke-width="1.5" marker-end="url(#arrow)"></line>
+
+            <rect x="530" y="38" width="90" height="66" rx="6" fill="#ECFDF5" stroke="#A7F3D0"></rect>
+            <text x="540" y="58" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#065F46">5. Blind</text>
+            <text x="540" y="75" font-family="Inter, sans-serif" font-size="11" fill="#065F46">Pick best</text>
+            <text x="540" y="90" font-family="Inter, sans-serif" font-size="11" fill="#065F46">deliverable</text>
+
+            <!-- Arrow to Outer Loop -->
+            <line x1="620" y1="71" x2="646" y2="71" stroke="#5C5A54" stroke-width="1.5" marker-end="url(#arrow)"></line>
+
+            <!-- Outer Loop Box -->
+            <rect x="648" y="6" width="148" height="170" rx="8" fill="#FDF6E3" stroke="#FDE68A" stroke-width="1.2"></rect>
+            <text x="660" y="25" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="600" fill="#92400E">OUTER LOOP</text>
+            <text x="660" y="47" font-family="Inter, sans-serif" font-size="12" font-weight="600" fill="#37352F">6. Reflector</text>
+            <text x="660" y="66" font-family="Inter, sans-serif" font-size="11" fill="#5C5A54">Grades each edit:</text>
+            <text x="660" y="82" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#065F46">• helped</text>
+            <text x="660" y="96" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#991B1B">• hurt</text>
+            <text x="660" y="110" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#5C5A54">• no effect</text>
+            <text x="660" y="124" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#92400E">• confounded</text>
+            <text x="660" y="148" font-family="Inter, sans-serif" font-size="11" fill="#37352F">Saves 1 lesson to</text>
+            <text x="660" y="163" font-family="JetBrains Mono, monospace" font-size="10.5" fill="#1E40AF">INDEX.md</text>
+
+            <!-- Feedback arrow back -->
+            <path d="M 648 152 L 68 152 L 68 108" fill="none" stroke="#B47B09" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow)"></path>
+            <text x="210" y="146" font-family="Inter, sans-serif" font-size="11.5" font-weight="500" fill="#92400E">Next task in the same domain reads INDEX.md + EXPERIENCE.md before proposing</text>
+          </svg>
+        </div>
+
+        <!-- Interactive Budget & Mode Explorer -->
+        <div class="mode-panel" aria-live="polite">
+          <div class="filter-bar" style="margin-bottom: 8px;">
+            <strong style="font-size:0.95rem;">Interactive Budget Explorer (<code>--k</code> &amp; <code>--mode</code>)</strong>
+            <div class="filter-group" role="group" aria-label="Select Harness2 recursion mode">
+              <button type="button" class="filter-btn mode-btn" data-mode="k1" aria-pressed="true">k = 1 (Single Step)</button>
+              <button type="button" class="filter-btn mode-btn" data-mode="parallel" aria-pressed="false">k = 3 Parallel (Wider)</button>
+              <button type="button" class="filter-btn mode-btn" data-mode="sequential" aria-pressed="false">k = 3 Sequential (Deeper)</button>
+            </div>
+          </div>
+
+          <div class="subgrid-4">
+            <div class="stat-tile">
+              <span class="stat-label">Full Agent Runs (4k)</span>
+              <span id="m-rollouts" class="stat-value">4 runs</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">Editor Sessions (3k)</span>
+              <span id="m-stages" class="stat-value">3 edits</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">Cost vs 1 Normal Run</span>
+              <span id="m-cost" class="stat-value">~4×–7×</span>
+            </div>
+            <div class="stat-tile">
+              <span class="stat-label">How It Searches</span>
+              <span id="m-shape" class="stat-value">1 step</span>
+            </div>
+          </div>
+          <p id="m-desc" class="mode-summary">
+            <strong>Single Step (<code>--k 1</code>):</strong> Runs 1 base rollout, tries 1 workflow edit (<code>INV</code>) and 1 domain edit (<code>DOM</code>), merges them into 1 composed harness, and runs it once. Cheapest way to test if adaptation helps.
+          </p>
+        </div>
+
+        <!-- The 8 Editable Parts + Anti-Bloat Rule -->
+        <h3 style="margin-top: 26px;">The 8 Editable Parts (and Your Antigravity Twins)</h3>
+        <p style="margin: 0 0 8px; color: var(--muted-foreground);">
+          Harness² enforces a strict cost rule: <strong>always-on prompts are expensive</strong> because they burn context on every turn. Prefer cheap <strong>on-demand</strong> components (skills, scripts, subagents, hooks). Notice they map almost 1-to-1 to Antigravity!
+        </p>
+
+        <div class="subgrid-2">
+          <div class="subitem">
+            <div class="subitem-head">
+              <span class="subitem-title">Expensive: Always-On (4 Files)</span>
+              <span class="badge badge-stop">Use Sparingly</span>
+            </div>
+            <p>Loaded on every turn—adding text here crowds the AI’s thinking budget.</p>
+            <div class="twin-list">
+              <div class="twin-row">
+                <span class="twin-left">systemprompt.md</span>
+                <span class="twin-right">→ Antigravity core instructions</span>
+              </div>
+              <div class="twin-row">
+                <span class="twin-left">guardrails.md</span>
+                <span class="twin-right">→ <code>rules/AGENTS.md</code></span>
+              </div>
+              <div class="twin-row">
+                <span class="twin-left">LongTermMEMORY.md</span>
+                <span class="twin-right">→ Life Pulse / Pillar 3 graph</span>
+              </div>
+              <div class="twin-row">
+                <span class="twin-left">tool_guidance.md</span>
+                <span class="twin-right">→ MCP / tool instructions</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="subitem">
+            <div class="subitem-head">
+              <span class="subitem-title">Cheap: On-Demand &amp; Hooks (4 Levers)</span>
+              <span class="badge badge-ready">Preferred</span>
+            </div>
+            <p>Cost zero tokens until triggered—or run silently inside the tool loop.</p>
+            <div class="twin-list">
+              <div class="twin-row">
+                <span class="twin-left">skills/*/SKILL.md</span>
+                <span class="twin-right">→ <code>skills/*/SKILL.md</code></span>
+              </div>
+              <div class="twin-row">
+                <span class="twin-left">scripts/*.py</span>
+                <span class="twin-right">→ <code>tool-forge</code> / Pillar 1</span>
+              </div>
+              <div class="twin-row">
+                <span class="twin-left">sub_agents/*/AGENT.md</span>
+                <span class="twin-right">→ <code>invoke_subagent</code> / <code>Swarm</code></span>
+              </div>
+              <div class="twin-row">
+                <span class="twin-left">plugin/*.ts / hooks.json</span>
+                <span class="twin-right">→ QuadGate &amp; PVQ hooks</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <details class="proof-box">
+          <summary>
+            <span>See verified benchmark gains &amp; 3 honest caveats from the repo</span>
+            <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </summary>
+          <div class="proof-body">
+            <ul>
+              <li><strong>Single-step (<code>k=1</code>) gains reported:</strong> Up to <strong>+11.5 pts</strong> on WorkBuddy-Bench (office/web/code), <strong>+4.5 pts</strong> on JobBench (professional work), and <strong>+11.8 pp</strong> partial pass rate on LAB (legal work). On WorkBuddy-Bench, open model GLM-5 + Harness² even beat default Gemini 3.5 Flash.</li>
+              <li><strong>Caveat 1 — Multiplies API bills with no cap:</strong> Each task runs <code>4k</code> full agent episodes plus <code>3k</code> editor calls, and the repo has <strong>no built-in spend cap</strong>.</li>
+              <li><strong>Caveat 2 — Linux-first tooling:</strong> Targets Linux + Python 3.12 + <code>uv</code> (OpenCode or Codex executors). Full benchmark runs on Windows require WSL2 or Docker, though a credential-free <code>harness2-demo</code> runs locally.</li>
+              <li><strong>Caveat 3 — Unrestricted web &amp; no math proofs:</strong> Executor network access is open by default (in Google’s own validation, a Codex run downloaded its own JobBench <code>RUBRICS.json</code> from Hugging Face). And selection uses LLM judgment, not Z3/SHA-256 locks.</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- Section 2: Can Harness2 Plug Into Antigravity? -->
+    <section id="antigravity" aria-labelledby="ag-title">
+      <h2 id="ag-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 22v-5"></path>
+          <path d="M9 8V2"></path>
+          <path d="M15 8V2"></path>
+          <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"></path>
+        </svg>
+        Can Harness² Plug Into Antigravity &amp; Make It Evolve?
+      </h2>
+      <p class="section-intro">
+        Straight answers to your exact questions—no buzzwords.
+      </p>
+
+      <div class="status-grid">
+        <div class="status-card">
+          <span class="badge badge-ready">1. Yes — It Is</span>
+          <h3>Is Antigravity a harness?</h3>
+          <p>
+            <strong>Yes.</strong> Antigravity wraps the AI engine with rules (<code>AGENTS.md</code>), skills (<code>SKILL.md</code>), subagents &amp; <code>Swarm</code>, <code>tool-forge</code> scripts, MCP tools, and QuadGate/PVQ hooks. That whole wrapper is literally a harness.
+          </p>
+        </div>
+
+        <div class="status-card">
+          <span class="badge badge-stop">2. No — Not Directly</span>
+          <h3>Can I install Harness² as an Antigravity plugin?</h3>
+          <p>
+            <strong>No.</strong> Your QuadGate &amp; PVQ tools are plugins <em>inside</em> Antigravity. <code>google-research/harness2</code> is an outside Linux Python script that expects to spawn headless <code>OpenCode</code> or <code>Codex</code> containers <code>4×–12×</code> per task—it has no Antigravity plugin hook and no spend limit.
+          </p>
+        </div>
+
+        <div class="status-card">
+          <span class="badge badge-next">3. Yes — Steal 3 Tricks</span>
+          <h3>Can its loop make Antigravity evolve?</h3>
+          <p>
+            <strong>Yes—easily.</strong> You already have <code>Swarm</code> (parallel branches), <code>tool-forge</code> (create skills/scripts), and <code>PVQ-Stack</code> (verify). Borrowing 3 small tricks from Harness² turns them into a safe Antigravity evolution workflow.
+          </p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 20px;">
+        <h3>The 3 Exact Tricks Worth Stealing Into Antigravity</h3>
+        <ul class="plain-list">
+          <li>
+            <strong>Trick 1 — Split Editors (<code>INV</code> vs. <code>DOM</code>):</strong> When evolving a workflow in <code>Swarm</code>, assign one branch to fix <em>how the agent works</em> (tools, bash scripts, checks) and a second branch to add <em>subject-matter checklists</em>—never letting one blur into the other.
+          </li>
+          <li>
+            <strong>Trick 2 — Blind Pick + <code>KEEP_BASE</code> Rule:</strong> Compare finished outputs anonymously without knowing which branch tweaked the harness. If the unedited Antigravity setup did just as well, pick <code>KEEP_BASE</code> so you never bloat prompts for nothing.
+          </li>
+          <li>
+            <strong>Trick 3 — Honest <code>confounded</code> Reflector:</strong> Before saving a new skill or rule permanently, force a short reflection that labels multi-file changes honestly as <code>confounded</code> unless a clear single edit caused the win.
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Section 3: Compare All 6 Systems -->
+    <section id="compare" aria-labelledby="cmp-title">
+      <h2 id="cmp-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 6h18"></path>
+          <path d="M3 12h18"></path>
+          <path d="M3 18h18"></path>
+        </svg>
+        Compare All 6 Systems Side by Side
+      </h2>
+      <p class="section-intro">
+        <strong>Are they even comparable?</strong> Not as winners-vs-losers—they do four different jobs: running the agent (<em>Car</em>), routing &amp; saving tokens (<em>Cost/Speed</em>), mathematically blocking bugs &amp; cheating (<em>Safety</em>), and upgrading the setup (<em>Evolution</em>).
+      </p>
+
+      <div class="filter-bar">
+        <div class="filter-group" role="group" aria-label="Filter comparison table">
+          <button type="button" class="filter-btn cmp-btn" data-group="all" aria-pressed="true">All 6 Systems</button>
+          <button type="button" class="filter-btn cmp-btn" data-group="mine" aria-pressed="false">My Stack (4)</button>
+          <button type="button" class="filter-btn cmp-btn" data-group="external" aria-pressed="false">External (2)</button>
+          <button type="button" class="filter-btn cmp-btn" data-group="loops" aria-pressed="false">Has Recursive Loop (4)</button>
+        </div>
+        <span id="cmp-count" class="filter-count" aria-live="polite">Showing 6 of 6 systems</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">System</th>
+              <th scope="col">Plain-English Job</th>
+              <th scope="col">Recursive Loop?</th>
+              <th scope="col">Cost Effect</th>
+              <th scope="col">Anti-Cheat / Proof</th>
+              <th scope="col">Fits Antigravity?</th>
+            </tr>
+          </thead>
+          <tbody id="cmp-body">
+            <tr data-tags="mine loops">
+              <td><strong>Antigravity</strong><br><span class="badge badge-ready">The Car</span></td>
+              <td>Your interactive AI workspace: rules, skills, subagents/Swarm, <code>tool-forge</code>, MCP.</td>
+              <td><strong>Yes (Per-Task):</strong> Swarm branches + on-the-fly tool forging.</td>
+              <td>Baseline (depends on model &amp; plugins).</td>
+              <td>Workspace rules; needs plugins for hard math locks.</td>
+              <td><strong>Is the host</strong> you run everything inside.</td>
+            </tr>
+            <tr data-tags="mine">
+              <td><strong>QuadGate v0.1.2</strong><br><span class="badge badge-ready">Traffic Cop</span></td>
+              <td>4-gate firewall, KV-cache pinner, and cheap/smart model router inside Antigravity.</td>
+              <td><strong>No:</strong> Runs live inside every turn; logs receipts for calibration.</td>
+              <td><strong>-78.9% live spend</strong> (420 tasks) + <code>2.45×</code> faster.</td>
+              <td><code>100%</code> attack block (<code>0/286</code> leaks); Gate 4 syntax oracle.</td>
+              <td><strong>Live plugin</strong> running today.</td>
+            </tr>
+            <tr data-tags="mine loops">
+              <td><strong>PVQ-Stack</strong><br><span class="badge badge-ready">Math Judge</span></td>
+              <td>Locked Z3/Hypothesis/TLC math proof gate inside QuadGate for critical code.</td>
+              <td><strong>Yes (Code):</strong> Fail → counterexample → 1-strike heal → re-check.</td>
+              <td><code>&lt;1 ms</code> skip on comments; <code>&lt;20 ms</code> Tier-1 check.</td>
+              <td><strong>Strictest:</strong> <code>.formal/invariants.lock</code> + <code>8/8</code> bug catch.</td>
+              <td><strong>Live plugin</strong> inside QuadGate.</td>
+            </tr>
+            <tr data-tags="mine loops">
+              <td><strong>The 4 Pillars</strong><br><span class="badge badge-next">Next Upgrade</span></td>
+              <td>Compiles repeats to <code>$0</code> Python, shrinks context <code>-99%</code>, trains <code>&lt;6 ms</code> local router.</td>
+              <td><strong>Yes (Code + Weights):</strong> Compiles repeats &amp; retrains router offline.</td>
+              <td><strong>$0/run</strong> on compiled tasks; <code>-99.3%</code> graph tokens.</td>
+              <td>Protected by PVQ locks + auto-demote + <code>ECE &lt;= 0.04</code> gate.</td>
+              <td><strong>Direct upgrade</strong> to QuadGate + Antigravity.</td>
+            </tr>
+            <tr data-tags="external">
+              <td><strong>Jev Harness</strong><br><span class="badge badge-stop">External Cloud</span></td>
+              <td>TypeSafe AI’s paid cloud yes/no/choice classifier (<code>jev-1.13.0</code>) for quick routing.</td>
+              <td><strong>No:</strong> Closed static cloud weights; <code>67.8%</code> mean accuracy.</td>
+              <td><code>~$0.0004/call</code> (<code>70–500 ms</code> cloud hop).</td>
+              <td>0% JSON format error, but weak on math/dates &amp; no proofs.</td>
+              <td>Optional, but <strong>Pillar 4 replaces it</strong> for <code>$0</code>.</td>
+            </tr>
+            <tr data-tags="external loops">
+              <td><strong>Harness²</strong><br><span class="badge badge-future">Pit Crew</span></td>
+              <td>Google Research outer loop that edits a harness’s 8 files across runs and saves lessons.</td>
+              <td><strong>Yes (Harness):</strong> <code>Propose→Probe→Compose</code> + <code>Reflector</code>.</td>
+              <td><strong>4×–12×+ cost</strong> during search (no built-in spend cap).</td>
+              <td>Blind output check only; no math locks (rubric-leak risk if web open).</td>
+              <td><strong>Not a plugin</strong>—steal its 3 tricks for offline Swarm.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 4 Quick 1-on-1 Matchups -->
+      <div class="subgrid-2" style="margin-top: 20px;">
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">Harness² vs. QuadGate</span>
+            <span class="badge badge-ready">Complementary</span>
+          </div>
+          <p><strong>QuadGate</strong> saves <code>79%</code> of your money <em>during</em> normal driving. <strong>Harness²</strong> spends <code>4×–12×</code> <em>off-track</em> to discover better skills and prompts for hard new tasks.</p>
+        </div>
+
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">Harness² vs. PVQ-Stack</span>
+            <span class="badge badge-ready">Different Targets</span>
+          </div>
+          <p><strong>PVQ-Stack</strong> locks rules with SHA-256 and uses math solvers to test <em>application code</em>. <strong>Harness²</strong> uses LLM judgment to edit <em>agent instructions/skills</em>—it needs PVQ so edits stay honest.</p>
+        </div>
+
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">Harness² vs. Jev Harness</span>
+            <span class="badge badge-future">Opposite Worlds</span>
+          </div>
+          <p><strong>Jev</strong> is a tiny fast reflex model (<code>0.2 s</code>) for routine choices. <strong>Harness²</strong> is a slow, deep multi-agent search loop for open-ended tasks you’ve never solved before.</p>
+        </div>
+
+        <div class="subitem">
+          <div class="subitem-head">
+            <span class="subitem-title">Harness² vs. The 4 Pillars</span>
+            <span class="badge badge-next">Explore vs. Freeze</span>
+          </div>
+          <p><strong>Harness²</strong> is great at exploring <em>brand-new</em> messy domains. Once a workflow starts repeating, <strong>Pillar 1</strong> freezes it into a <code>$0</code> Python script so you never pay LLM loops again.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Can You Mix & Stack Them? -->
+    <section id="stack" aria-labelledby="stack-title">
+      <h2 id="stack-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2 3 7l9 5 9-5-9-5Z"></path>
+          <path d="m3 12 9 5 9-5"></path>
+          <path d="m3 17 9 5 9-5"></path>
+        </svg>
+        Can You Mix &amp; Stack Them? Yes — The 4-Layer Super-Stack
+      </h2>
+      <p class="section-intro">
+        Instead of replacing your stack, put Harness²’s evolution loop strictly at the <strong>top offline layer</strong>, gated by PVQ-Stack below. Read from bottom to top:
+      </p>
+
+      <div class="stack-frame" role="region" aria-label="4-Layer Super-Stack combining Antigravity, QuadGate, PVQ-Stack, 4 Pillars, and Harness2 pattern">
+        <div class="stack-layers">
+          <div class="layer-box layer-top">
+            <div class="layer-head">
+              <span class="badge badge-future">Layer 3 · Offline Evolution (Borrowed From Harness²)</span>
+              <span class="layer-title">Weekend / Hard-Domain Pit Crew</span>
+            </div>
+            <p class="layer-desc">
+              Only when facing a hard new domain: run an <code>INV + DOM</code> Swarm tournament → pick best deliverable blindly (allow <code>KEEP_BASE</code>) → verify every new script/hook with <strong>PVQ-Stack</strong> → save 1 honest lesson (no <code>confounded</code> guesses) into Antigravity skills.
+            </p>
+          </div>
+
+          <div class="layer-arrow" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            <span>Promotes proven new skills &amp; scripts down into fast $0 execution</span>
+          </div>
+
+          <div class="layer-box layer-mid">
+            <div class="layer-head">
+              <span class="badge badge-next">Layer 2 · Next 45–60 Days (The 4 Pillars)</span>
+              <span class="layer-title">Speed &amp; $0 Compilation Engine</span>
+            </div>
+            <p class="layer-desc">
+              <strong>Pillar 3</strong> SQLite map cuts context <code>-99%</code>; <strong>Pillar 4</strong> local <code>&lt;6 ms</code> router replaces paid cloud Jev; <strong>Pillar 1</strong> freezes top repeating workflows into <code>$0</code> Python scripts.
+            </p>
+          </div>
+
+          <div class="layer-arrow" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            <span>Runs on top of live firewall, cache pinning &amp; math locks</span>
+          </div>
+
+          <div class="layer-box layer-base">
+            <div class="layer-head">
+              <span class="badge badge-ready">Layer 1 · Live Today (QuadGate + PVQ-Stack)</span>
+              <span class="layer-title">Guardrails, Routing &amp; Unbribable Math Judge</span>
+            </div>
+            <p class="layer-desc">
+              Cuts live AI spend <code>~79%</code>, blocks attacks (<code>0/286</code> leaks), skips harmless edits in <code>&lt;3 ms</code>, and proves critical code in <code>&lt;20 ms</code> under <code>.formal/invariants.lock</code>.
+            </p>
+          </div>
+
+          <div class="layer-arrow" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            <span>All plugins &amp; skills live inside your main harness</span>
+          </div>
+
+          <div class="layer-box layer-neutral">
+            <div class="layer-head">
+              <span class="badge badge-ready">Base · Your Workspace</span>
+              <span class="layer-title">Antigravity (The Car)</span>
+            </div>
+            <p class="layer-desc">
+              Holds your <code>AGENTS.md</code> rules, <code>skills/</code>, <code>Swarm</code>, <code>tool-forge</code>, and MCP tools—everything Harness² calls “editable components” is already right here.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout callout-warm" style="margin-top: 24px;">
+        <p class="callout-title">3 Safety Rules Before Mixing Them</p>
+        <ul class="plain-list" style="margin-top: 6px;">
+          <li><strong>1. Never run <code>4k</code> evolution live on every chat:</strong> Keep it strictly offline for tough new domains so you don’t multiply your daily API bill by <code>4×–12×</code>.</li>
+          <li><strong>2. Never let an evolution loop edit <code>.formal/invariants.lock</code>:</strong> Let Harness²-style editors tune skills, prompts, and scripts—but keep PVQ-Stack’s math locks strictly read-only to the optimizer.</li>
+          <li><strong>3. Always cap spend &amp; network access:</strong> Unlike raw <code>google-research/harness2</code>, keep QuadGate’s Gate-2 firewall and budget guardrails turned on so probes cannot leak secrets or burn unlimited tokens.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span><a href="index.html">← Back to Main Stack Guide (<code>index.html</code>)</a></span>
+      <span>Sources: <code>google-research/harness2</code> + <code>selfAware/mess/</code> · Works offline via <code>file://</code></span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      /* Interactive Harness2 Mode Explorer */
+      var modes = {
+        k1: {
+          rollouts: '4 runs',
+          stages: '3 edits',
+          cost: '~4×–7×',
+          shape: '1 step',
+          desc: '<strong>Single Step (<code>--k 1</code>):</strong> Runs 1 base rollout, proposes 1 workflow edit (<code>INV</code>) and 1 domain edit (<code>DOM</code>), probes both, and merges them into 1 composed harness. Cheapest way to test if adaptation helps.'
+        },
+        parallel: {
+          rollouts: '12 runs',
+          stages: '9 edits',
+          cost: '~12×–20×',
+          shape: 'Wider (3×3)',
+          desc: '<strong>Parallel Mode (<code>--k 3 --mode parallel</code>):</strong> Runs 3 base rollouts, explores 3 independent workflow + 3 domain ideas at the same time, probes all 6, and produces 3 independent final compositions to pick from blindly.'
+        },
+        sequential: {
+          rollouts: '12 runs',
+          stages: '9 edits',
+          cost: '~12×–20×',
+          shape: 'Deeper (3 rounds)',
+          desc: '<strong>Sequential Mode (<code>--k 3 --mode sequential</code>):</strong> Runs 3 chained rounds back-to-back. Round 2 starts from Round 1’s winning harness and accumulated evidence, refining deeper step by step.'
+        }
+      };
+
+      var modeBtns = document.querySelectorAll('.mode-btn');
+      var mRollouts = document.getElementById('m-rollouts');
+      var mStages = document.getElementById('m-stages');
+      var mCost = document.getElementById('m-cost');
+      var mShape = document.getElementById('m-shape');
+      var mDesc = document.getElementById('m-desc');
+
+      for (var i = 0; i < modeBtns.length; i++) {
+        modeBtns[i].addEventListener('click', function () {
+          var key = this.getAttribute('data-mode') || 'k1';
+          var data = modes[key] || modes.k1;
+          for (var j = 0; j < modeBtns.length; j++) {
+            modeBtns[j].setAttribute('aria-pressed', modeBtns[j] === this ? 'true' : 'false');
+          }
+          if (mRollouts) mRollouts.textContent = data.rollouts;
+          if (mStages) mStages.textContent = data.stages;
+          if (mCost) mCost.textContent = data.cost;
+          if (mShape) mShape.textContent = data.shape;
+          if (mDesc) mDesc.innerHTML = data.desc;
+        });
+      }
+
+      /* Filterable Comparison Table */
+      var cmpBtns = document.querySelectorAll('.cmp-btn');
+      var rows = document.querySelectorAll('#cmp-body tr');
+      var cmpCount = document.getElementById('cmp-count');
+      var totalRows = rows.length;
+
+      for (var a = 0; a < cmpBtns.length; a++) {
+        cmpBtns[a].addEventListener('click', function () {
+          var group = this.getAttribute('data-group') || 'all';
+          var visible = 0;
+          for (var b = 0; b < cmpBtns.length; b++) {
+            cmpBtns[b].setAttribute('aria-pressed', cmpBtns[b] === this ? 'true' : 'false');
+          }
+          for (var r = 0; r < rows.length; r++) {
+            var tags = (rows[r].getAttribute('data-tags') || '').split(/\s+/);
+            var show = group === 'all' || tags.indexOf(group) !== -1;
+            if (show) {
+              rows[r].removeAttribute('hidden');
+              visible++;
+            } else {
+              rows[r].setAttribute('hidden', '');
+            }
+          }
+          if (cmpCount) {
+            cmpCount.textContent = 'Showing ' + visible + ' of ' + totalRows + ' systems';
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

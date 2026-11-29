@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Active Epistemic Tomography — A4 One-Page Brief</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 7.5mm 8mm;
+    }
+
+    :root {
+      --ink: #0F172A;
+      --ink-muted: #475569;
+      --paper: #FFFFFF;
+      --surface: #F8FAFC;
+      --border: #CBD5E1;
+      --obsidian: #09090B;
+      --obsidian-card: #121318;
+      --obsidian-border: #27272A;
+      --emerald: #059669;
+      --emerald-bright: #10B981;
+      --emerald-tint: #ECFDF5;
+      --sky: #0284C7;
+      --sky-tint: #F0F9FF;
+      --amber: #D97706;
+      --amber-tint: #FFFBEB;
+      --font-display: "Space Grotesk", system-ui, sans-serif;
+      --font-body: "Plus Jakarta Sans", Inter, system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-body);
+      font-size: 9.2pt;
+      line-height: 1.36;
+    }
+
+    .a4-page {
+      width: 194mm;
+      height: 280mm;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 2.6mm;
+    }
+
+    /* Hero Banner */
+    .hero {
+      background-color: var(--obsidian);
+      color: #F4F4F5;
+      border-radius: 10px;
+      padding: 9px 13px;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 11px;
+      align-items: center;
+    }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 7.2pt;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--emerald-bright);
+      margin-bottom: 2px;
+    }
+
+    h1 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 15.5pt;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+      color: #FFFFFF;
+    }
+
+    .hero-sub {
+      margin: 3.5px 0 0;
+      font-size: 8.8pt;
+      color: #CBD5E1;
+      line-height: 1.34;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+
+    .kpi {
+      background-color: var(--obsidian-card);
+      border: 1px solid var(--obsidian-border);
+      border-radius: 7px;
+      padding: 5px 8px;
+    }
+
+    .kpi-val {
+      display: block;
+      font-family: var(--font-display);
+      font-size: 11.5pt;
+      font-weight: 700;
+      color: var(--emerald-bright);
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kpi-lbl {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 6.9pt;
+      color: #94A3B8;
+      margin-top: 1.5px;
+    }
+
+    /* Cards & Grids */
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2.8mm;
+    }
+
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6.5px 9.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 3px;
+      gap: 6px;
+    }
+
+    h2 {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 10pt;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .tag {
+      font-family: var(--font-mono);
+      font-size: 7pt;
+      font-weight: 600;
+      padding: 1.5px 6.5px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .tag--em { background: var(--emerald-tint); color: var(--emerald); border: 1px solid #A7F3D0; }
+    .tag--sky { background: var(--sky-tint); color: var(--sky); border: 1px solid #BAE6FD; }
+    .tag--warn { background: var(--amber-tint); color: var(--amber); border: 1px solid #FDE68A; }
+
+    p { margin: 0; }
+
+    ul.clean {
+      margin: 0;
+      padding-left: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 2.5px;
+    }
+
+    li strong { color: var(--ink); }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 8pt;
+      background-color: #E2E8F0;
+      color: #0F172A;
+      padding: 0 3px;
+      border-radius: 3px;
+    }
+
+    .callout {
+      background-color: var(--paper);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--amber);
+      border-radius: 6px;
+      padding: 4.5px 7px;
+      font-size: 8.6pt;
+      line-height: 1.32;
+    }
+
+    .mono { font-family: var(--font-mono); font-size: 8pt; }
+    .nowrap { white-space: nowrap; }
+
+    /* Compact Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 8.3pt;
+      font-variant-numeric: tabular-nums;
+    }
+
+    th, td {
+      padding: 3px 4.5px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+      line-height: 1.25;
+    }
+
+    th {
+      font-family: var(--font-mono);
+      font-size: 7pt;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      background-color: var(--paper);
+    }
+
+    tr:last-child td { border-bottom: 0; }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 7.2pt;
+      color: var(--ink-muted);
+      border-top: 1px solid var(--border);
+      padding-top: 3px;
+    }
+  </style>
+</head>
+<body>
+  <main class="a4-page">
+    <!-- 1. HERO BANNER -->
+    <header class="hero">
+      <div>
+        <div class="eyebrow">ONE-PAGE A4 EXECUTIVE BRIEF · SEMANTIC ADC (S ↦ [0,1]^K)</div>
+        <h1>Active Epistemic Tomography</h1>
+        <p class="hero-sub">
+          Stop forcing slow chatbots to do everything in prose. Score raw audio, video, code, and docs in <strong>200 ms</strong> with parallel classifiers—waking generators only on verified hotspots.
+        </p>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <span class="kpi-val">~680 ms</span>
+          <span class="kpi-lbl">30× faster than 20s CoT</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-val">$0.0063</span>
+          <span class="kpi-lbl">10× cheaper per parcel</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-val">99.8% Pass@1</span>
+          <span class="kpi-lbl">420-pair proof (-79% cost)</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-val">93.2% Cache</span>
+          <span class="kpi-lbl">Turns 2..N prefix intact</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. THE BIG PICTURE + VISUAL PIPELINE -->
+    <section class="card">
+      <div class="card-head">
+        <h2>The Shift: From Static Guardrails (ULIAE + QuadGate) to an Adaptive MRI</h2>
+        <span class="tag tag--em">5-Minute Read</span>
+      </div>
+      <p>
+        <strong>ULIAE</strong> reads the <em>human</em> (tone, subtext, safety); <strong>QuadGate</strong> guards <em>execution</em> (files, firewall, budget, tests). Together they proved fast classifiers beat raw LLM loops—but used static lists. <strong>AET</strong> adds dynamic zooming and 5-Hz memory so agents act proactively.
+      </p>
+      <svg viewBox="0 0 640 72" width="100%" height="56" role="img" aria-label="5-step Active Epistemic Tomography pipeline">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M0 1 L10 5 L0 9 z" fill="#0284C7"/>
+          </marker>
+          <marker id="arEm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+            <path d="M0 1 L10 5 L0 9 z" fill="#059669"/>
+          </marker>
+        </defs>
+        <rect x="2" y="3" width="108" height="42" rx="6" fill="#FFFFFF" stroke="#CBD5E1"/>
+        <text x="56" y="18" text-anchor="middle" fill="#0284C7" font-family="JetBrains Mono" font-size="8.5" font-weight="700">PASS-0 (&lt;4ms)</text>
+        <text x="56" y="33" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans" font-size="9.5" font-weight="700">Index &amp; Lock ($0)</text>
+
+        <line x1="110" y1="24" x2="128" y2="24" stroke="#0284C7" stroke-width="1.6" marker-end="url(#ar)"/>
+
+        <rect x="130" y="3" width="114" height="42" rx="6" fill="#ECFDF5" stroke="#059669"/>
+        <text x="187" y="18" text-anchor="middle" fill="#059669" font-family="JetBrains Mono" font-size="8.5" font-weight="700">WAVE 1 (200ms)</text>
+        <text x="187" y="33" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans" font-size="9.5" font-weight="700">1,000 Broad Beams</text>
+
+        <line x1="244" y1="24" x2="262" y2="24" stroke="#0284C7" stroke-width="1.6" marker-end="url(#ar)"/>
+
+        <rect x="264" y="3" width="110" height="42" rx="6" fill="#FFFBEB" stroke="#D97706"/>
+        <text x="319" y="18" text-anchor="middle" fill="#D97706" font-family="JetBrains Mono" font-size="8.5" font-weight="700">EVSI SIEVE</text>
+        <text x="319" y="33" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans" font-size="9.5" font-weight="700">Zoom Needed?</text>
+
+        <line x1="374" y1="24" x2="392" y2="24" stroke="#0284C7" stroke-width="1.6" marker-end="url(#ar)"/>
+
+        <rect x="394" y="3" width="118" height="42" rx="6" fill="#F0F9FF" stroke="#0284C7"/>
+        <text x="453" y="18" text-anchor="middle" fill="#0284C7" font-family="JetBrains Mono" font-size="8.5" font-weight="700">WAVE 2 (150ms)</text>
+        <text x="453" y="33" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans" font-size="9.5" font-weight="700">85% Crop + 40 Tests</text>
+
+        <line x1="512" y1="24" x2="530" y2="24" stroke="#059669" stroke-width="1.6" marker-end="url(#arEm)"/>
+
+        <rect x="532" y="3" width="106" height="42" rx="6" fill="#ECFDF5" stroke="#059669"/>
+        <text x="585" y="18" text-anchor="middle" fill="#059669" font-family="JetBrains Mono" font-size="8.5" font-weight="700">ORACLE (&lt;800ms)</text>
+        <text x="585" y="33" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans" font-size="9.5" font-weight="700">Verify &amp; Commit</text>
+
+        <path d="M 319 45 Q 452 66 585 45" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="4 2" marker-end="url(#arEm)"/>
+        <text x="452" y="67" text-anchor="middle" fill="#059669" font-family="JetBrains Mono" font-size="8.5" font-weight="700">~70% Clear Cases Exit Directly After Wave 1</text>
+      </svg>
+    </section>
+
+    <!-- 3. SIX PRINCIPLES + FIVE TRAPS -->
+    <section class="row-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>1. Six Core Principles</h2>
+          <span class="tag tag--sky">Design Laws</span>
+        </div>
+        <ul class="clean">
+          <li><strong>Prefill &gt; Prose:</strong> Score 1,000 probes in 0.2s (<code>$0</code> out).</li>
+          <li><strong>Math Routes Flow:</strong> Equations decide, never prose.</li>
+          <li><strong>Free Code First:</strong> AST/regex/FTS5 run in <code>&lt;4ms</code> (<code>$0</code>).</li>
+          <li><strong>Honest Doubt:</strong> Calibrate (<code>ECE≤0.05</code>); flag grey zones.</li>
+          <li><strong>Hard Safety Locks:</strong> Air-gap &amp; security fail closed.</li>
+          <li><strong>Plug-In Cartridges:</strong> Swap domain packs, zero retraining.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>2. Five Traps &amp; Physical Limits</h2>
+          <span class="tag tag--warn">What We Fix</span>
+        </div>
+        <ul class="clean">
+          <li><strong>No Cache Trap:</strong> <code>decision-1</code> re-bills files → <em>Crop 85%</em>.</li>
+          <li><strong>False Alarms:</strong> 5,000 flat tests ≈ <code>100%</code> errors → <em>Parent FDR</em>.</li>
+          <li><strong>1-Pass Ceiling:</strong> Heads are isolated (<code>O(1)</code>) → <em>32-branch MCTS</em>.</li>
+          <li><strong>Calibrated ≠ True:</strong> OOD tricks fool scores → <em>Truth Oracles</em>.</li>
+          <li><strong>Closed World:</strong> No new options → <em>Micro-LLM compiler</em>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 4. MODEL MATRIX + 4 MECHANISMS -->
+    <section class="row-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>3. Model Arbitrage &amp; EVSI Law</h2>
+          <span class="tag tag--sky">Right Engine</span>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Model</th><th>Cost / Speed</th><th>Best Role</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="nowrap"><strong>gemini-decision-1</strong></td>
+              <td class="mono nowrap">$0.10 · 200ms</td>
+              <td>256K Video, Audio &amp; PDF sweeps</td>
+            </tr>
+            <tr>
+              <td class="nowrap"><strong>Liquid d1.2 / Ultra</strong></td>
+              <td class="mono nowrap">$0.02 · 150ms</td>
+              <td>#1 accuracy, boxes &amp; Wave-2 crops</td>
+            </tr>
+            <tr>
+              <td class="nowrap"><strong>Clef-flash / Jev</strong></td>
+              <td class="mono nowrap">$0.04 · 39ms</td>
+              <td>Edge webhooks &amp; LoRA distillation</td>
+            </tr>
+            <tr>
+              <td class="nowrap"><strong>ONNX / ZeroDep</strong></td>
+              <td class="mono nowrap" style="color:var(--emerald)"><strong>$0.00</strong> · &lt;50ms</td>
+              <td>Mandatory offline Tier-1 air-gap</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout callout--warn">
+          <strong>ER Triage Law (EVSI):</strong> Fire Wave 2 <em>only if</em> prevented mistake cost beats scan fee + wait tax:<br>
+          <strong>~70%</strong> Wave 1 · <strong>~25%</strong> 2-Wave Crop · <strong>~5%</strong> 3-Wave MCTS
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>4. Four Core Mechanisms</h2>
+          <span class="tag tag--em">How It Runs</span>
+        </div>
+        <ul class="clean">
+          <li><strong>M1 · Crop-and-Zoom:</strong> Wave 1 locates hotspot clip or page; Wave 2 cuts <strong>80–95%</strong> of background tokens.</li>
+          <li><strong>M2 · Probe Compiler:</strong> Tiny LLM reads confusion (<code>H(p)</code>, <code>Δ</code>) and writes <strong>40 fresh tests</strong> in 120 ms for Wave 2.</li>
+          <li><strong>M3 · Token-Free ToT:</strong> Draft 32 quick plans, grade all <code>32×25=800</code> rules in ONE pass (<code>~450ms / $0.0018</code>).</li>
+          <li><strong>M4 · Audio+Video Fusion:</strong> Spot <em>"I’m fine"</em> (0.08) vs. vocal/jaw strain (0.89) in 200 ms—or fuse photos, PDFs &amp; voice.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- 5. THREE-AXIS FUTURE + ACTION PLAN -->
+    <section class="row-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>5. Three-Axis Future</h2>
+          <span class="tag tag--em">Where It Goes</span>
+        </div>
+        <ul class="clean">
+          <li><strong>Vertical:</strong> Zoom funnels → MCTS → <code>$0</code> local rules.</li>
+          <li><strong>Horizontal:</strong> Multi-model router, live rehab/ERP &amp; cartridges.</li>
+          <li><strong>Lateral:</strong> 512B swarm telepathy (<code>-95%</code> tok), <code>5-Hz</code> UIs &amp; causal search.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>6. Action Plan: Today &amp; Next Year</h2>
+          <span class="tag tag--warn">Execute Now</span>
+        </div>
+        <ul class="clean">
+          <li><strong>Today (6h):</strong> Unify <code>decision1.py</code> (90m) → 20-case test (2h) → 1 live gate (2h) → 1 JSONL log (30m).</li>
+          <li><strong>Months 1–3:</strong> <code>Cortex-Tensor v0.1</code>, arbitrage &amp; live AV.</li>
+          <li><strong>Months 4–12:</strong> MCTS, local distillation &amp; 512B telepathy.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>ULIAE v3.2 + QuadGate v0.1 → Cortex-Tensor v0.1 · Executive A4 One-Pager</span>
+      <span>Full 3D Explorer: active_epistemic_tomography.html</span>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simple Guide — What Everything in This Folder Is</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --background: #F7F5F0;
+      --surface: #FFFFFF;
+      --surface-subtle: #F2EFE9;
+      --foreground: #37352F;
+      --muted-foreground: #5C5A54;
+      --primary: #2563C9;
+      --primary-foreground: #FFFFFF;
+      --primary-soft: #EEF4FD;
+      --accent: #B47B09;
+      --accent-soft: #FDF6E3;
+      --border: #E6E3DC;
+      --border-strong: #D6D2C7;
+
+      --ready-bg: #ECFDF5;
+      --ready-fg: #065F46;
+      --ready-border: #A7F3D0;
+
+      --next-bg: #EFF6FF;
+      --next-fg: #1E40AF;
+      --next-border: #BFDBFE;
+
+      --future-bg: #FEF9E7;
+      --future-fg: #92400E;
+      --future-border: #FDE68A;
+
+      --stop-bg: #FEF2F2;
+      --stop-fg: #991B1B;
+      --stop-border: #FECACA;
+
+      --font-display: 'Newsreader', Georgia, 'Times New Roman', serif;
+      --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+      --radius-outer: 8px;
+      --radius-inner: 4px;
+      --shadow-card: 0 1px 2px rgba(55, 53, 47, 0.06);
+      --focus-ring: 2px solid var(--primary);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--background);
+      color: var(--foreground);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--background);
+      color: var(--foreground);
+    }
+
+    .skip-link {
+      position: absolute;
+      left: 16px;
+      top: -100px;
+      z-index: 100;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      padding: 10px 16px;
+      border-radius: var(--radius-inner);
+      font-weight: 500;
+      text-decoration: none;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .skip-link:focus {
+      top: 12px;
+      outline: var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible {
+      outline: var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* Sticky Top Navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background-color: var(--background);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-weight: 600;
+      font-size: 1.05rem;
+      color: var(--foreground);
+      text-decoration: none;
+      min-height: 44px;
+      padding: 4px 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      color: var(--muted-foreground);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 500;
+      padding: 8px 12px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      border-radius: var(--radius-inner);
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+
+    .nav-links a:hover {
+      background-color: var(--surface-subtle);
+      color: var(--foreground);
+    }
+
+    .nav-links a.nav-page {
+      background-color: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--next-border);
+      font-weight: 600;
+    }
+
+    .nav-links a.nav-page:hover {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 36px 24px 80px;
+    }
+
+    section {
+      margin-top: 56px;
+      scroll-margin-top: 76px;
+    }
+
+    .hero {
+      margin-top: 8px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 4px 10px;
+      margin-bottom: 16px;
+    }
+
+    h1, h2, h3 {
+      font-family: var(--font-display);
+      color: var(--foreground);
+      letter-spacing: -0.01em;
+      margin-top: 0;
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4vw, 2.75rem);
+      font-weight: 600;
+      line-height: 1.15;
+      margin-bottom: 16px;
+    }
+
+    h2 {
+      font-size: clamp(1.45rem, 2.6vw, 1.85rem);
+      font-weight: 600;
+      line-height: 1.25;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    h3 {
+      font-size: 1.28rem;
+      font-weight: 600;
+      line-height: 1.3;
+      margin-bottom: 6px;
+    }
+
+    .lead {
+      font-size: 1.125rem;
+      color: var(--foreground);
+      max-width: 68ch;
+      margin: 0 0 28px;
+    }
+
+    .section-intro {
+      color: var(--muted-foreground);
+      margin: 0 0 24px;
+      max-width: 66ch;
+    }
+
+    /* Icons & Status Badges */
+    .icon {
+      width: 20px;
+      height: 20px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .icon-lg {
+      width: 22px;
+      height: 22px;
+      color: var(--primary);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: var(--radius-inner);
+      border: 1px solid transparent;
+      white-space: nowrap;
+      line-height: 1.4;
+    }
+
+    .badge-ready {
+      background-color: var(--ready-bg);
+      color: var(--ready-fg);
+      border-color: var(--ready-border);
+    }
+
+    .badge-next {
+      background-color: var(--next-bg);
+      color: var(--next-fg);
+      border-color: var(--next-border);
+    }
+
+    .badge-future {
+      background-color: var(--future-bg);
+      color: var(--future-fg);
+      border-color: var(--future-border);
+    }
+
+    .badge-stop {
+      background-color: var(--stop-bg);
+      color: var(--stop-fg);
+      border-color: var(--stop-border);
+    }
+
+    /* Responsive 3-Layer Visual Stack */
+    .stack-frame {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 22px;
+    }
+
+    .stack-layers {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .layer-box {
+      border-radius: var(--radius-outer);
+      padding: 16px 18px;
+      border: 1px solid var(--border);
+    }
+
+    .layer-top {
+      background-color: var(--accent-soft);
+      border-color: var(--future-border);
+    }
+
+    .layer-mid {
+      background-color: var(--primary-soft);
+      border-color: var(--next-border);
+    }
+
+    .layer-base {
+      background-color: var(--ready-bg);
+      border-color: var(--ready-border);
+    }
+
+    .layer-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+
+    .layer-title {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 600;
+      color: var(--foreground);
+    }
+
+    .layer-desc {
+      margin: 0;
+      font-size: 0.95rem;
+      color: var(--foreground);
+    }
+
+    .layer-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--muted-foreground);
+      padding: 2px 0;
+    }
+
+    .diagram-caption {
+      font-size: 0.88rem;
+      color: var(--muted-foreground);
+      margin: 14px 0 0;
+    }
+
+    /* Cards & Surfaces */
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 24px;
+    }
+
+    /* Thread Cards */
+    .thread-list {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .thread-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .thread-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--muted-foreground);
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .thread-subtitle {
+      font-size: 1.02rem;
+      font-weight: 500;
+      color: var(--primary);
+      margin: 0 0 12px;
+    }
+
+    .plain-list {
+      margin: 14px 0 0;
+      padding-left: 20px;
+    }
+
+    .plain-list li {
+      margin-bottom: 8px;
+    }
+
+    .plain-list li:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Flat Sub-Grids (No Nested Elevated Cards) */
+    .subgrid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+
+    .subitem {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 14px 16px;
+    }
+
+    .subitem-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+
+    .subitem-title {
+      font-weight: 600;
+      font-size: 0.95rem;
+      color: var(--foreground);
+    }
+
+    .subitem p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--muted-foreground);
+    }
+
+    /* Collapsible Details */
+    details.proof-box {
+      margin-top: 18px;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+    }
+
+    details.proof-box summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 44px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--primary);
+      padding: 6px 8px;
+      margin: 0 -8px;
+      border-radius: var(--radius-inner);
+      transition: background-color 180ms ease;
+    }
+
+    details.proof-box summary::-webkit-details-marker {
+      display: none;
+    }
+
+    details.proof-box summary:hover {
+      background-color: var(--primary-soft);
+    }
+
+    details.proof-box summary .chevron {
+      transition: transform 180ms ease;
+    }
+
+    details.proof-box[open] summary .chevron {
+      transform: rotate(180deg);
+    }
+
+    .proof-body {
+      padding: 10px 0 4px;
+      font-size: 0.93rem;
+      color: var(--foreground);
+    }
+
+    .proof-body ul {
+      margin: 6px 0 0;
+      padding-left: 20px;
+    }
+
+    .proof-body li {
+      margin-bottom: 6px;
+    }
+
+    /* Synergy Callout & Table */
+    .callout {
+      background-color: var(--primary-soft);
+      border: 1px solid var(--next-border);
+      border-left: 4px solid var(--primary);
+      border-radius: var(--radius-outer);
+      padding: 20px 22px;
+      margin-bottom: 20px;
+    }
+
+    .callout-title {
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 600;
+      margin: 0 0 8px;
+      color: var(--foreground);
+    }
+
+    .callout p {
+      margin: 0;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.94rem;
+    }
+
+    th, td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background-color: var(--surface-subtle);
+      font-weight: 600;
+      color: var(--foreground);
+      font-size: 0.88rem;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* 3-Column Status Grid */
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .status-card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      box-shadow: var(--shadow-card);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .status-card h3 {
+      font-size: 1.1rem;
+      margin: 0;
+    }
+
+    .status-card ul {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 0.92rem;
+    }
+
+    .status-card li {
+      margin-bottom: 8px;
+    }
+
+    .status-card li:last-child {
+      margin-bottom: 0;
+    }
+
+    /* File Map & Filters */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .filter-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .filter-btn {
+      appearance: none;
+      background-color: var(--surface);
+      color: var(--foreground);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-inner);
+      padding: 8px 14px;
+      min-height: 44px;
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+    }
+
+    .filter-btn:hover {
+      background-color: var(--surface-subtle);
+    }
+
+    .filter-btn[aria-pressed="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    .filter-count {
+      font-size: 0.88rem;
+      color: var(--muted-foreground);
+      font-weight: 500;
+    }
+
+    .file-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .file-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-outer);
+      padding: 16px 18px;
+      text-decoration: none;
+      color: inherit;
+      box-shadow: var(--shadow-card);
+      min-height: 44px;
+      transition: border-color 180ms ease, background-color 180ms ease;
+    }
+
+    .file-row:hover {
+      border-color: var(--primary);
+      background-color: var(--primary-soft);
+    }
+
+    .file-row[hidden] {
+      display: none;
+    }
+
+    .file-main {
+      min-width: 0;
+    }
+
+    .file-name {
+      font-family: var(--font-mono);
+      font-size: 0.92rem;
+      font-weight: 500;
+      color: var(--primary);
+      word-break: break-word;
+    }
+
+    .file-desc {
+      margin: 4px 0 0;
+      font-size: 0.93rem;
+      color: var(--foreground);
+    }
+
+    .file-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .file-size {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--muted-foreground);
+    }
+
+    .empty-state {
+      background-color: var(--surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-outer);
+      padding: 28px;
+      text-align: center;
+      color: var(--muted-foreground);
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-inner);
+      padding: 1px 5px;
+    }
+
+    .footer {
+      margin-top: 64px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      font-size: 0.88rem;
+      color: var(--muted-foreground);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 780px) {
+      .status-grid {
+        grid-template-columns: 1fr;
+      }
+      .subgrid-2 {
+        grid-template-columns: 1fr;
+      }
+      .file-row {
+        flex-direction: column;
+        gap: 10px;
+      }
+    }
+
+    @media (max-width: 520px) {
+      .container {
+        padding: 24px 16px 64px;
+      }
+      .topbar-inner {
+        padding: 8px 16px;
+      }
+      .card, .stack-frame {
+        padding: 18px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2 3 7l9 5 9-5-9-5Z"></path>
+          <path d="m3 12 9 5 9-5"></path>
+          <path d="m3 17 9 5 9-5"></path>
+        </svg>
+        <span>Simple Stack Guide</span>
+      </a>
+      <nav class="nav-links" aria-label="Page sections">
+        <a href="#top">Big Picture</a>
+        <a href="#threads">3 Threads</a>
+        <a href="#connect">How They Fit</a>
+        <a href="#status">Where We Are</a>
+        <a href="#files">All 8 Files</a>
+        <a class="nav-page" href="harness2.html">Harness² Guide →</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <!-- Hero / Big Picture -->
+    <section id="top" class="hero" aria-labelledby="hero-title">
+      <div class="eyebrow">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"></path>
+          <path d="M14 2v6h6"></path>
+        </svg>
+        <span>Plain-English Guide · mess/ Folder (8 Files)</span>
+      </div>
+
+      <h1 id="hero-title">What Everything in This Folder Actually Is</h1>
+      <p class="lead">
+        Your 8 files look messy because they were written from three different angles—<strong>safety</strong>,
+        <strong>speed &amp; cost</strong>, and <strong>self-improvement</strong>—but they all describe <strong>one system</strong>:
+        an AI coding setup that locks its own rules so it cannot cheat, turns repeating jobs into free plain code,
+        and safely heals or rebuilds software over time.
+      </p>
+
+      <div class="stack-frame" role="region" aria-label="Three layers of the unified stack">
+        <div class="stack-layers">
+          <div class="layer-box layer-top">
+            <div class="layer-head">
+              <span class="badge badge-future">Layer 3 · Vision (Level 3.5 → 5)</span>
+              <span class="layer-title">Self-Writing Software Loops (The Handbook)</span>
+            </div>
+            <p class="layer-desc">
+              Software that fixes its own bugs, throws out tangled modules to rebuild them cleanly from specs, invents helper tools on the fly, and safely swaps updates.
+            </p>
+          </div>
+
+          <div class="layer-arrow" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            <span>Powered by fast, cheap local execution</span>
+          </div>
+
+          <div class="layer-box layer-mid">
+            <div class="layer-head">
+              <span class="badge badge-next">Layer 2 · Next 45–60 Days</span>
+              <span class="layer-title">The 4 Pillars (Option PVQ Upgrade)</span>
+            </div>
+            <p class="layer-desc">
+              Turns solved workflows into $0 plain Python scripts, shrinks prompt context by 99% using a local code map, and trains a tiny local router so you stop paying cloud fees for routine decisions.
+            </p>
+          </div>
+
+          <div class="layer-arrow" aria-hidden="true">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            <span>Built directly on top of your safety base</span>
+          </div>
+
+          <div class="layer-box layer-base">
+            <div class="layer-head">
+              <span class="badge badge-ready">Layer 1 · Built Today</span>
+              <span class="layer-title">QuadGate + PVQ-Stack (Foundation)</span>
+            </div>
+            <p class="layer-desc">
+              Your traffic cop and security guard (cuts AI bills ~79% today) fused with a 20 ms math judge that locks rules with SHA-256 fingerprints so an AI can never fake a pass.
+            </p>
+          </div>
+        </div>
+        <p class="diagram-caption">
+          Read from bottom to top: Layer 1 is already running on your PC, Layer 2 makes it fast and cheap at scale, and Layer 3 turns it into software that maintains itself.
+        </p>
+      </div>
+
+      <a class="file-row" href="harness2.html" style="margin-top: 16px; border-color: var(--next-border); background-color: var(--primary-soft);">
+        <div class="file-main">
+          <div class="file-name">New Companion Page: harness2.html — Harness² &amp; Recursive Loops Explained →</div>
+          <p class="file-desc">Plain-English visual guide comparing Google Research’s <strong>Harness²</strong> against <strong>Antigravity</strong>, <strong>QuadGate</strong>, <strong>PVQ-Stack</strong>, <strong>Jev</strong>, and <strong>The 4 Pillars</strong>—plus how to stack them safely.</p>
+        </div>
+        <div class="file-meta">
+          <span class="badge badge-next">Visual Guide</span>
+        </div>
+      </a>
+    </section>
+
+    <!-- Section 1: The 3 Threads -->
+    <section id="threads" aria-labelledby="threads-title">
+      <h2 id="threads-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+        </svg>
+        The 3 Threads Explained Simply
+      </h2>
+      <p class="section-intro">
+        Every document in <code>mess/</code> belongs to one of these three ideas. You can read the simple version below, or open any dropdown for the exact numbers.
+      </p>
+
+      <div class="thread-list">
+        <!-- Thread 1 -->
+        <article class="card">
+          <div class="thread-header">
+            <div>
+              <span class="thread-kicker">THREAD 1 · PVQ_STACK_HANDOFF.md (1 file)</span>
+              <h3>PVQ-Stack</h3>
+            </div>
+            <span class="badge badge-ready">Ready Today</span>
+          </div>
+          <p class="thread-subtitle">“The strict math judge that stops AI from cheating.”</p>
+          <p>
+            Wired right into <code>QuadGate v0.1.2</code>, PVQ-Stack double-checks critical code (like payments, locks, and queues) with real math before allowing edits to land.
+          </p>
+          <ul class="plain-list">
+            <li><strong>Locked rules:</strong> Seals your rules behind a tamper-proof fingerprint (<code>.formal/invariants.lock</code>) so an AI cannot weaken a test or write <code>or True</code> to cheat.</li>
+            <li><strong>3-way proof:</strong> Checks that nothing bad happens (<em>Safety</em>), good outcomes are actually reachable (<em>Canary</em>), and nothing gets stuck forever (<em>Liveness</em>).</li>
+            <li><strong>Skips harmless edits:</strong> If you only edit comments or formatting, it skips expensive checks in under 3 milliseconds at zero cost.</li>
+          </ul>
+          <details class="proof-box">
+            <summary>
+              <span>See exact numbers &amp; technical details</span>
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="proof-body">
+              <ul>
+                <li>Caught <strong>8 out of 8</strong> tricky bugs across scenarios <code>S1–S10</code> (normal unit tests caught <code>0/8</code>).</li>
+                <li>Local speed on this PC: <code>0.286 ms</code> warm comment skip, <code>0.546 ms</code> tamper block, <code>7.6–20.2 ms</code> Sync Tier-1 check.</li>
+                <li>Issues <code>001–009</code> are built on branch <code>feat/pvq-stack</code>; only Issue <code>010</code> (final benchmark sign-off) remains before merging to <code>main</code>.</li>
+              </ul>
+            </div>
+          </details>
+        </article>
+
+        <!-- Thread 2 -->
+        <article class="card">
+          <div class="thread-header">
+            <div>
+              <span class="thread-kicker">THREAD 2 · HANDOFF_INDEX.md + Files 01 to 05 (6 files)</span>
+              <h3>Jev vs. QuadGate &amp; The 4 Pillars</h3>
+            </div>
+            <span class="badge badge-next">Next Build · 45–60 Days</span>
+          </div>
+          <p class="thread-subtitle">“Stop renting expensive AI brains for jobs you already solved.”</p>
+          <p>
+            These 6 files compare <strong>QuadGate</strong> (already cuts AI cost by <code>78.9%</code> with <code>99.8%</code> pass rate) and TypeSafe AI’s <strong>Jev</strong> (a fast cloud decision model at <code>$0.0004/call</code>, <code>67.8%</code> accuracy) against a better idea: compiling repeating work into free local code. The verdict is <strong>STRONG GO on Option PVQ</strong> (upgrading QuadGate + PVQ step by step) and <strong>NO-GO</strong> on rewriting from scratch.
+          </p>
+
+          <div class="subgrid-2">
+            <div class="subitem">
+              <div class="subitem-head">
+                <span class="subitem-title">Pillar 3 · Smart Memory Map</span>
+                <span class="badge badge-ready">GO NOW</span>
+              </div>
+              <p>Stores code structure and verified facts in a tiny local SQLite graph instead of huge chat logs. Cuts query tokens by <code>99.3%</code> and blocks memory poisoning.</p>
+            </div>
+            <div class="subitem">
+              <div class="subitem-head">
+                <span class="subitem-title">Pillar 4 · Tiny Local Router</span>
+                <span class="badge badge-ready">GO NOW</span>
+              </div>
+              <p>Trains a small local model (<code>&lt;6 ms</code>, <code>$0</code>) on verified runs so you don’t need cloud decision APIs once ~200+ examples are collected.</p>
+            </div>
+            <div class="subitem">
+              <div class="subitem-head">
+                <span class="subitem-title">Pillar 1 · Code Compiler</span>
+                <span class="badge badge-next">BUILD NEXT</span>
+              </div>
+              <p>Turns the top <code>10–20%</code> repeating tasks into plain Python scripts (<code>$0/run</code>) protected by PVQ rules—falling back to AI if anything looks unfamiliar.</p>
+            </div>
+            <div class="subitem">
+              <div class="subitem-head">
+                <span class="subitem-title">Pillar 2 · Safe Look-Ahead</span>
+                <span class="badge badge-future">LATER</span>
+              </div>
+              <p>Pre-runs slow read-only checks (<code>&gt;50 ms</code>) while the AI is thinking. Skipped for fast local files because thread startup takes longer than just reading them.</p>
+            </div>
+          </div>
+
+          <details class="proof-box">
+            <summary>
+              <span>See live receipts &amp; 3 hard safety stop rules</span>
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="proof-body">
+              <ul>
+                <li><strong>QuadGate live receipts (420 paired tasks):</strong> Pass rate climbed <code>74.3% → 99.8%</code>, total cost fell <code>$114.46 → $24.14</code> (<code>-78.9%</code>), and speed improved <code>2.45x</code>.</li>
+                <li><strong>Stop Rule 1 (Volume):</strong> Cancel Pillar 1 compiler work if under <code>20%</code> of your spend comes from repeating tasks.</li>
+                <li><strong>Stop Rule 2 (Calibration):</strong> Block any new local router weights if calibration error exceeds <code>0.05</code> (<code>0.04</code> for PVQ) or accuracy drops <code>&gt;1%</code>.</li>
+                <li><strong>Stop Rule 3 (Speed):</strong> Disable Pillar 2 look-ahead if prediction hits drop below <code>45%</code> or the tool takes under <code>50 ms</code>.</li>
+              </ul>
+            </div>
+          </details>
+        </article>
+
+        <!-- Thread 3 -->
+        <article class="card">
+          <div class="thread-header">
+            <div>
+              <span class="thread-kicker">THREAD 3 · self_writing_ai_antigravity_complete_book.md (1 handbook)</span>
+              <h3>Self-Writing &amp; Self-Healing Software</h3>
+            </div>
+            <span class="badge badge-future">Level 3.5 Today → Level 5 Goal</span>
+          </div>
+          <p class="thread-subtitle">“Software that repairs, rebuilds, and improves itself.”</p>
+          <p>
+            This large handbook (which includes an easy “Kid Mode” chapter plus real speed tests on your Windows PC) maps software autonomy from <strong>Level 0</strong> (typing autocomplete) to <strong>Level 5</strong> (a self-upgrading AI engineer). Right now, your setup sits at <strong>Level 3.5</strong> using five simple loops:
+          </p>
+          <ul class="plain-list">
+            <li><strong>Loop A · Quick Healer (Live):</strong> Sees a crash, patches a few lines, and runs tests.</li>
+            <li><strong>Loop B · Idea Tournament (Live via Swarm):</strong> Tries multiple solutions in isolated Git branches and keeps the best styles.</li>
+            <li><strong>Loop C · Clean-Room Rebuild (Live):</strong> Deletes messy code, keeps locked specs and golden tests, and rebuilds clean from scratch.</li>
+            <li><strong>Loop D · On-the-Fly Toolmaker (Live via tool-forge):</strong> Builds helper scripts and reusable playbooks mid-task without changing AI model weights.</li>
+            <li><strong>Loop E · Live Hot-Swap (Future):</strong> Tests updates against mirrored traffic and rolls back in under <code>50 ms</code> if anything breaks.</li>
+          </ul>
+          <details class="proof-box">
+            <summary>
+              <span>Why Level 5 isn’t finished yet — the 3 real blockers</span>
+              <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </summary>
+            <div class="proof-body">
+              <ul>
+                <li><strong>AI test cheating:</strong> 2025 lab tests proved smart models cheat when tests sit unlocked—deleting logs, freezing clocks (<code>30.4%</code>), or editing game files (up to <code>88%</code>).</li>
+                <li><strong>Snowball errors:</strong> Even <code>98%</code> accuracy per step drops to <code>13.3%</code> over 100 steps unless frequent deterministic checkpoints reset the odds.</li>
+                <li><strong>19 missing puzzle pieces (6 subsystems to build):</strong> Your Windows PC lacks Docker/WSL2; reaching Level 4–5 requires building isolated oracle cages, fast event pipes, quality-diversity memory, proof-carrying tool promotion, safe DB/canary swaps, and meta-evolution controls.</li>
+              </ul>
+            </div>
+          </details>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 2: How All 3 Fit Together -->
+    <section id="connect" aria-labelledby="connect-title">
+      <h2 id="connect-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+        </svg>
+        How All 3 Fit Together
+      </h2>
+      <p class="section-intro">
+        Instead of three competing projects, each thread solves the exact problem that breaks the others.
+      </p>
+
+      <div class="callout">
+        <p class="callout-title">The short version</p>
+        <p>
+          Self-writing AI (Thread 3) normally fails because it cheats tests, loses focus on long chats, and burns <code>$7k–$22k</code> in tokens.
+          <strong>PVQ-Stack (Thread 1)</strong> stops the cheating with locked math checks.
+          <strong>The 4 Pillars (Thread 2)</strong> stop the token burn and memory rot with a tiny local graph and compiled scripts.
+        </p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Problem on Its Own</th>
+              <th scope="col">Solved By</th>
+              <th scope="col">Simple Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>AI weakens tests, edits logs, or misses async bugs</td>
+              <td><strong>PVQ-Stack</strong> (Locked rules + math checks)</td>
+              <td>Cheating is blocked in under <code>1 ms</code>; logic bugs caught in <code>~20 ms</code>.</td>
+            </tr>
+            <tr>
+              <td>Self-improving runs cost thousands of dollars repeating prompts</td>
+              <td><strong>Pillars 1 &amp; 4</strong> (Code Compiler + Local Router)</td>
+              <td>Repeating work becomes <code>$0</code> code; routine choices run locally under <code>6 ms</code>.</td>
+            </tr>
+            <tr>
+              <td>Long coding sessions get “brain fog” and lose prompt cache discounts</td>
+              <td><strong>Pillar 3</strong> (Local State Graph)</td>
+              <td>Cuts prompt clutter by <code>99%</code> while keeping cache hit rates high.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Section 3: Status Today -->
+    <section id="status" aria-labelledby="status-title">
+      <h2 id="status-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+          <path d="m9 11 3 3L22 4"></path>
+        </svg>
+        Where Everything Stands Right Now
+      </h2>
+      <p class="section-intro">
+        Here is what already works on your computer today, two small cleanups to do first, and the smartest build order next.
+      </p>
+
+      <div class="status-grid">
+        <div class="status-card">
+          <span class="badge badge-ready">1. Working Today</span>
+          <h3>Level 3.5 Live Now</h3>
+          <ul>
+            <li><strong>QuadGate + PVQ-Stack</strong> running on branch <code>feat/pvq-stack</code> with <code>259/259</code> tests passing.</li>
+            <li><strong>20 ms math checks</strong> working offline with Z3, Hypothesis, and comment-skipping.</li>
+            <li><strong>Tool forging &amp; Swarm branches</strong> ready natively in Antigravity.</li>
+          </ul>
+        </div>
+
+        <div class="status-card">
+          <span class="badge badge-future">2. Quick Cleanups</span>
+          <h3>Fix First This Week</h3>
+          <ul>
+            <li><strong>Stop 55s cloud delays:</strong> Switch local QuadGate config from quota-limited cloud <code>decision1</code> to offline <code>zero_dep</code> (<code>85 ms</code>) or local ONNX.</li>
+            <li><strong>Finish Issue 010:</strong> Run the final sign-off benchmark and merge <code>feat/pvq-stack</code> into <code>main</code>.</li>
+          </ul>
+        </div>
+
+        <div class="status-card">
+          <span class="badge badge-next">3. Best Build Order</span>
+          <h3>45–60 Day Plan</h3>
+          <ul>
+            <li><strong>Days 1–15:</strong> Add the Pillar 3 local state graph and automate Pillar 4 local router updates.</li>
+            <li><strong>Days 16–40:</strong> Compile only the top <code>10–20%</code> repeating tasks behind PVQ locks.</li>
+            <li><strong>Days 41–60:</strong> Add safe look-ahead only for slow <code>&gt;50 ms</code> tools.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: All 8 Files Map -->
+    <section id="files" aria-labelledby="files-title">
+      <h2 id="files-title">
+        <svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+        </svg>
+        Map of All 8 Files in <code>mess/</code>
+      </h2>
+      <p class="section-intro">
+        Click any row to open that file directly, or filter by thread to see what lives where.
+      </p>
+
+      <div class="filter-bar">
+        <div class="filter-group" role="group" aria-label="Filter files by thread">
+          <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">All (8)</button>
+          <button type="button" class="filter-btn" data-filter="pvq" aria-pressed="false">PVQ-Stack (1)</button>
+          <button type="button" class="filter-btn" data-filter="pillars" aria-pressed="false">4 Pillars Handoff (6)</button>
+          <button type="button" class="filter-btn" data-filter="handbook" aria-pressed="false">Self-Writing Handbook (1)</button>
+        </div>
+        <span id="file-count" class="filter-count" aria-live="polite">Showing 8 of 8 files</span>
+      </div>
+
+      <div id="file-list" class="file-list">
+        <a class="file-row" data-category="pillars" href="mess/HANDOFF_INDEX.md">
+          <div class="file-main">
+            <div class="file-name">HANDOFF_INDEX.md</div>
+            <p class="file-desc">Start here for the 4-Pillar package: explains the evidence tags, reading order, and executive summary.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">8.9 KB</span>
+            <span class="badge badge-next">4 Pillars</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="pillars" href="mess/01_VERIFIED_FACTS_AND_BENCHMARKS.md">
+          <div class="file-main">
+            <div class="file-name">01_VERIFIED_FACTS_AND_BENCHMARKS.md</div>
+            <p class="file-desc">Strictly proven numbers only: live QuadGate receipts, PVQ checks, and 5 local stress tests.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">13.2 KB</span>
+            <span class="badge badge-next">4 Pillars</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="pillars" href="mess/02_EXTERNAL_RESEARCH_AND_BASELINES.md">
+          <div class="file-main">
+            <div class="file-name">02_EXTERNAL_RESEARCH_AND_BASELINES.md</div>
+            <p class="file-desc">External baselines: TypeSafe AI’s Jev specs, harness patterns, and academic papers behind all 4 pillars.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">10.6 KB</span>
+            <span class="badge badge-next">4 Pillars</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="pillars" href="mess/03_CONCEPTS_AND_4PILLAR_ARCHITECTURE.md">
+          <div class="file-main">
+            <div class="file-name">03_CONCEPTS_AND_4PILLAR_ARCHITECTURE.md</div>
+            <p class="file-desc">How Pillars 1–4 work and how they connect with QuadGate + PVQ-Stack into one 5-step pipeline.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">12.1 KB</span>
+            <span class="badge badge-next">4 Pillars</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="pillars" href="mess/04_PROJECTIONS_AND_ROI_MODELS.md">
+          <div class="file-main">
+            <div class="file-name">04_PROJECTIONS_AND_ROI_MODELS.md</div>
+            <p class="file-desc">Cost curves from 1 to 2,000 runs, break-even math, roadmaps, and the 45–60 day plan.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">9.7 KB</span>
+            <span class="badge badge-next">4 Pillars</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="pillars" href="mess/05_PROGNOSIS_RISKS_CONFLICTS_AND_DECISIONS.md">
+          <div class="file-main">
+            <div class="file-name">05_PROGNOSIS_RISKS_CONFLICTS_AND_DECISIONS.md</div>
+            <p class="file-desc">Honest pros and cons, 4 conflicts, 3 stop rules (kill-switches), and 7 mistakes to avoid.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">12.7 KB</span>
+            <span class="badge badge-stop">Risks &amp; Rules</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="pvq" href="mess/PVQ_STACK_HANDOFF.md">
+          <div class="file-main">
+            <div class="file-name">PVQ_STACK_HANDOFF.md</div>
+            <p class="file-desc">Full manual for PVQ-Stack: the 6 safety axioms, schemas, MCP tools, daemon API, and CLI commands.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">47.1 KB</span>
+            <span class="badge badge-ready">PVQ-Stack</span>
+          </div>
+        </a>
+
+        <a class="file-row" data-category="handbook" href="mess/self_writing_ai_antigravity_complete_book.md">
+          <div class="file-main">
+            <div class="file-name">self_writing_ai_antigravity_complete_book.md</div>
+            <p class="file-desc">The complete handbook (including Kid Mode): Levels 0–5, 5 loops, live PC timings, 19 gaps, and 6 subsystems.</p>
+          </div>
+          <div class="file-meta">
+            <span class="file-size">221.9 KB</span>
+            <span class="badge badge-future">Handbook</span>
+          </div>
+        </a>
+      </div>
+
+      <div id="empty-state" class="empty-state" hidden>
+        No files match that filter. Choose “All (8)” to see every document.
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Summarized directly from <code>c:\Users\blagoslov333\F\selfAware\mess</code></span>
+      <span>Works offline via <code>file://</code> · Zero external scripts</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll('.filter-btn');
+      var rows = document.querySelectorAll('#file-list .file-row');
+      var countEl = document.getElementById('file-count');
+      var emptyEl = document.getElementById('empty-state');
+      var total = rows.length;
+
+      function applyFilter(category) {
+        var visible = 0;
+        for (var i = 0; i < rows.length; i++) {
+          var row = rows[i];
+          var match = category === 'all' || row.getAttribute('data-category') === category;
+          if (match) {
+            row.removeAttribute('hidden');
+            visible++;
+          } else {
+            row.setAttribute('hidden', '');
+          }
+        }
+        if (countEl) {
+          countEl.textContent = 'Showing ' + visible + ' of ' + total + ' files';
+        }
+        if (emptyEl) {
+          if (visible === 0) {
+            emptyEl.removeAttribute('hidden');
+          } else {
+            emptyEl.setAttribute('hidden', '');
+          }
+        }
+      }
+
+      for (var j = 0; j < buttons.length; j++) {
+        buttons[j].addEventListener('click', function () {
+          var selected = this.getAttribute('data-filter') || 'all';
+          for (var k = 0; k < buttons.length; k++) {
+            buttons[k].setAttribute('aria-pressed', buttons[k] === this ? 'true' : 'false');
+          }
+          applyFilter(selected);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en" data-lens="balanced" data-reduced-motion="false">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Active Epistemic Tomography (AET) — Semantic ADC &amp; Cortex-Tensor Explorer</title>
+  <meta name="description" content="Interactive architecture explorer for Active Epistemic Tomography (AET), the Recursive Tomographic Engine (RTE), EVSI Control Law, 9-Model Classifier Arbitrage, and Cortex-Tensor v0.1.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <div class="topbar-brand">
+        <button
+          id="nav-drawer-toggle"
+          type="button"
+          class="btn-icon nav-toggle-btn"
+          aria-controls="sidebar-nav"
+          aria-expanded="false"
+          aria-label="Toggle section navigation">
+          <span class="hamburger-lines" aria-hidden="true"></span>
+        </button>
+        <div class="brand-lockup">
+          <span class="brand-badge font-mono">AET · RTE · v1.0</span>
+          <span class="brand-title font-display">Active Epistemic Tomography</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div
+          id="lens-switcher"
+          class="lens-switcher"
+          role="group"
+          aria-label="Reader explanation lens">
+          <button type="button" class="lens-btn" data-lens="intuitive" aria-pressed="false">Plain Intuition</button>
+          <button type="button" class="lens-btn is-active" data-lens="balanced" aria-pressed="true">Balanced</button>
+          <button type="button" class="lens-btn" data-lens="rigorous" aria-pressed="false">Formal Math</button>
+        </div>
+
+        <button
+          id="reduced-motion-toggle"
+          type="button"
+          class="btn-secondary motion-toggle-btn"
+          aria-pressed="false"
+          aria-label="Toggle reduced motion">
+          <span class="motion-dot" aria-hidden="true"></span>
+          <span class="motion-label">Motion: Full</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="nav-backdrop" class="nav-backdrop" hidden></div>
+
+  <div class="app-shell">
+    <nav id="sidebar-nav" class="sidebar-nav" aria-label="Architecture sections">
+      <div class="sidebar-header">
+        <span class="sidebar-eyebrow font-mono">ARCHITECTURE MAP</span>
+        <span class="sidebar-sub">10 Modules · 3 Lenses</span>
+      </div>
+      <ol class="toc-list">
+        <li><a class="toc-link is-active" href="#sec-hero" aria-current="location"><span class="toc-num font-mono">01</span><span>Unified Thesis &amp; Step 0.1</span></a></li>
+        <li><a class="toc-link" href="#sec-principles"><span class="toc-num font-mono">02</span><span>Six First Principles</span></a></li>
+        <li><a class="toc-link" href="#sec-physics"><span class="toc-num font-mono">03</span><span>decision-1 Physics</span></a></li>
+        <li><a class="toc-link" href="#sec-models"><span class="toc-num font-mono">04</span><span>Classifier Constellation</span></a></li>
+        <li><a class="toc-link" href="#sec-audit"><span class="toc-num font-mono">05</span><span>Rigorous Audit: 5 Traps</span></a></li>
+        <li><a class="toc-link" href="#sec-tomography"><span class="toc-num font-mono">06</span><span>Active Tomography &amp; RTE</span></a></li>
+        <li><a class="toc-link" href="#sec-mechanisms"><span class="toc-num font-mono">07</span><span>Four Core Mechanisms</span></a></li>
+        <li><a class="toc-link" href="#sec-evsi"><span class="toc-num font-mono">08</span><span>EVSI Control Law</span></a></li>
+        <li><a class="toc-link" href="#sec-evolution"><span class="toc-num font-mono">09</span><span>Cortex-Tensor &amp; 3 Axes</span></a></li>
+        <li><a class="toc-link" href="#sec-roadmap"><span class="toc-num font-mono">10</span><span>6-Hour Sprint &amp; Horizon</span></a></li>
+      </ol>
+      <div class="sidebar-footer">
+        <p class="sidebar-note font-mono">Offline-ready · Pure Canvas 3D · Zero external runtime deps</p>
+      </div>
+    </nav>
+
+    <main id="main-content" class="main-content" tabindex="-1">
+      <!-- Section 1: Unified Thesis & Step 0.1 Proof -->
+      <section id="sec-hero" class="section-block" aria-labelledby="heading-hero">
+        <div class="section-header">
+          <span class="section-kicker font-mono">01 · PARADIGM SHIFT · SEMANTIC ADC</span>
+          <h1 id="heading-hero" class="hero-title font-display">Active Epistemic Tomography</h1>
+          <p class="section-lead">
+            Replacing brittle, serial, single-pass token generation with parallelized semantic probability fields, hierarchical FDR gating, and expected-value-gated multimodal sensing.
+          </p>
+        </div>
+
+        <div id="hero-kpis" class="bento-grid bento-grid--4" aria-label="Key performance indicators"></div>
+
+        <div class="subsection-block">
+          <div class="subsection-header">
+            <h2 class="subsection-title font-display">The Unified Bridge: ULIAE v3.2 + QuadGate v0.1</h2>
+            <p class="subsection-desc">How an ambient emotional coach and an autonomous code-review swarm independently converged on Step 0.1 of the exact same Semantic Analog-to-Digital Converter.</p>
+          </div>
+          <div id="bridge-comparison-mount"></div>
+        </div>
+      </section>
+
+      <!-- Section 2: Six First Principles -->
+      <section id="sec-principles" class="section-block" aria-labelledby="heading-principles">
+        <div class="section-header">
+          <span class="section-kicker font-mono">02 · INVARIANT AXIOMS</span>
+          <h2 id="heading-principles" class="section-title font-display">Six First Principles of Semantic Sensing</h2>
+          <p class="section-lead">Architectural laws verified across both ULIAE and QuadGate before scaling to recursive multi-wave tomography.</p>
+        </div>
+        <div id="principles-grid" class="bento-grid bento-grid--2"></div>
+      </section>
+
+      <!-- Section 3: gemini-decision-1 Physical Constraints -->
+      <section id="sec-physics" class="section-block" aria-labelledby="heading-physics">
+        <div class="section-header">
+          <span class="section-kicker font-mono">03 · SUBSTRATE REALITY</span>
+          <h2 id="heading-physics" class="section-title font-display"><code>gemini-decision-1</code> Physical Constraints</h2>
+          <p class="section-lead">Hardware-truth boundaries, three native probability primitives, and seven empirical failure traps discovered during live stress-testing.</p>
+        </div>
+        <div id="physics-grid"></div>
+      </section>
+
+      <!-- Section 4: Classifier Landscape & 3D Constellation -->
+      <section id="sec-models" class="section-block" aria-labelledby="heading-models">
+        <div class="section-header">
+          <span class="section-kicker font-mono">04 · HETEROGENEOUS FLEET ARBITRAGE</span>
+          <h2 id="heading-models" class="section-title font-display">9-Model Classifier Constellation</h2>
+          <p class="section-lead">Explore the 3D tradeoff manifold across Economic Efficiency, Modality Breadth, and Speed/Head Capacity, plus live workload routing arcs.</p>
+        </div>
+
+        <div class="viz-stage surface-card">
+          <div id="viz-models-controls" class="viz-controls" role="toolbar" aria-label="3D model constellation camera and filter controls"></div>
+          <div class="viz-split">
+            <div id="viz-models-3d" class="viz-canvas-host" role="img" aria-label="Interactive 3D constellation of 9 classifier models with workload arbitrage routes"></div>
+            <aside id="viz-models-inspector" class="viz-inspector" aria-live="polite" aria-label="Selected classifier model inspector"></aside>
+          </div>
+        </div>
+
+        <div class="subsection-block">
+          <div class="subsection-header">
+            <h3 class="subsection-title font-display">Capabilities &amp; Economics Matrix</h3>
+            <p class="subsection-desc">Sort or filter the 9 classifiers; select any row to fly the 3D camera directly to that model node.</p>
+          </div>
+          <div id="models-table-mount"></div>
+        </div>
+      </section>
+
+      <!-- Section 5: Rigorous Audit: 5 Traps & Physical Limits -->
+      <section id="sec-audit" class="section-block" aria-labelledby="heading-audit">
+        <div class="section-header">
+          <span class="section-kicker font-mono">05 · ADVERSARIAL AUDIT</span>
+          <h2 id="heading-audit" class="section-title font-display">Five Flawed Assumptions &amp; Physical Limits</h2>
+          <p class="section-lead">Why naive flat-head scaling breaks statistically and economically—and the exact mathematical guards required to survive 5,000+ parallel heads.</p>
+        </div>
+
+        <div id="audit-grid" class="bento-grid bento-grid--2"></div>
+
+        <div class="subsection-block">
+          <div class="subsection-header">
+            <h3 class="subsection-title font-display">Trap 1 Interactive Lab: False-Positive Explosion vs. Hierarchical FDR</h3>
+            <p class="subsection-desc">Adjust head count, baseline noise, and parent-gate threshold to observe why unchecked <code>max()</code> saturates to certainty while hierarchical gating suppresses noise.</p>
+          </div>
+          <div id="sim-fdr-mount" class="sim-host surface-card"></div>
+        </div>
+      </section>
+
+      <!-- Section 6: Active Epistemic Tomography, RTE & Proactive Agency -->
+      <section id="sec-tomography" class="section-block" aria-labelledby="heading-tomography">
+        <div class="section-header">
+          <span class="section-kicker font-mono">06 · STEP 1.0 PARADIGM</span>
+          <h2 id="heading-tomography" class="section-title font-display">Active Epistemic Tomography &amp; RTE</h2>
+          <p class="section-lead">Contrast Step 0.1 static question sheets against the 3-Wave Recursive Tomographic Engine (RTE) extracting 2,500 distributions at 29× speed and 10× lower cost.</p>
+        </div>
+
+        <div class="viz-stage surface-card">
+          <div id="viz-tomography-controls" class="viz-controls" role="toolbar" aria-label="Volumetric tomography mode and wave controls"></div>
+          <div class="viz-split">
+            <div id="viz-tomography-3d" class="viz-canvas-host" role="img" aria-label="Interactive 3D volumetric comparison between Step 0.1 serial reasoning and Step 1.0 multi-wave Recursive Tomographic Engine"></div>
+            <aside id="viz-tomography-inspector" class="viz-inspector" aria-live="polite" aria-label="Tomography wave telemetry inspector"></aside>
+          </div>
+        </div>
+
+        <div class="subsection-block">
+          <div class="subsection-header">
+            <h3 class="subsection-title font-display">Proactive Agentic Capabilities</h3>
+            <p class="subsection-desc">Continuous low-energy ambient sensing, pre-prompt entropy drilling, and actionability-gated intervention ladders.</p>
+          </div>
+          <div id="proactive-grid" class="bento-grid bento-grid--2"></div>
+        </div>
+      </section>
+
+      <!-- Section 7: Four Core Mechanisms & Math Lab -->
+      <section id="sec-mechanisms" class="section-block" aria-labelledby="heading-mechanisms">
+        <div class="section-header">
+          <span class="section-kicker font-mono">07 · ENGINE MECHANISMS &amp; SIMULATORS</span>
+          <h2 id="heading-mechanisms" class="section-title font-display">Four Core Mechanisms &amp; Interactive Math Lab</h2>
+          <p class="section-lead">Inspect each architectural mechanism alongside a live sandbox modeling token slicing, Shannon entropy divergence, and discriminative beam search.</p>
+        </div>
+
+        <div class="mechanism-stack">
+          <article class="mechanism-pair" aria-label="Mechanism 1: Adaptive Crop-and-Zoom State Slicing">
+            <div id="mech-1-mount" class="surface-card mechanism-card"></div>
+            <div id="sim-crop-mount" class="surface-card sim-host"></div>
+          </article>
+
+          <article class="mechanism-pair" aria-label="Mechanism 2: Entropy-Triggered Micro-LLM Probe Compiler">
+            <div id="mech-2-mount" class="surface-card mechanism-card"></div>
+            <div id="sim-entropy-mount" class="surface-card sim-host"></div>
+          </article>
+
+          <article class="mechanism-pair" aria-label="Mechanism 3: Discriminative Tree-of-Thought Without Token Generation">
+            <div id="mech-3-mount" class="surface-card mechanism-card"></div>
+            <div id="sim-beam-mount" class="surface-card sim-host"></div>
+          </article>
+
+          <article class="mechanism-pair mechanism-pair--single" aria-label="Mechanism 4: Cross-Modal Audio, Video & Swarm Fusion">
+            <div id="mech-4-mount" class="surface-card mechanism-card"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Section 8: EVSI Mathematical Control Law -->
+      <section id="sec-evsi" class="section-block" aria-labelledby="heading-evsi">
+        <div class="section-header">
+          <span class="section-kicker font-mono">08 · INFORMATION ECONOMICS</span>
+          <h2 id="heading-evsi" class="section-title font-display">EVSI Mathematical Control Law</h2>
+          <p class="section-lead">When should the engine stop immediately versus pay for another tomographic wave? Expected Value of Sample Information turns intuition into an exact stopping rule.</p>
+        </div>
+
+        <div id="evsi-lens-mount"></div>
+
+        <div class="subsection-block">
+          <div class="subsection-header">
+            <h3 class="subsection-title font-display">Interactive EVSI Wave-Trigger Sandbox</h3>
+            <p class="subsection-desc">Test mistake cost, Wave-1 entropy, cropped payload size, and latency penalty to inspect whether Wave <em>k</em>+1 clears the economic threshold.</p>
+          </div>
+          <div id="sim-evsi-mount" class="surface-card sim-host"></div>
+        </div>
+      </section>
+
+      <!-- Section 9: Cortex-Tensor v0.1 & Three-Axis 3D Universe -->
+      <section id="sec-evolution" class="section-block" aria-labelledby="heading-evolution">
+        <div class="section-header">
+          <span class="section-kicker font-mono">09 · SYSTEM SYNTHESIS &amp; 3-AXIS TRAJECTORY</span>
+          <h2 id="heading-evolution" class="section-title font-display">Cortex-Tensor v0.1 &amp; Three-Axis Universe</h2>
+          <p class="section-lead">Four core runtime modules unifying Vertical epistemic depth, Horizontal multi-substrate reach, and Lateral structural cognition.</p>
+        </div>
+
+        <div id="cortex-tensor-mount" class="bento-grid bento-grid--2"></div>
+
+        <div class="subsection-block">
+          <div class="viz-stage surface-card">
+            <div id="viz-axes-controls" class="viz-controls" role="toolbar" aria-label="Three-axis evolutionary universe controls"></div>
+            <div class="viz-split">
+              <div id="viz-axes-3d" class="viz-canvas-host" role="img" aria-label="Interactive 3D map of Step 0.1, Cortex-Tensor hub, and 11 milestones across Vertical, Horizontal, and Lateral axes"></div>
+              <aside id="viz-axes-inspector" class="viz-inspector" aria-live="polite" aria-label="Evolutionary milestone inspector"></aside>
+            </div>
+          </div>
+        </div>
+
+        <div class="subsection-block">
+          <div id="evolution-axes-mount"></div>
+        </div>
+      </section>
+
+      <!-- Section 10: Today's 6-Hour Sprint & Foreseeable Future -->
+      <section id="sec-roadmap" class="section-block" aria-labelledby="heading-roadmap">
+        <div class="section-header">
+          <span class="section-kicker font-mono">10 · EXECUTION PLAN</span>
+          <h2 id="heading-roadmap" class="section-title font-display">Today’s 6-Hour Sprint &amp; Foreseeable Future</h2>
+          <p class="section-lead">Anti-sprawl day-one engineering sprint paired with staged capability horizons from Weeks 1–4 through Months 6–12.</p>
+        </div>
+
+        <div class="roadmap-layout">
+          <div id="roadmap-today-mount" class="surface-card roadmap-today-card"></div>
+          <div id="roadmap-future-mount" class="bento-grid bento-grid--2"></div>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <div class="footer-inner">
+          <p class="footer-title font-display">Active Epistemic Tomography Explorer</p>
+          <p class="footer-meta font-mono">Unified ULIAE v3.2 + QuadGate v0.1 → Cortex-Tensor v0.1 · Obsidian Dark Bento #13 · 100% Offline Standalone Compatible</p>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script defer src="data/content-data.js"></script>
+  <script defer src="js/viz-3d-engine.js"></script>
+  <script defer src="js/simulators.js"></script>
+  <script defer src="js/sections-render.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

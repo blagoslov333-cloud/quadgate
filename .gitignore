@@ -40,3 +40,7 @@ quadgate_v2_agnostic_architecture.md
 
 # Raw benchmark dataset downloads/caches
 benchmarks/real_suite/cache/
+
+# Added by workspace declutter
+*.db-wal
+*.db-shm

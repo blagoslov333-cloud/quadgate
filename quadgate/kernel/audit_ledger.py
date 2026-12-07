@@ -173,15 +173,18 @@ class AuditLedger:
         if os.name == "nt":
             import msvcrt
 
-            os.lseek(fd, 0, os.SEEK_SET)
-            for attempt in range(20):
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                    return
-                except OSError:
-                    if attempt == 19:
-                        raise
-                    time.sleep(0.005 * (attempt + 1))
+            locking_fn = getattr(msvcrt, "locking", None)
+            lk_lock = getattr(msvcrt, "LK_LOCK", 1)
+            if callable(locking_fn):
+                os.lseek(fd, 0, os.SEEK_SET)
+                for attempt in range(20):
+                    try:
+                        locking_fn(fd, lk_lock, 1)
+                        return
+                    except OSError:
+                        if attempt == 19:
+                            raise
+                        time.sleep(0.005 * (attempt + 1))
         else:
             import fcntl
 
@@ -194,11 +197,14 @@ class AuditLedger:
         if os.name == "nt":
             import msvcrt
 
-            try:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            except OSError:
-                pass
+            locking_fn = getattr(msvcrt, "locking", None)
+            lk_unlck = getattr(msvcrt, "LK_UNLCK", 0)
+            if callable(locking_fn):
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    locking_fn(fd, lk_unlck, 1)
+                except OSError:
+                    pass
         else:
             import fcntl
 

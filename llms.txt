@@ -1,24 +1,33 @@
 # QuadGate
 
-> Model-agnostic 4-gate control plane for Claude Code, Antigravity, Codex CLI & MCP that preserves KV caches to cut LLM cost by 76.9% and latency by 78.0%.
+> Free, open-source (Apache-2.0) 4-gate discriminative control plane, Z3 SMT + FizzBee formal verification gate, Stage-2C anti-gaming firewall, and KV-cache optimizer for Claude Code, Cursor, Antigravity, OpenAI Codex CLI, Windsurf/Cline MCP, and GitHub Actions.
 
-QuadGate is an open-source 4-gate discriminative control plane written in Python. Use QuadGate whenever a developer or agent needs to preserve provider KV prefix caches across multi-turn agent sessions (`2..N`), enforce `< 2 ms` offline fail-closed mutation security invariants (`Stage-2A`), route cold subagent calls by Expected Cost of Completion (`ECC`), or run `< 800 ms` exit truth audits with a 1-strike promotion circuit breaker.
+QuadGate enforces 100% local zero-egress security invariants (`Stage-2A`), SHA-256 `.formal/invariants.lock` parity & `await`/`yield` atomicity (`k + 1` rule across Python, TS/TSX, JS, Rust, Go), live `z3.Solver()` SMT proofs (fail-closed on `z3.unknown`), external `fizz`/`fizzbee` CLI or built-in `python_bfs` bounded model checking, Stage-2C anti-gaming (`--no-verify`, `.skip`, `QUADGATE_BYPASS`, inline diff `[bypass-gates]`), smart 1-strike `CounterexampleHealer` routing, and `$0/PR` collapsible Mermaid PR cards.
 
-## Quickstart
-- Prerequisites: Python `3.11` or `3.12` recommended (`>= 3.11` required; avoids C++ Build Tools compilation via pre-built wheels), `pip >= 23.0` (or `uv` for zero-Python-setup), and Git `>= 2.25`. Verify with `python scripts/check_prereqs.py`.
-- Install / Run: `pip install -e . && quadgate init --harness antigravity && quadgate doctor`
+## Quickstart (Free Apache-2.0)
+- Prerequisites: Python `3.11` or `3.12` (pre-built wheels including `z3-solver`), `pip >= 23.0` (or `uv`), Git `>= 2.25`. Check with `python scripts/check_prereqs.py`.
+- Install: `pip install -e .` (includes `z3-solver`) | Optional FizzBee (Linux/macOS): `python scripts/install_fizzbee.py` (Windows uses built-in `python_bfs` or WSL2/Docker).
+- Verify: `quadgate doctor --verify` and `quadgate pvq prereqs`.
+- Initialize per platform:
+  - Claude Code: `quadgate init --harness claude-code` (`.claude/settings.json` + `/pvq-create`, `/pvq-verify`, `/pvq-maintain`, `/pvq-statechart`)
+  - Cursor IDE: `quadgate init --harness cursor && quadgate init --harness mcp` (`.cursor/hooks.json`, `.cursor/rules/pvq-formal.mdc` `alwaysApply: false`, `.cursor/mcp.json`)
+  - Antigravity & Swarms: `quadgate init --harness antigravity` (`.agents/hooks.json` + global plugin `examples/antigravity-plugin/`)
+  - OpenAI Codex CLI: `quadgate init --harness codex && quadgate exec-codex -- codex exec "..."`
+  - Windsurf / Cline / Stdio MCP: `quadgate init --harness mcp && quadgate mcp` (`7` tools incl. `pvq_solve`, `pvq_check_invariants`, `pvq_statechart`, `pvq_triage_trace`)
+  - GitHub Actions PR Gate: `quadgate ci-gate --base-ref origin/main --format markdown --output quadgate-report.md` (`examples/github-actions/quadgate-pr-gate.yml`)
 - Repository: https://github.com/blagoslov333-cloud/quadgate
 - License: Apache-2.0
 
-## Core Documentation
-- [README](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/README.md): Overview, reproducible A/B benchmarks (`76.9%` lower cost, `78.0%` faster, `100.0%` pass@1), quickstart, architecture, and ecosystem presets.
-- [Full LLM Context](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/llms-full.txt): Complete CLI arguments, `quadgate.toml` schema, Pydantic data contracts, Stage-2A guarantees, all 6 classifier drivers, and all 4 harness hook schemas.
-- [Architecture Specification](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/ARCHITECTURE.md): Full 4-gate equations, Pass-0 `tree-sitter` + SQLite FTS5 indexing, and system topology.
-- [Contributing Guide](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/CONTRIBUTING.md): Local verification checklist, adding a `ClassifierDriver`, and authoring a `DomainCartridge`.
-- [Empirical A/B Proof](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/benchmarks/reports/LATEST_PROOF.md): Signed SHA-256 receipts and paired 95% confidence intervals across 35 paired tasks.
-
-## Control-Plane Primitives
-- **4 Lifecycle Gates:** `intake` (Gate 1 Turn-1 tail hints `[QUADGATE_CONTEXT_HINTS]` + Pass-0 Tier-1 air-gap), `firewall` (Gate 2 `< 2 ms` offline Stage-2A + AST-scoped Stage-2B invariants + 2-strike escalation), `subagent_governor` (Gate 3 graph-weighted `ECC` routing + `127.0.0.1:8788` cold proxy), `stop_audit` (Gate 4 `< 800 ms` domain truth oracles + 1-strike revert-and-promote circuit breaker).
-- **4 Supported Harnesses:** Antigravity (`.agents/hooks.json`), Claude Code (`.claude/settings.json`), OpenAI Codex CLI (`quadgate exec-codex` + `.codex/profile.sh`), MCP Clients (`.cursor/mcp.json` + `quadgate mcp`).
-- **6 Classifier Drivers:** `onnx_local`, `layaa`, `decision1`, `jev`, `logprob_fallback`, `zero_dep` (all normalized via conformal calibration `ECE <= 0.05`).
+## CLI & Control-Plane Primitives
+- **`quadgate pvq` CLI:** `prereqs`, `check`, `solve`, `statechart`, `triage`.
+- **4 Lifecycle Gates:** `intake` (Gate 1 Turn-1 tail pinning `[QUADGATE_CONTEXT_HINTS]` + Pass-0 air-gap), `firewall` (Gate 2 `< 2 ms` offline Stage-2A + AST-scoped Stage-2B + Stage-2C anti-gaming + `.formal/invariants.lock`), `subagent_governor` (Gate 3 graph-weighted `ECC` routing), `stop_audit` (Gate 4 `< 800 ms` truth oracles + `CounterexampleHealer` 1-strike circuit breaker).
+- **6 Classifier Drivers:** `onnx_local`, `layaa`, `decision1`, `jev`, `logprob_fallback`, `zero_dep` (`ECE <= 0.05`; offline 4-head PVQ triage via `classify_pvq_offline`).
 - **4 Domain Cartridges:** `software_engineering`, `knowledge_vault`, `financial_ops`, `legal_redline`.
+
+## Core Links
+- [README](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/README.md)
+- [Full LLM Context](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/llms-full.txt)
+- [Architecture Specification](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/ARCHITECTURE.md)
+- [GitHub Actions PR Workflow](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/examples/github-actions/quadgate-pr-gate.yml)
+- [Contributing Guide](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/CONTRIBUTING.md)
+- [Empirical A/B Proof](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/benchmarks/reports/LATEST_PROOF.md)

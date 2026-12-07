@@ -1,0 +1,28 @@
+---
+description: PVQ-Stack formal verification rules for guarded specs, locks, auth, billing, ledger, and queue logic.
+globs:
+  - "specs/**"
+  - ".formal/**"
+  - "**/*auth*"
+  - "**/*billing*"
+  - "**/*ledger*"
+  - "**/*lock*"
+  - "**/*queue*"
+alwaysApply: false
+---
+
+# QuadGate PVQ-Stack Formal Verification Rule
+
+Apply this workflow whenever editing formal specifications (`.triad.json`, `.fizz`, `specs/**`), `.formal/invariants.lock`, or stateful concurrency, lock, auth, billing, ledger, and queue code:
+
+1. **Mandatory Red-First Mutation Proof:**
+   - Express every specification as a **Triad** (`safety_invariants`, `canary_predicates` for non-vacuity, and `liveness_predicates` for weak-fairness completion).
+   - Before sealing `.formal/invariants.lock`, temporarily mutate the concrete target implementation (`<` vs `<=`, missing mutex/atomic DB guard, dropped state transition) and verify `quadgate pvq solve` (or MCP `pvq_solve`) catches the counterexample red-first, then restore and prove green.
+2. **AST Yield-Boundary Atomicity (`k + 1` Rule):**
+   - Any function with `k` yield/await boundaries must model `>= k + 1` non-atomic transitions across yields unless backed by a verified `UNIQUE` constraint, `ON CONFLICT`, or `SELECT ... FOR UPDATE` lock.
+3. **Immutable `.formal/invariants.lock` & 3-Line `SPEC_AUDIT.md`:**
+   - Never weaken or edit `.formal/invariants.lock` directly without explicit human `[bypass-gates]` approval.
+   - Maintain an up-to-date 3-line contract card in `SPEC_AUDIT.md` (`1. Proven Law & Triad`, `2. Assumed Preconditions`, `3. Explicit Out-of-Scope & Receipt`) with zero placeholder text.
+4. **Deterministic Domination & 1-Strike ECC:**
+   - Run `quadgate pvq check --json` and `quadgate pvq solve --json` (or `quadgate ci-gate`) before completing work.
+   - On counterexamples, visualize with `quadgate pvq statechart --spec <path>` and diagnose via `quadgate pvq triage --spec <path>`.

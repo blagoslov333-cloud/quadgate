@@ -106,6 +106,7 @@ def test_enums_str_values() -> None:
         "antigravity",
         "claude_code",
         "codex_cli",
+        "cursor",
         "mcp",
         "generic",
     ]
@@ -140,6 +141,13 @@ def test_gate_event_validation_and_roundtrip() -> None:
         harness="codex",
     )
     assert ev_codex.harness == HarnessType.CODEX_CLI
+
+    ev_cursor = GateEvent(
+        session_id="sess-03",
+        workspace_root="/repo",
+        harness="cursor-ide",
+    )
+    assert ev_cursor.harness == HarnessType.CURSOR
 
     dumped = ev.model_dump_json()
     reloaded = GateEvent.model_validate_json(dumped)

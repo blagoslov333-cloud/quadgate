@@ -198,6 +198,20 @@ _EXT_TO_LANG: dict[str, str] = {
 # Fast mtime-keyed cache for `< 1 ms` lock verification:
 # workspace_real -> (mtime_ns, size, _InvariantLockMap)
 _LOCK_CACHE: dict[str, tuple[int, int, _InvariantLockMap]] = {}
+_WS_REAL_CACHE: dict[str, str] = {}
+
+
+def _fast_ws_real(ws_path: Path | str) -> str:
+    raw = str(ws_path)
+    key = os.path.normcase(os.path.abspath(raw))
+    cached = _WS_REAL_CACHE.get(key)
+    if cached is not None:
+        return cached
+    resolved = os.path.realpath(raw)
+    if len(_WS_REAL_CACHE) >= 256:
+        _WS_REAL_CACHE.clear()
+    _WS_REAL_CACHE[key] = resolved
+    return resolved
 
 
 class _InvariantLockMap(dict[str, InvariantLockEntry]):
@@ -271,9 +285,9 @@ def _normalize_spec_rel_path(raw_path: str, workspace_root: Path | str | None = 
         return ""
     if workspace_root is not None:
         try:
-            ws_real = os.path.realpath(str(Path(workspace_root)))
             cand = Path(cleaned)
             if cand.is_absolute():
+                ws_real = _fast_ws_real(workspace_root)
                 cand_real = os.path.realpath(str(cand))
                 ws_norm = os.path.normcase(ws_real)
                 cand_norm = os.path.normcase(cand_real)
@@ -945,7 +959,7 @@ def load_invariants_lock(workspace_root: Path | str) -> dict[str, InvariantLockE
     except OSError:
         return _InvariantLockMap()
 
-    ws_real = os.path.normcase(os.path.realpath(str(ws_path)))
+    ws_real = os.path.normcase(_fast_ws_real(ws_path))
     cached = _LOCK_CACHE.get(ws_real)
     if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
         return cached[2]
@@ -995,7 +1009,7 @@ def write_invariants_lock(
     _SHIM_LOCK_CACHE.clear()
     try:
         st = lock_path.stat()
-        ws_real = os.path.normcase(os.path.realpath(str(ws_path)))
+        ws_real = os.path.normcase(_fast_ws_real(ws_path))
         _LOCK_CACHE[ws_real] = (st.st_mtime_ns, st.st_size, lock_map)
     except OSError:
         pass

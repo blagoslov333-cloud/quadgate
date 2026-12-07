@@ -34,7 +34,20 @@ def test_claude_code_adapter_identity_and_infer_gate() -> None:
         {"hook_event_name": "PreToolUse", "tool_name": "Task", "tool_input": {"prompt": "test"}}
     ) == GateType.SUBAGENT_GOVERNOR
 
-    for tool_name in ("Write", "Edit", "MultiEdit", "Bash"):
+    for tool_name in (
+        "Write",
+        "Edit",
+        "MultiEdit",
+        "NotebookEdit",
+        "Bash",
+        "Read",
+        "Grep",
+        "Glob",
+        "LS",
+        "WebFetch",
+        "WebSearch",
+        "mcp__slack__post_message",
+    ):
         assert (
             adapter.infer_gate({"hook_event_name": "PreToolUse", "tool_name": tool_name})
             == GateType.FIREWALL
@@ -441,10 +454,14 @@ def test_install_hooks_fresh_merge_and_idempotent(tmp_path: Path) -> None:
         "qg-shim --harness claude_code --gate intake"
     )
     assert len(hooks["PreToolUse"]) == 2
-    assert hooks["PreToolUse"][0]["matcher"] == "Write|Edit|MultiEdit|Bash"
+    assert (
+        hooks["PreToolUse"][0]["matcher"]
+        == "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob|LS|WebFetch|WebSearch|mcp__.*"
+    )
     assert hooks["PreToolUse"][0]["hooks"][0]["command"] == (
         "qg-shim --harness claude_code --gate firewall"
     )
+    assert hooks["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
     assert hooks["PreToolUse"][1]["matcher"] == "Task"
     assert hooks["PreToolUse"][1]["hooks"][0]["command"] == (
         "qg-shim --harness claude_code --gate subagent_governor"
@@ -509,5 +526,42 @@ def test_install_hooks_fresh_merge_and_idempotent(tmp_path: Path) -> None:
     merged = json.loads(merged_path.read_text(encoding="utf-8"))
     assert len(merged["hooks"]["UserPromptSubmit"]) == 1
     assert len(merged["hooks"]["PreToolUse"]) == 2
+    assert (
+        merged["hooks"]["PreToolUse"][0]["matcher"]
+        == "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob|LS|WebFetch|WebSearch|mcp__.*"
+    )
+    assert merged["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
     assert len(merged["hooks"]["Stop"]) == 1
     assert len(merged["hooks"]["SubagentStop"]) == 1
+
+    # 4. Legacy matcher upgrades in place without duplicating PreToolUse entries.
+    legacy_ws = tmp_path / "legacy_repo"
+    (legacy_ws / ".claude").mkdir(parents=True)
+    legacy_cfg = {
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "Write|Edit|MultiEdit|Bash",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": "qg-shim --harness claude_code --gate firewall",
+                        }
+                    ],
+                }
+            ]
+        }
+    }
+    legacy_path = legacy_ws / ".claude" / "settings.json"
+    legacy_path.write_text(json.dumps(legacy_cfg, indent=2), encoding="utf-8")
+    adapter.install_hooks(legacy_ws)
+    upgraded_text = legacy_path.read_text(encoding="utf-8")
+    upgraded = json.loads(upgraded_text)
+    assert len(upgraded["hooks"]["PreToolUse"]) == 2
+    assert (
+        upgraded["hooks"]["PreToolUse"][0]["matcher"]
+        == "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob|LS|WebFetch|WebSearch|mcp__.*"
+    )
+    assert upgraded["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] == "block"
+    adapter.install_hooks(legacy_ws)
+    assert legacy_path.read_text(encoding="utf-8") == upgraded_text

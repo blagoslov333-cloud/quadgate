@@ -30,6 +30,7 @@ class HarnessType(StrEnum):
     ANTIGRAVITY = "antigravity"
     CLAUDE_CODE = "claude_code"
     CODEX_CLI = "codex_cli"
+    CURSOR = "cursor"
     MCP = "mcp"
     GENERIC = "generic"
 
@@ -196,6 +197,8 @@ class GateEvent(BaseModel):
             normalized = value.strip().lower().replace("-", "_")
             if normalized == "codex":
                 return HarnessType.CODEX_CLI.value
+            if normalized in {"cursor", "cursor_ide"}:
+                return HarnessType.CURSOR.value
             return normalized
         return value
 

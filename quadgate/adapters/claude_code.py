@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from quadgate.adapters.base import HarnessAdapter
+from quadgate.adapters.pvq_skills import install_claude_pvq_skills
 from quadgate.contracts import (
     GateEvent,
     GateType,
@@ -17,12 +18,27 @@ from quadgate.contracts import (
     VerdictAction,
 )
 
-_QUADGATE_HOOK_SPECS: tuple[tuple[str, str | None, str], ...] = (
-    ("UserPromptSubmit", None, "qg-shim --harness claude_code --gate intake"),
-    ("PreToolUse", "Write|Edit|MultiEdit|Bash", "qg-shim --harness claude_code --gate firewall"),
-    ("PreToolUse", "Task", "qg-shim --harness claude_code --gate subagent_governor"),
-    ("Stop", None, "qg-shim --harness claude_code --gate stop_audit"),
-    ("SubagentStop", None, "qg-shim --harness claude_code --gate stop_audit"),
+_QUADGATE_FIREWALL_MATCHER = (
+    "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob|LS|WebFetch|WebSearch|mcp__.*"
+)
+_LEGACY_FIREWALL_MATCHERS = frozenset(
+    {
+        "Write|Edit|MultiEdit|Bash",
+        "Write|Edit|MultiEdit|Bash|Read|mcp__.*",
+    }
+)
+
+_QUADGATE_HOOK_SPECS: tuple[tuple[str, str | None, str, str | None], ...] = (
+    ("UserPromptSubmit", None, "qg-shim --harness claude_code --gate intake", None),
+    (
+        "PreToolUse",
+        _QUADGATE_FIREWALL_MATCHER,
+        "qg-shim --harness claude_code --gate firewall",
+        "block",
+    ),
+    ("PreToolUse", "Task", "qg-shim --harness claude_code --gate subagent_governor", None),
+    ("Stop", None, "qg-shim --harness claude_code --gate stop_audit", None),
+    ("SubagentStop", None, "qg-shim --harness claude_code --gate stop_audit", None),
 )
 
 _TIER_EXACT_ALIASES: dict[str, ModelTier] = {
@@ -273,25 +289,49 @@ def _format_stop_block_reason(verdict: GateVerdict) -> str:
     return " | ".join(parts)
 
 
-def _has_hook_entry(
+def _upsert_hook_entry(
     entries: list[Any],
     matcher: str | None,
     command: str,
-) -> bool:
+    on_failure: str | None = None,
+) -> list[Any]:
+    """Ensure command exists in entries; upgrade legacy firewall matcher in place idempotently."""
     for entry in entries:
         if not isinstance(entry, dict):
-            continue
-        if matcher is not None and entry.get("matcher") != matcher:
-            continue
-        if matcher is None and entry.get("matcher") not in (None, ""):
             continue
         nested = entry.get("hooks")
         if not isinstance(nested, list):
             continue
+        matched_hook: dict[str, Any] | None = None
         for hook in nested:
             if isinstance(hook, dict) and str(hook.get("command", "")).strip() == command:
-                return True
-    return False
+                matched_hook = hook
+                break
+        if matched_hook is None:
+            continue
+        cur_matcher = entry.get("matcher")
+        if matcher is None:
+            if cur_matcher in (None, ""):
+                if on_failure is not None:
+                    matched_hook["onFailure"] = on_failure
+                return entries
+        elif cur_matcher == matcher or (
+            matcher == _QUADGATE_FIREWALL_MATCHER and cur_matcher in _LEGACY_FIREWALL_MATCHERS
+        ):
+            entry["matcher"] = matcher
+            if on_failure is not None:
+                matched_hook["onFailure"] = on_failure
+            return entries
+
+    new_entry: dict[str, Any] = {}
+    if matcher is not None:
+        new_entry["matcher"] = matcher
+    hook_obj: dict[str, Any] = {"type": "command", "command": command}
+    if on_failure is not None:
+        hook_obj["onFailure"] = on_failure
+    new_entry["hooks"] = [hook_obj]
+    entries.append(new_entry)
+    return entries
 
 
 class ClaudeCodeAdapter(HarnessAdapter):
@@ -549,7 +589,7 @@ class ClaudeCodeAdapter(HarnessAdapter):
                 f"got {type(raw_hooks).__name__}."
             )
 
-        for event_name, matcher, command in _QUADGATE_HOOK_SPECS:
+        for event_name, matcher, command, on_failure in _QUADGATE_HOOK_SPECS:
             raw_entries = hooks.get(event_name)
             if raw_entries is None:
                 entries: list[Any] = []
@@ -560,18 +600,15 @@ class ClaudeCodeAdapter(HarnessAdapter):
                     f"Expected hooks.{event_name!r} to be a JSON list in {settings_path}."
                 )
 
-            if not _has_hook_entry(entries, matcher, command):
-                entry: dict[str, Any] = {}
-                if matcher is not None:
-                    entry["matcher"] = matcher
-                entry["hooks"] = [{"type": "command", "command": command}]
-                entries.append(entry)
-
-            hooks[event_name] = entries
+            hooks[event_name] = _upsert_hook_entry(entries, matcher, command, on_failure)
 
         settings["hooks"] = hooks
         settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
         return settings_path
+
+    def install_pvq_skills(self, workspace_root: str | Path) -> list[Path]:
+        """Install `.claude/commands/pvq-*.md` slash commands idempotently into `workspace_root`."""
+        return install_claude_pvq_skills(workspace_root)
 
 
 __all__ = ["ClaudeCodeAdapter"]

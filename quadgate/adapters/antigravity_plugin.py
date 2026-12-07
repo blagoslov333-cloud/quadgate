@@ -1735,6 +1735,13 @@ if __name__ == "__main__":
 '''
 
 
+def _load_hook_script_py() -> str:
+    canonical_hook = _REPO_ROOT / "examples" / "antigravity-plugin" / "hooks" / "antigravity_hook.py"
+    if canonical_hook.is_file():
+        return canonical_hook.read_text(encoding="utf-8")
+    return _HOOK_SCRIPT_PY
+
+
 def _build_hooks_json(python_cmd: str) -> dict[str, Any]:
     prefix = f"{python_cmd} hooks/antigravity_hook.py --event"
     return {
@@ -1766,6 +1773,22 @@ def _build_hooks_json(python_cmd: str) -> dict[str, Any]:
                         }
                     ],
                 },
+            ],
+            "PostToolUse": [
+                {
+                    "matcher": (
+                        "^(run_command|write_file|edit_file|write_to_file|"
+                        "replace_file_content|multi_replace_file_content|"
+                        "call_mcp_tool|run_workflow|invoke_subagent|swarm)$"
+                    ),
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": f"{prefix} post_tool_use",
+                            "timeout": 5,
+                        }
+                    ],
+                }
             ],
             "Stop": [
                 {"type": "command", "command": f"{prefix} stop", "timeout": 15}
@@ -1833,7 +1856,7 @@ def write_plugin_bundle(
         + "\n",
         encoding="utf-8",
     )
-    (dest / "hooks" / "antigravity_hook.py").write_text(_HOOK_SCRIPT_PY, encoding="utf-8")
+    (dest / "hooks" / "antigravity_hook.py").write_text(_load_hook_script_py(), encoding="utf-8")
     (dest / "rules" / "AGENTS.md").write_text(_RULES_AGENTS_MD, encoding="utf-8")
     (dest / "skills" / "quadgate" / "SKILL.md").write_text(_SKILL_MD, encoding="utf-8")
     for skill_name, skill_content in _PVQ_SKILLS.items():

@@ -657,6 +657,7 @@ async def _run_pvq_triad_parity_benchmark() -> dict[str, Any]:
         receipt = runner.run(spec)
         if (
             receipt.status in (VerificationStatus.PROVISIONAL_PASS, VerificationStatus.SEALED)
+            and receipt.triad is not None
             and receipt.triad.safety_passed
             and receipt.triad.non_vacuity_passed
             and receipt.triad.liveness_passed

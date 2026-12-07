@@ -12,11 +12,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|Bash",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Read|Grep|Glob|LS|WebFetch|WebSearch|mcp__.*",
         "hooks": [
           {
             "type": "command",
-            "command": "qg-shim --harness claude_code --gate firewall"
+            "command": "qg-shim --harness claude_code --gate firewall",
+            "onFailure": "block"
           }
         ]
       },

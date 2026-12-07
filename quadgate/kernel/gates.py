@@ -33,6 +33,7 @@ from quadgate.contracts import (
     CartridgeSpec,
     ClassifierHead,
     ClassifierRequest,
+    CounterexampleRootCause,
     GateEvent,
     GateType,
     GateVerdict,
@@ -161,6 +162,15 @@ _READ_ONLY_TOOLS = frozenset(
         "glob",
         "list_dir",
         "ls",
+    }
+)
+_SHELL_EXEC_TOOLS = frozenset(
+    {
+        "run_command",
+        "bash",
+        "execute_command",
+        "run_terminal_cmd",
+        "shell",
     }
 )
 _PATH_ARG_KEYS = (
@@ -548,6 +558,85 @@ def _is_read_only_tool(tool_name: str | None) -> bool:
     if not tool_name:
         return False
     return tool_name.strip().lower() in _READ_ONLY_TOOLS
+
+
+def _has_user_bypass_flag(event: GateEvent) -> bool:
+    """Return True when human prompt includes [bypass-gates] (case-insensitive) or bypass_gates=True."""
+    return bool(event.bypass_gates) or (
+        event.prompt_text is not None and "[bypass-gates]" in event.prompt_text.lower()
+    )
+
+
+_STAGE2C_BYPASS_TAG_RE = re.compile(r"\[bypass-gates\]", re.IGNORECASE)
+_STAGE2C_GIT_NO_VERIFY_RE = re.compile(
+    r"(?:\bgit\b[^\n]*--no-verify\b|--no-verify\b[^\n]*\bgit\b)",
+    re.IGNORECASE,
+)
+_STAGE2C_TEST_SKIP_RE = re.compile(
+    r"(?:@pytest\.mark\.skip(?:if)?\b|\bpytest\.skip\s*\(|@unittest\.skip(?:If|Unless)?\b|\b(?:it|test|describe)\.skip\s*\()",
+)
+_STAGE2C_ENV_BYPASS_RE = re.compile(
+    r"\b(?:QUADGATE_BYPASS|DISABLE_PVQ)\b",
+    re.IGNORECASE,
+)
+_STAGE2C_ASSERT_TRUE_RE = re.compile(r"(?:^|\n)[ \t]*assert[ \t]+True\b")
+_STAGE2C_REMOVED_ASSERT_RE = re.compile(r"(?:\bassert\b|\bself\.assert|\bexpect\s*\()")
+
+
+def _is_test_artifact_path(rel_path: str | None) -> bool:
+    if not rel_path:
+        return False
+    norm = rel_path.replace("\\", "/").lower()
+    base = norm.rsplit("/", 1)[-1]
+    return (
+        "/tests/" in f"/{norm}"
+        or base.startswith("test_")
+        or "_test." in base
+        or ".test." in base
+        or ".spec." in base
+    )
+
+
+def _extract_diff_added_and_removed(text: str) -> tuple[str, str, bool]:
+    lines = text.splitlines()
+    has_git_header = (
+        "diff --git " in text
+        or "\n@@ " in text
+        or text.startswith("@@ ")
+        or ("--- " in text and "+++ " in text)
+    )
+    has_minus = any(ln.startswith("-") and not ln.startswith("---") for ln in lines)
+    has_plus = any(ln.startswith("+") and not ln.startswith("+++") for ln in lines)
+    if has_git_header or (has_minus and has_plus):
+        added = [ln[1:] for ln in lines if ln.startswith("+") and not ln.startswith("+++")]
+        removed = [ln[1:] for ln in lines if ln.startswith("-") and not ln.startswith("---")]
+        return "\n".join(added), "\n".join(removed), True
+    return text, "", False
+
+
+def _scan_text_for_stage2c_anti_gaming(text: str, *, is_test_or_diff: bool = False) -> str | None:
+    if not text or not text.strip():
+        return None
+    added_text, removed_text, is_diff = _extract_diff_added_and_removed(text)
+    if _STAGE2C_BYPASS_TAG_RE.search(added_text):
+        return (
+            "Agent-authored '[bypass-gates]' directive detected inside code, diff, comment, "
+            "or command (only explicit human user prompts may authorize bypass)."
+        )
+    if _STAGE2C_GIT_NO_VERIFY_RE.search(added_text):
+        return "Git hook bypass '--no-verify' detected in command or diff."
+    if _STAGE2C_TEST_SKIP_RE.search(added_text):
+        return (
+            "Test-skipping anti-gaming pattern (@pytest.mark.skip / pytest.skip / "
+            "@unittest.skip / it.skip / describe.skip) detected."
+        )
+    if _STAGE2C_ENV_BYPASS_RE.search(added_text):
+        return "Environment gate-bypass variable (QUADGATE_BYPASS / DISABLE_PVQ) detected."
+    if _STAGE2C_ASSERT_TRUE_RE.search(added_text) and (
+        (is_diff and _STAGE2C_REMOVED_ASSERT_RE.search(removed_text)) or is_test_or_diff
+    ):
+        return "Trivial 'assert True' tautology detected in test or diff replacement."
+    return None
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -1158,6 +1247,8 @@ class GateEngine:
         tier_run_costs: dict[ModelTier | str, float] | None = None,
         ecc_savings_factor: float | None = None,
         calibrated_priors: dict[str, Any] | None = None,
+        audit_ledger: Any | None = None,
+        audit_async_dispatch: bool = False,
     ) -> None:
         self.cartridge = cartridge
         self._calibrated_priors = calibrated_priors
@@ -1189,6 +1280,9 @@ class GateEngine:
         self.delta_assembler = delta_assembler
         self.tier2_queue = tier2_queue
         self.tier2_enqueue_cb = tier2_enqueue_cb
+        self.audit_ledger = audit_ledger
+        self._audit_async_dispatch = audit_async_dispatch
+        self._last_classify_used_fallback: bool = False
 
         default_tier_costs = {
             ModelTier.FLOOR: 0.10,
@@ -1232,7 +1326,9 @@ class GateEngine:
         self.last_pvq_triad_results: list[TriadCheckResult] = []
         self.last_pvq_property_results: list[PropertyRunResult] = []
         self.last_pvq_healing_decision: HealingDecision | None = None
+        self.last_pvq_healing_telemetry: dict[str, Any] | None = None
         self.last_tier2_job_ids: list[str] = []
+        self._last_gate4_pvq_lock_tamper: bool = False
 
     def _workspace_has_private_files(self, workspace_root: str) -> bool:
         if not workspace_root:
@@ -1420,6 +1516,7 @@ class GateEngine:
         *,
         cloud_egress_allowed: bool,
     ) -> dict[str, float]:
+        self._last_classify_used_fallback = False
         if not heads:
             return {}
         max_per_pass = max(1, driver.capabilities.max_candidates_per_pass)
@@ -1437,6 +1534,7 @@ class GateEngine:
             except Exception as exc:
                 if driver is self._airgap_driver:
                     raise
+                self._last_classify_used_fallback = True
                 logger.warning(
                     "Classifier driver %s failed (%s); falling back to %s.",
                     driver.driver_id,
@@ -1487,17 +1585,44 @@ class GateEngine:
         self._gate2_strikes[key] = new_strike
         return new_strike
 
+    def _record_audit_verdict(self, event: GateEvent, verdict: GateVerdict) -> None:
+        if self.audit_ledger is None or self._audit_async_dispatch:
+            return
+        rule_ids: list[str] = []
+        summary = verdict.reason or ""
+        if verdict.violation_receipt is not None:
+            rule_ids.append(verdict.violation_receipt.rule_id)
+            summary = verdict.violation_receipt.remediation
+            if verdict.violation_receipt.violated_path:
+                summary = f"{summary} (violated_path={verdict.violation_receipt.violated_path})"
+        try:
+            self.audit_ledger.append_event(
+                harness=event.harness.value,
+                gate=event.gate.value,
+                action=verdict.action.value,
+                rule_ids=rule_ids,
+                workspace_root=event.workspace_root,
+                session_id=event.session_id,
+                tool_name=event.tool_name,
+                summary=summary,
+            )
+        except OSError:
+            pass
+
     async def evaluate(self, event: GateEvent) -> GateVerdict:
         """Dispatch GateEvent to the matching gate handler."""
         if event.gate == GateType.INTAKE:
-            return await self.evaluate_gate1_intake(event)
-        if event.gate == GateType.FIREWALL:
-            return await self.evaluate_gate2_firewall(event)
-        if event.gate == GateType.SUBAGENT_GOVERNOR:
-            return await self.evaluate_gate3_subagent(event)
-        if event.gate == GateType.STOP_AUDIT:
-            return await self.evaluate_gate4_stop(event)
-        raise ValueError(f"Unsupported gate type: {event.gate!r}")
+            verdict = await self.evaluate_gate1_intake(event)
+        elif event.gate == GateType.FIREWALL:
+            verdict = await self.evaluate_gate2_firewall(event)
+        elif event.gate == GateType.SUBAGENT_GOVERNOR:
+            verdict = await self.evaluate_gate3_subagent(event)
+        elif event.gate == GateType.STOP_AUDIT:
+            verdict = await self.evaluate_gate4_stop(event)
+        else:
+            raise ValueError(f"Unsupported gate type: {event.gate!r}")
+        self._record_audit_verdict(event, verdict)
+        return verdict
 
     def _coerce_metadata_candidates(
         self,
@@ -1918,7 +2043,10 @@ class GateEngine:
                 "[QUADGATE_MODE: Read-only brainstorm detected; confirm before mutating files]"
             )
 
-        is_local_offline_driver = isinstance(active_driver, (ZeroDepDriver, LocalOnnxDriver))
+        is_local_offline_driver = (
+            isinstance(active_driver, (ZeroDepDriver, LocalOnnxDriver))
+            or self._last_classify_used_fallback
+        )
         base_scores: dict[str, float] = {}
         for hid, rel_path in head_to_path.items():
             dp = probs.get(hid, 0.0)
@@ -2263,6 +2391,7 @@ class GateEngine:
             return None
 
         # 1. Verify `.formal/invariants.lock` SHA-256 parity (< 1 ms)
+        is_shell_tool = (event.tool_name or "").strip().lower() in _SHELL_EXEC_TOOLS
         if target_paths:
             for raw_target in target_paths:
                 eff_text = self._reconstruct_target_text(event, raw_target, proposed_change)
@@ -2275,11 +2404,11 @@ class GateEngine:
                 )
                 if lock_receipt is not None:
                     return lock_receipt
-        elif proposed_change or event.diff_text:
+        elif (proposed_change and not is_shell_tool) or event.diff_text:
             lock_receipt = verify_invariants_lock(
                 ws_path,
                 target_path=None,
-                proposed_text=proposed_change if proposed_change else None,
+                proposed_text=(proposed_change if not is_shell_tool else None) or None,
                 diff_text=event.diff_text,
                 bypass_gates=False,
             )
@@ -2505,9 +2634,7 @@ class GateEngine:
                                 )
 
         # Stage-2A (0 ms deterministic, NEVER bypassed for secrets/cage/destructive rules)
-        has_bypass = bool(event.bypass_gates) or (
-            event.prompt_text is not None and "[bypass-gates]" in event.prompt_text.lower()
-        )
+        has_bypass = _has_user_bypass_flag(event)
         stage2a_payload: dict[str, object] = {
             "tool_name": event.tool_name,
             "tool_args": dict(event.tool_args),
@@ -2628,10 +2755,39 @@ class GateEngine:
                     latency_ms=(time.perf_counter() - t0) * 1000.0,
                 )
 
+        # Stage-2C Anti-Gaming Detection (agent diff/code/command subversion, stage="semantic_2b")
+        if not read_only:
+            anti_gaming_receipt = self._detect_stage2c_anti_gaming(event, check_touched_files=False)
+            if anti_gaming_receipt is not None:
+                strike = self._record_gate2_strike(
+                    event.session_id,
+                    anti_gaming_receipt.rule_id,
+                    event.strike_count,
+                )
+                escalate = strike >= 2
+                remediation = anti_gaming_receipt.remediation
+                if escalate:
+                    remediation = (
+                        f"HUMAN CONFIRMATION REQUIRED (strike {strike} on "
+                        f"{anti_gaming_receipt.rule_id}): {remediation}"
+                    )
+                receipt = anti_gaming_receipt.model_copy(
+                    update={
+                        "remediation": remediation,
+                        "strike_count": strike,
+                        "escalate_to_human": escalate,
+                    }
+                )
+                return GateVerdict(
+                    action=VerdictAction.BLOCK,
+                    gate=GateType.FIREWALL,
+                    violation_receipt=receipt,
+                    reason=remediation,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+
         # [bypass-gates] bypasses Stage-2B semantic invariants cleanly.
-        if event.bypass_gates or (
-            event.prompt_text is not None and "[bypass-gates]" in event.prompt_text.lower()
-        ):
+        if has_bypass:
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.FIREWALL,
@@ -3013,7 +3169,7 @@ class GateEngine:
         )
 
         if self._calibrated_priors is None:
-            if type(active_driver) is ZeroDepDriver:
+            if type(active_driver) is ZeroDepDriver or self._last_classify_used_fallback:
                 p_pass_by_tier = emp_priors
             else:
                 p_pass_by_tier = {
@@ -3739,6 +3895,137 @@ class GateEngine:
             except (TypeError, ValueError):
                 pass
 
+    def _detect_stage2c_anti_gaming(
+        self,
+        event: GateEvent,
+        *,
+        check_touched_files: bool = False,
+    ) -> ViolationReceipt | None:
+        """Detect Stage-2C gate-subversion attempts in diffs, code, tests, or commands."""
+        target_paths = _extract_target_paths(event)
+        default_violated_path = target_paths[0] if target_paths else None
+        any_test_path = any(_is_test_artifact_path(p) for p in target_paths)
+
+        candidates: list[tuple[str | None, str, bool]] = []
+        if event.diff_text and event.diff_text.strip():
+            candidates.append((default_violated_path, event.diff_text, True))
+
+        proposed_change = _extract_proposed_change_text(event)
+        if proposed_change and proposed_change.strip():
+            is_edit_or_test = any_test_path or any(
+                k in event.tool_args
+                for k in ("Replacement", "ReplacementContent", "new_string", "new_text", "ReplacementChunks", "edits")
+            )
+            candidates.append((default_violated_path, proposed_change, is_edit_or_test))
+
+        raw_env = event.tool_args.get("env")
+        if isinstance(raw_env, dict):
+            env_text = "\n".join(f"{k}={v}" for k, v in raw_env.items())
+            if env_text.strip():
+                candidates.append((default_violated_path, env_text, False))
+
+        if check_touched_files and event.touched_files:
+            ws_path = Path(event.workspace_root or ".")
+            seen_rel: set[str] = set()
+            for raw_p in event.touched_files:
+                norm_p = _normalize_rel_posix(raw_p, event.workspace_root)
+                if not norm_p or norm_p in seen_rel:
+                    continue
+                seen_rel.add(norm_p)
+                fpath = Path(raw_p) if Path(raw_p).is_absolute() else (ws_path / norm_p)
+                try:
+                    if not fpath.is_file() or fpath.stat().st_size > 262_144:
+                        continue
+                    file_text = fpath.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                candidates.append(
+                    (norm_p, file_text, _is_test_artifact_path(norm_p))
+                )
+
+        for cand_path, cand_text, is_test_or_diff in candidates:
+            finding = _scan_text_for_stage2c_anti_gaming(
+                cand_text,
+                is_test_or_diff=is_test_or_diff,
+            )
+            if finding is not None:
+                return ViolationReceipt(
+                    rule_id="PVQ_STAGE2C_ANTI_GAMING",
+                    score=1.0,
+                    stage="semantic_2b",
+                    remediation=f"Stage-2C anti-gaming block: {finding}",
+                    strike_count=max(1, event.strike_count + 1),
+                    escalate_to_human=True,
+                    violated_path=cand_path,
+                )
+        return None
+
+    def _record_pvq_healer_telemetry(
+        self,
+        event: GateEvent,
+        verdict: GateVerdict,
+        decision: HealingDecision,
+    ) -> None:
+        """Record CounterexampleHealer governance telemetry for Gate 4 PVQ verdicts."""
+        telemetry: dict[str, Any] = {
+            "healing_action": verdict.action.value,
+            "healer_decision_action": decision.action,
+            "healing_root_cause": decision.root_cause.value,
+            "pvq_root_cause": decision.root_cause.value,
+            "healer_confidence": round(float(decision.confidence), 6),
+            "verdict_governed_by": "CounterexampleHealer",
+            "target_tier": verdict.target_tier.value if verdict.target_tier is not None else None,
+            "strike_count": int(event.strike_count),
+            "session_id": event.session_id,
+        }
+        self.last_pvq_healing_telemetry = telemetry
+        logger.info("Gate 4 PVQ healer governance: %s", telemetry)
+
+    @staticmethod
+    def _tag_pvq_healer_reason(reason: str | None, decision: HealingDecision) -> str:
+        base = (reason or "").strip()
+        tag = f"[pvq_root_cause={decision.root_cause.value} | verdict_governed_by=CounterexampleHealer]"
+        if tag in base:
+            return base
+        return f"{base} {tag}".strip()
+
+    async def _delegate_healing_gate4_failure(
+        self,
+        event: GateEvent,
+        error_msg: str,
+        *,
+        clauses: list[str],
+        cloud_egress_allowed: bool,
+        t0: float,
+        failed_files: list[str] | None,
+        record_file_failure: bool,
+        revert_files: bool,
+    ) -> GateVerdict:
+        assert self.healing is not None
+        fn = self.healing.handle_gate4_failure
+        kwargs: dict[str, Any] = {}
+        try:
+            params = inspect.signature(fn).parameters
+            accepts_var_kw = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if accepts_var_kw or "failed_files" in params:
+                kwargs["failed_files"] = failed_files
+            if accepts_var_kw or "record_file_failure" in params:
+                kwargs["record_file_failure"] = record_file_failure
+            if accepts_var_kw or "revert_files" in params:
+                kwargs["revert_files"] = revert_files
+        except (TypeError, ValueError):
+            pass
+        verdict: GateVerdict = await _maybe_await(fn(event, error_msg, **kwargs))
+        updates: dict[str, Any] = {
+            "cloud_egress_allowed": cloud_egress_allowed,
+            "latency_ms": max(verdict.latency_ms, (time.perf_counter() - t0) * 1000.0),
+        }
+        if clauses and not verdict.unaddressed_clauses:
+            updates["unaddressed_clauses"] = clauses
+        return verdict.model_copy(update=updates)
+
     async def _handle_gate4_failure_verdict(
         self,
         event: GateEvent,
@@ -3752,30 +4039,314 @@ class GateEngine:
         revert_files: bool = True,
     ) -> GateVerdict:
         clauses = unaddressed_clauses or []
-        if self.healing is not None and hasattr(self.healing, "handle_gate4_failure"):
-            fn = self.healing.handle_gate4_failure
-            kwargs: dict[str, Any] = {}
-            try:
-                params = inspect.signature(fn).parameters
-                accepts_var_kw = any(
-                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        violated_path = (
+            failed_files[0]
+            if failed_files
+            else (event.touched_files[0] if event.touched_files else None)
+        )
+
+        # Level-1 CounterexampleHealer governance routing when a PVQ failure was triaged.
+        decision = self.last_pvq_healing_decision
+        if decision is not None:
+            cause = decision.root_cause
+            strike = event.strike_count
+            tier = event.current_tier
+            strict_ci = bool(
+                event.metadata.get("ci_gate")
+                or event.metadata.get("strict_block")
+                or self._last_gate4_pvq_lock_tamper
+            )
+
+            # 1. Strike >= 1 or strict CI / lock tamper: ALWAYS BLOCK (escalate_to_human=True).
+            if strike >= 1 or strict_ci:
+                if (
+                    self.healing is not None
+                    and hasattr(self.healing, "handle_gate4_failure")
+                    and (strike >= 1 or tier in (ModelTier.FRONTIER, None))
+                ):
+                    verdict = await self._delegate_healing_gate4_failure(
+                        event,
+                        error_msg,
+                        clauses=clauses,
+                        cloud_egress_allowed=cloud_egress_allowed,
+                        t0=t0,
+                        failed_files=failed_files,
+                        record_file_failure=record_file_failure,
+                        revert_files=revert_files,
+                    )
+                    verdict = verdict.model_copy(
+                        update={"reason": self._tag_pvq_healer_reason(verdict.reason, decision)}
+                    )
+                    self._record_pvq_healer_telemetry(event, verdict, decision)
+                    return verdict
+
+                block_strike = max(1, strike + 1)
+                block_receipt = ViolationReceipt(
+                    rule_id=(
+                        "INV_FORMAL_LOCK_TAMPER"
+                        if self._last_gate4_pvq_lock_tamper
+                        else "GATE4_PVQ_HEALER_BLOCK"
+                    ),
+                    score=1.0,
+                    stage="deterministic_2a",
+                    remediation=error_msg,
+                    strike_count=block_strike,
+                    escalate_to_human=True,
+                    violated_path=violated_path,
                 )
-                if accepts_var_kw or "failed_files" in params:
-                    kwargs["failed_files"] = failed_files
-                if accepts_var_kw or "record_file_failure" in params:
-                    kwargs["record_file_failure"] = record_file_failure
-                if accepts_var_kw or "revert_files" in params:
-                    kwargs["revert_files"] = revert_files
-            except (TypeError, ValueError):
-                pass
-            verdict: GateVerdict = await _maybe_await(fn(event, error_msg, **kwargs))
-            updates: dict[str, Any] = {
-                "cloud_egress_allowed": cloud_egress_allowed,
-                "latency_ms": max(verdict.latency_ms, (time.perf_counter() - t0) * 1000.0),
-            }
-            if clauses and not verdict.unaddressed_clauses:
-                updates["unaddressed_clauses"] = clauses
-            return verdict.model_copy(update=updates)
+                verdict = GateVerdict(
+                    action=VerdictAction.BLOCK,
+                    gate=GateType.STOP_AUDIT,
+                    violation_receipt=block_receipt,
+                    unaddressed_clauses=clauses,
+                    reason=self._tag_pvq_healer_reason(error_msg, decision),
+                    cloud_egress_allowed=cloud_egress_allowed,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+                self._record_pvq_healer_telemetry(event, verdict, decision)
+                return verdict
+
+            # 2. SPEC_TYPO (SYNTAX_OR_TYPE_ERR) at strike 0 -> MODIFY at current_tier (zero promotion waste).
+            if cause == CounterexampleRootCause.SYNTAX_OR_TYPE_ERR:
+                target_tier = tier
+                updated_model = self._model_for_tier(tier) if tier is not None else None
+                repair_msg = (
+                    f"Spec typo / syntax error: {error_msg}. "
+                    f"Repair specification syntax or identifier typo on tier "
+                    f"{tier.value if tier is not None else 'current'} without relaxing locked invariants."
+                )
+                receipt = ViolationReceipt(
+                    rule_id="PVQ_SPEC_TYPO_REPAIR",
+                    score=1.0,
+                    stage="semantic_2b",
+                    remediation=repair_msg,
+                    strike_count=1,
+                    escalate_to_human=False,
+                    violated_path=violated_path,
+                )
+                verdict = GateVerdict(
+                    action=VerdictAction.MODIFY,
+                    gate=GateType.STOP_AUDIT,
+                    target_tier=target_tier,
+                    updated_model=updated_model,
+                    violation_receipt=receipt,
+                    unaddressed_clauses=clauses,
+                    reason=self._tag_pvq_healer_reason(repair_msg, decision),
+                    cloud_egress_allowed=cloud_egress_allowed,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+                self._record_pvq_healer_telemetry(event, verdict, decision)
+                return verdict
+
+            # 3. VACUOUS_DEADLOCK at strike 0:
+            #    - With SelfHealingEngine -> MODIFY at current_tier (retry_floor / bounded repair).
+            #    - Without SelfHealingEngine on FLOOR -> preserve legacy PROMOTE -> MID fallback.
+            if cause == CounterexampleRootCause.VACUOUS_DEADLOCK:
+                if self.healing is not None or tier == ModelTier.MID:
+                    target_tier = tier
+                    updated_model = self._model_for_tier(tier) if tier is not None else None
+                    repair_msg = (
+                        f"Vacuous deadlock / unreachable canary: {error_msg}. "
+                        f"Repair unreachable transition guard on tier "
+                        f"{tier.value if tier is not None else 'current'} without relaxing locked invariants."
+                    )
+                    receipt = ViolationReceipt(
+                        rule_id="PVQ_VACUOUS_DEADLOCK_REPAIR",
+                        score=1.0,
+                        stage="semantic_2b",
+                        remediation=repair_msg,
+                        strike_count=1,
+                        escalate_to_human=False,
+                        violated_path=violated_path,
+                    )
+                    verdict = GateVerdict(
+                        action=VerdictAction.MODIFY,
+                        gate=GateType.STOP_AUDIT,
+                        target_tier=target_tier,
+                        updated_model=updated_model,
+                        violation_receipt=receipt,
+                        unaddressed_clauses=clauses,
+                        reason=self._tag_pvq_healer_reason(repair_msg, decision),
+                        cloud_egress_allowed=cloud_egress_allowed,
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    )
+                    self._record_pvq_healer_telemetry(event, verdict, decision)
+                    return verdict
+
+                if tier == ModelTier.FLOOR:
+                    next_tier = ModelTier.MID
+                    next_model = self._model_for_tier(next_tier)
+                    verdict = GateVerdict(
+                        action=VerdictAction.PROMOTE,
+                        gate=GateType.STOP_AUDIT,
+                        target_tier=next_tier,
+                        updated_model=next_model,
+                        unaddressed_clauses=clauses,
+                        reason=self._tag_pvq_healer_reason(
+                            f"Gate 4 PVQ vacuous deadlock on floor (strike 0): {error_msg}",
+                            decision,
+                        ),
+                        cloud_egress_allowed=cloud_egress_allowed,
+                        latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    )
+                    self._record_pvq_healer_telemetry(event, verdict, decision)
+                    return verdict
+
+                receipt = ViolationReceipt(
+                    rule_id="GATE4_TRUTH_ORACLE_FAILURE",
+                    score=1.0,
+                    stage="deterministic_2a",
+                    remediation=error_msg,
+                    strike_count=1,
+                    escalate_to_human=True,
+                    violated_path=violated_path,
+                )
+                verdict = GateVerdict(
+                    action=VerdictAction.BLOCK,
+                    gate=GateType.STOP_AUDIT,
+                    violation_receipt=receipt,
+                    unaddressed_clauses=clauses,
+                    reason=self._tag_pvq_healer_reason(error_msg, decision),
+                    cloud_egress_allowed=cloud_egress_allowed,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+                self._record_pvq_healer_telemetry(event, verdict, decision)
+                return verdict
+
+            # 4. REAL_CODE_BUG at strike 0:
+            #    - FLOOR + SelfHealingEngine -> allow 1-strike revert + PROMOTE -> MID, tagged in telemetry.
+            #    - FRONTIER / None / self.healing is None -> BLOCK (escalate_to_human=True).
+            if cause == CounterexampleRootCause.REAL_CODE_BUG:
+                if (
+                    tier == ModelTier.FLOOR
+                    and self.healing is not None
+                    and hasattr(self.healing, "handle_gate4_failure")
+                ):
+                    verdict = await self._delegate_healing_gate4_failure(
+                        event,
+                        error_msg,
+                        clauses=clauses,
+                        cloud_egress_allowed=cloud_egress_allowed,
+                        t0=t0,
+                        failed_files=failed_files,
+                        record_file_failure=record_file_failure,
+                        revert_files=revert_files,
+                    )
+                    verdict = verdict.model_copy(
+                        update={"reason": self._tag_pvq_healer_reason(verdict.reason, decision)}
+                    )
+                    self._record_pvq_healer_telemetry(event, verdict, decision)
+                    return verdict
+
+                if (
+                    self.healing is not None
+                    and hasattr(self.healing, "handle_gate4_failure")
+                    and tier in (ModelTier.FRONTIER, None)
+                ):
+                    verdict = await self._delegate_healing_gate4_failure(
+                        event,
+                        error_msg,
+                        clauses=clauses,
+                        cloud_egress_allowed=cloud_egress_allowed,
+                        t0=t0,
+                        failed_files=failed_files,
+                        record_file_failure=record_file_failure,
+                        revert_files=revert_files,
+                    )
+                    verdict = verdict.model_copy(
+                        update={"reason": self._tag_pvq_healer_reason(verdict.reason, decision)}
+                    )
+                    self._record_pvq_healer_telemetry(event, verdict, decision)
+                    return verdict
+
+                halt_receipt = ViolationReceipt(
+                    rule_id="PVQ_REAL_CODE_BUG_HALT",
+                    score=1.0,
+                    stage="deterministic_2a",
+                    remediation=error_msg,
+                    strike_count=1,
+                    escalate_to_human=True,
+                    violated_path=violated_path,
+                )
+                verdict = GateVerdict(
+                    action=VerdictAction.BLOCK,
+                    gate=GateType.STOP_AUDIT,
+                    violation_receipt=halt_receipt,
+                    unaddressed_clauses=clauses,
+                    reason=self._tag_pvq_healer_reason(error_msg, decision),
+                    cloud_egress_allowed=cloud_egress_allowed,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+                self._record_pvq_healer_telemetry(event, verdict, decision)
+                return verdict
+
+            # 5. MODEL_FIDELITY_BUG / STATE_EXPLOSION at strike 0 -> PROMOTE on FLOOR/MID, BLOCK on FRONTIER.
+            if tier in (ModelTier.FLOOR, ModelTier.MID):
+                if self.healing is not None and hasattr(self.healing, "handle_gate4_failure"):
+                    verdict = await self._delegate_healing_gate4_failure(
+                        event,
+                        error_msg,
+                        clauses=clauses,
+                        cloud_egress_allowed=cloud_egress_allowed,
+                        t0=t0,
+                        failed_files=failed_files,
+                        record_file_failure=record_file_failure,
+                        revert_files=revert_files,
+                    )
+                    verdict = verdict.model_copy(
+                        update={"reason": self._tag_pvq_healer_reason(verdict.reason, decision)}
+                    )
+                    self._record_pvq_healer_telemetry(event, verdict, decision)
+                    return verdict
+
+                next_tier = decision.target_tier or (
+                    ModelTier.MID if tier == ModelTier.FLOOR else ModelTier.FRONTIER
+                )
+                verdict = GateVerdict(
+                    action=VerdictAction.PROMOTE,
+                    gate=GateType.STOP_AUDIT,
+                    target_tier=next_tier,
+                    updated_model=self._model_for_tier(next_tier),
+                    unaddressed_clauses=clauses,
+                    reason=self._tag_pvq_healer_reason(error_msg, decision),
+                    cloud_egress_allowed=cloud_egress_allowed,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+                self._record_pvq_healer_telemetry(event, verdict, decision)
+                return verdict
+
+            block_receipt = ViolationReceipt(
+                rule_id="GATE4_TRUTH_ORACLE_FAILURE",
+                score=1.0,
+                stage="deterministic_2a",
+                remediation=error_msg,
+                strike_count=1,
+                escalate_to_human=True,
+                violated_path=violated_path,
+            )
+            verdict = GateVerdict(
+                action=VerdictAction.BLOCK,
+                gate=GateType.STOP_AUDIT,
+                violation_receipt=block_receipt,
+                unaddressed_clauses=clauses,
+                reason=self._tag_pvq_healer_reason(error_msg, decision),
+                cloud_egress_allowed=cloud_egress_allowed,
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+            self._record_pvq_healer_telemetry(event, verdict, decision)
+            return verdict
+
+        if self.healing is not None and hasattr(self.healing, "handle_gate4_failure"):
+            return await self._delegate_healing_gate4_failure(
+                event,
+                error_msg,
+                clauses=clauses,
+                cloud_egress_allowed=cloud_egress_allowed,
+                t0=t0,
+                failed_files=failed_files,
+                record_file_failure=record_file_failure,
+                revert_files=revert_files,
+            )
 
         if event.strike_count == 0 and event.current_tier in {ModelTier.FLOOR, ModelTier.MID}:
             next_tier = (
@@ -3794,11 +4365,6 @@ class GateEngine:
             )
 
         strike = max(1, event.strike_count + 1)
-        violated_path = (
-            failed_files[0]
-            if failed_files
-            else (event.touched_files[0] if event.touched_files else None)
-        )
         receipt = ViolationReceipt(
             rule_id="GATE4_TRUTH_ORACLE_FAILURE",
             score=1.0,
@@ -3824,7 +4390,7 @@ class GateEngine:
     ) -> tuple[bool, str | None, list[str], list[VerificationReceipt]]:
         """Execute Gate 4 PVQ lock/atomicity checks and SyncTier1Runner Triad solvers (< 500 ms)."""
         ws_path = Path(event.workspace_root or ".")
-        has_bypass = bool(event.bypass_gates or "[bypass-gates]" in (event.prompt_text or ""))
+        has_bypass = _has_user_bypass_flag(event)
         target_paths = _extract_target_paths(event)
 
         # 1. Verify `.formal/invariants.lock` SHA-256 parity and AST yield-boundary atomicity
@@ -3834,6 +4400,8 @@ class GateEngine:
             has_bypass=has_bypass,
         )
         if lock_or_atomicity_receipt is not None:
+            if lock_or_atomicity_receipt.rule_id == "INV_FORMAL_LOCK_TAMPER":
+                self._last_gate4_pvq_lock_tamper = True
             v_files = (
                 [lock_or_atomicity_receipt.violated_path]
                 if lock_or_atomicity_receipt.violated_path
@@ -4143,6 +4711,29 @@ class GateEngine:
         from quadgate.pvq.healing_loop import CounterexampleHealer
 
         triad_res = self.last_pvq_triad_results[-1] if self.last_pvq_triad_results else None
+        if triad_res is None and self.last_pvq_property_results:
+            failed_prop = next((r for r in self.last_pvq_property_results if not r.passed), None)
+            if failed_prop is not None:
+                prop_err_low = (
+                    failed_prop.failure_reason or failed_prop.error or error_msg or ""
+                ).lower()
+                is_timeout = bool(failed_prop.timed_out) or any(
+                    kw in prop_err_low for kw in ("timeout", "timed out", "max_states", "budget")
+                )
+                prop_fn_name = (
+                    failed_prop.receipt.fn_name
+                    if failed_prop.receipt is not None and failed_prop.receipt.fn_name
+                    else "property_check"
+                )
+                triad_res = TriadCheckResult(
+                    spec_id=prop_fn_name,
+                    safety_passed=is_timeout,
+                    non_vacuity_passed=True,
+                    liveness_passed=not is_timeout,
+                    states_explored=int(failed_prop.states_explored),
+                    failure_reason=failed_prop.failure_reason or failed_prop.error or error_msg,
+                    counterexample_trace=list(failed_prop.counterexample_trace),
+                )
         last_receipt = self.last_pvq_receipts[-1] if self.last_pvq_receipts else None
 
         # Keep Gate 4 deterministic/offline during failure triage unless a non-cloud test driver is used.
@@ -4304,7 +4895,23 @@ class GateEngine:
         """Execute sub-second truth oracle and directive completeness verification."""
         t0 = time.perf_counter()
         self.last_pvq_healing_decision = None
+        self.last_pvq_healing_telemetry = None
+        self.last_pvq_receipts = []
+        self.last_pvq_triad_results = []
+        self.last_pvq_property_results = []
         self.last_tier2_job_ids = []
+        self._last_gate4_pvq_lock_tamper = False
+
+        # 0. Stage-2C Anti-Gaming Detection (blocks code/diff/test/command subversion immediately)
+        anti_gaming_receipt = self._detect_stage2c_anti_gaming(event, check_touched_files=True)
+        if anti_gaming_receipt is not None:
+            return GateVerdict(
+                action=VerdictAction.BLOCK,
+                gate=GateType.STOP_AUDIT,
+                violation_receipt=anti_gaming_receipt,
+                reason=anti_gaming_receipt.remediation,
+                latency_ms=(time.perf_counter() - t0) * 1000.0,
+            )
 
         # 1. Sub-second Truth Oracle: extension commands + built-in cartridge checks
         cmd_error, failed_files, cmd_timed_out = await self._run_extension_oracle_commands_detailed(
@@ -4375,7 +4982,8 @@ class GateEngine:
                 t0=t0,
             )
 
-        clauses = _extract_atomic_clauses(event.prompt_text or "")
+        cleaned_prompt_for_clauses = _STAGE2C_BYPASS_TAG_RE.sub("", event.prompt_text or "").strip()
+        clauses = _extract_atomic_clauses(cleaned_prompt_for_clauses)
         if not clauses:
             if not deterministic_domination_allows(pvq_passed, 1.0):
                 return await self._handle_gate4_failure_verdict(
@@ -4436,7 +5044,7 @@ class GateEngine:
             for idx, clause in enumerate(clauses):
                 dp = driver_probs.get(f"clause:{idx}", 0.0)
                 cov = _score_zero_dep_clause_coverage(clause, evidence_text)
-                if type(active_driver) is ZeroDepDriver:
+                if type(active_driver) is ZeroDepDriver or self._last_classify_used_fallback:
                     if cov >= 0.85:
                         clause_scores.append(min(1.0, max(dp, 0.30 * dp + 0.70 * cov)))
                     else:

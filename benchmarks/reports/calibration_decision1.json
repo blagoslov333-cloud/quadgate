@@ -1,14 +1,18 @@
 {
   "driver_id": "decision1",
+  "eval_type": "heldout_local_calibration",
   "method": "temperature_scaling",
-  "temperature": 1.0,
+  "temperature": 1.620881,
   "platt_scale": 1.0,
   "platt_bias": 0.0,
   "isotonic_x_knots": [],
   "isotonic_y_knots": [],
-  "ece": 0.025586895810000898,
+  "ece": 0.028837,
+  "isotonic_holdout_ece": 0.034884,
+  "uncalibrated_holdout_ece": 0.075609,
   "max_allowed_ece": 0.05,
-  "sample_count": 6,
-  "dataset_sha256": "c9e0b771da2b2db64cfab3449edeecaa8d9c0a95610ae2833baa740e6687b8af",
-  "created_at_iso": "2026-11-17T15:51:38.259775+00:00"
+  "sample_count": 600,
+  "train_sample_count": 600,
+  "dataset_sha256": "ea0b2e70be9ee742661247ae59a58ff84109662f205eb236b14509a43356f77c",
+  "created_at_iso": "2026-12-06T02:29:58.240728+00:00"
 }

@@ -204,7 +204,7 @@ async def test_shim_end_to_end_over_real_tcp(
         assert rc_fw == 0
         capsys.readouterr()
 
-        # Assigned file-cage violation triggers Gate 2 block over real TCP (exit code 2).
+        # Assigned file-cage violation is blocked fail-closed locally by Stage-2A in <2ms without daemon wait.
         cage_fw = json.dumps(
             {
                 "session_id": "shim-e2e-1",
@@ -222,7 +222,24 @@ async def test_shim_end_to_end_over_real_tcp(
         captured_cage = capsys.readouterr()
         assert "INV_02_CAGE_CONTAINMENT" in captured_cage.err
 
-        # Verify daemon recorded all three shim IPC requests.
+        # Second inside-cage write traverses real TCP to daemon, incrementing stats to 3.
+        cage_ok_fw = json.dumps(
+            {
+                "session_id": "shim-e2e-1",
+                "cwd": str(ws),
+                "assigned_file_cage": ["src/auth/jwt_validator.py"],
+                "tool_name": "Write",
+                "tool_input": {
+                    "file_path": str(ws / "src" / "auth" / "jwt_validator.py"),
+                    "content": "def verify_token(token: str, leeway_sec: int = 15) -> bool:\n    return bool(token)\n",
+                },
+            }
+        )
+        rc_cage_ok = await asyncio.to_thread(run_shim, "claude_code", "firewall", cage_ok_fw)
+        assert rc_cage_ok == 0
+        capsys.readouterr()
+
+        # Verify daemon recorded intake + 2 TCP firewall evaluations (while Stage-2A cage blocked offline).
         stats: dict[str, Any] = await daemon.stats()
         assert stats["total_requests"] == 3
         gate_breakdown: dict[str, int] = stats["gate_breakdown"]

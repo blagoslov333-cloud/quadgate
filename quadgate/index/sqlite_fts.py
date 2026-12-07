@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sqlite3
 import threading
@@ -703,6 +704,95 @@ def _normalize_pass0_scores(
         normalized[gist.rel_path] = round(min(1.0, max(0.0, score)), 4)
 
     return normalized
+
+
+_PROJECT_ROOT_MARKERS = (
+    ".git",
+    "pyproject.toml",
+    "package.json",
+    "Cargo.toml",
+    "go.mod",
+    "quadgate.toml",
+    ".formal",
+)
+_UMBRELLA_ROOT_CACHE: dict[tuple[str, bool], tuple[int, bool]] = {}
+_HOME_NORM_PAIR: tuple[str, str] | None = None
+
+
+def _get_home_norm_pair() -> tuple[str, str]:
+    global _HOME_NORM_PAIR
+    if _HOME_NORM_PAIR is None:
+        home_p = Path.home()
+        home_norm = os.path.normcase(os.path.abspath(str(home_p))).rstrip("\\/")
+        gemini_norm = os.path.normcase(os.path.abspath(str(home_p / ".gemini"))).rstrip("\\/")
+        _HOME_NORM_PAIR = (home_norm, gemini_norm)
+    return _HOME_NORM_PAIR
+
+
+def is_broad_umbrella_workspace_root(workspace_root: str, file_count: int = 0) -> bool:
+    """Return True if `workspace_root` is `$HOME`, a drive root, deleted worktree, or non-project umbrella folder."""
+    raw = str(workspace_root or "").strip()
+    if not raw:
+        return False
+    norm_slashes = raw.replace("\\", "/").lower()
+    cand = Path(raw).expanduser()
+    if "/.gemini/antigravity/worktrees/" in norm_slashes:
+        try:
+            if not cand.exists():
+                return True
+        except OSError:
+            return True
+
+    try:
+        abs_norm = os.path.normcase(os.path.abspath(str(cand))).rstrip("\\/")
+        home_norm, gemini_norm = _get_home_norm_pair()
+    except OSError:
+        return False
+
+    if not abs_norm or abs_norm in {home_norm, gemini_norm} or cand.parent == cand:
+        return True
+
+    over_cap = file_count > 5000
+    cache_key = (abs_norm, over_cap)
+    try:
+        st = os.stat(cand)
+    except OSError:
+        _UMBRELLA_ROOT_CACHE.pop(cache_key, None)
+        return False
+
+    # S_IFDIR == 0o040000
+    if (st.st_mode & 0o170000) != 0o040000:
+        return False
+
+    cached = _UMBRELLA_ROOT_CACHE.get(cache_key)
+    if cached is not None and cached[0] == st.st_mtime_ns:
+        return cached[1]
+
+    result = False
+    try:
+        if any(os.path.exists(os.path.join(str(cand), marker)) for marker in _PROJECT_ROOT_MARKERS):
+            result = False
+        elif over_cap:
+            result = True
+        else:
+            child_git_repos = 0
+            for idx, entry in enumerate(os.scandir(cand)):
+                if idx >= 200:
+                    break
+                if entry.is_dir(follow_symlinks=False) and os.path.exists(
+                    os.path.join(entry.path, ".git")
+                ):
+                    child_git_repos += 1
+                    if child_git_repos >= 4:
+                        result = True
+                        break
+    except OSError:
+        return False
+
+    if len(_UMBRELLA_ROOT_CACHE) >= 64:
+        _UMBRELLA_ROOT_CACHE.clear()
+    _UMBRELLA_ROOT_CACHE[cache_key] = (st.st_mtime_ns, result)
+    return result
 
 
 class SqliteFtsStore:
@@ -1567,8 +1657,9 @@ class SqliteFtsStore:
         *,
         now_ns: int | None = None,
         ttl_days_override: int | None = None,
+        prune_orphans: bool = False,
     ) -> dict[str, int]:
-        """Purge idle unpinned workspaces and expired temporal facts/edges."""
+        """Purge idle unpinned workspaces, umbrella/orphaned crawls, and expired temporal facts/edges."""
         now = now_ns if now_ns is not None else time.time_ns()
         with self._lock:
             conn = self._ensure_initialized()
@@ -1593,7 +1684,7 @@ class SqliteFtsStore:
             # Query unpinned workspaces
             rows = conn.execute(
                 """
-                SELECT workspace_hash, last_accessed_ns, ttl_days
+                SELECT workspace_hash, workspace_root, last_accessed_ns, ttl_days, file_count
                 FROM workspace_meta
                 WHERE pinned = 0
                 """
@@ -1603,10 +1694,16 @@ class SqliteFtsStore:
             ns_per_day = 86_400_000_000_000
             for r in rows:
                 ws_hash = str(r[0])
-                last_accessed = int(r[1])
-                ttl = ttl_days_override if ttl_days_override is not None else int(r[2])
+                ws_root = str(r[1] or "").strip()
+                last_accessed = int(r[2])
+                ttl = ttl_days_override if ttl_days_override is not None else int(r[3])
+                file_cnt = int(r[4] or 0)
                 cutoff_ns = ttl * ns_per_day
-                if (now - last_accessed) > cutoff_ns:
+                if (
+                    (now - last_accessed) > cutoff_ns
+                    or (ws_root and is_broad_umbrella_workspace_root(ws_root, file_cnt))
+                    or (not ws_root and (prune_orphans or file_cnt > 2000))
+                ):
                     expired_ws.append(ws_hash)
 
             purged_gists_count = 0
@@ -1680,6 +1777,7 @@ class SqliteFtsStore:
         *,
         now_ns: int | None = None,
         evict_ttl: bool = True,
+        prune_orphans: bool = False,
         trigram_mode: TrigramMode | str | None = None,
         vacuum_pages: int = 0,
     ) -> IndexCompactionReport:
@@ -1694,7 +1792,7 @@ class SqliteFtsStore:
             purged_facts = 0
             purged_edges = 0
             if evict_ttl:
-                evict_res = self.evict_expired(now_ns=now_ns)
+                evict_res = self.evict_expired(now_ns=now_ns, prune_orphans=prune_orphans)
                 purged_workspaces = evict_res.get("purged_workspaces", 0)
                 purged_gists = evict_res.get("purged_gists", 0)
                 purged_facts = evict_res.get("purged_facts", 0)
@@ -1769,6 +1867,8 @@ class SqliteFtsStore:
 
             auto_vac = conn.execute("PRAGMA auto_vacuum;").fetchone()[0]
             migrated_auto_vacuum = False
+            target_str = str(self.db_path)
+            is_file_db = target_str != ":memory:" and not target_str.startswith("file:")
             if int(auto_vac) == 0:
                 conn.execute("PRAGMA auto_vacuum = INCREMENTAL;")
                 conn.execute("VACUUM;")
@@ -1781,6 +1881,14 @@ class SqliteFtsStore:
                     conn.execute("PRAGMA incremental_vacuum;").fetchall()
                 conn.commit()
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
+                if (
+                    is_file_db
+                    and vacuum_pages <= 0
+                    and purged_gists >= 1000
+                    and self._measure_db_bytes() > 64 * 1024 * 1024
+                ):
+                    conn.execute("VACUUM;")
+                    conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
 
             post_bytes = self._measure_db_bytes()
             reclaimed_bytes = max(0, pre_bytes - post_bytes)
@@ -1971,6 +2079,7 @@ __all__ = [
     "TrigramMode",
     "WorkspaceStorageStats",
     "check_text_air_gap",
+    "is_broad_umbrella_workspace_root",
     "is_sensitive_content",
     "is_sensitive_file",
     "is_sensitive_path",

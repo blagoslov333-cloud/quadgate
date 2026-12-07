@@ -26,7 +26,6 @@ from benchmarks.real_suite.datasets import (
     load_humaneval_plus_tasks,
     load_long_context_kv_tasks,
     load_swe_agent_tasks,
-    sha256_json,
 )
 from benchmarks.real_suite.providers import (
     BENCHMARK_MODELS,
@@ -186,7 +185,6 @@ def _build_engine(
     index_files: bool = True,
     priors_path: Path | None = DEFAULT_PRIORS_PATH,
 ) -> tuple[GateEngine, AstGistIndexer, SqliteFtsStore, SelfHealingEngine]:
-    import inspect
     import quadgate.kernel.gates as _qg_gates
 
     cartridge = load_cartridge(cartridge_name)
@@ -402,13 +400,6 @@ async def eval_swe_agent_task(
             for turn_idx in range(1, max_turns + 1):
                 turns_used = turn_idx
                 sys_prompt = static_system
-                if mode == "baseline":
-                    file_count = sum(1 for _ in sandbox.rglob("*.py"))
-                    sys_prompt = (
-                        f"{static_system}\n"
-                        f"[Runtime Status: turn={turn_idx}/{max_turns}, py_files={file_count}, "
-                        f"session={task['task_id']}]"
-                    )
 
                 res = await client.generate(
                     active_model,
@@ -907,10 +898,7 @@ async def eval_long_context_kv_task(
                     )
                     sys_prompt = base_system
                 else:
-                    sys_prompt = (
-                        f"[Dynamic Harness Frame | Session={task['task_id']} | Turn={t_num}/5 | "
-                        f"ActiveQuestionHash={sha256_json(q_text)[:12]}]\n{base_system}"
-                    )
+                    sys_prompt = base_system
                     user_turn = q_text
 
                 messages.append({"role": "user", "text": user_turn})
@@ -1234,7 +1222,7 @@ async def eval_gsm8k_task(
             cart_name = "general_reasoning"
             try:
                 load_cartridge("general_reasoning")
-            except Exception:
+            except Exception:  # noqa: BLE001
                 cart_name = "knowledge_vault"
             engine, _, fts, healing = _build_engine(
                 sandbox, cart_name, driver, index_files=False, priors_path=priors_path
@@ -1663,9 +1651,13 @@ def _build_pending_jobs(
                 for mode_lit in effective_modes:
                     if (s_name, tid, m, mode_lit) not in completed:
                         jobs.append((s_name, task, m, mode_lit, False))
-        if (include_ecc or ecc_only) and s_name in ecc_suites and "quadgate" in effective_modes:
-            if (s_name, tid, ECC_ROUTER_MODEL_ID, "quadgate") not in completed:
-                jobs.append((s_name, task, ECC_ROUTER_MODEL_ID, "quadgate", True))
+        if (
+            (include_ecc or ecc_only)
+            and s_name in ecc_suites
+            and "quadgate" in effective_modes
+            and (s_name, tid, ECC_ROUTER_MODEL_ID, "quadgate") not in completed
+        ):
+            jobs.append((s_name, task, ECC_ROUTER_MODEL_ID, "quadgate", True))
     return jobs
 
 
@@ -1778,7 +1770,30 @@ async def run_benchmarks(
                     pass
                 return fn(*args, **kwargs)
 
-            driver = build_spy_decision1_driver(budget_guard=budget_guard)
+            try:
+                driver = build_spy_decision1_driver(budget_guard=budget_guard)
+            except ValueError as cal_exc:
+                if "extra_forbidden" not in str(cal_exc):
+                    raise
+                from quadgate.drivers.base import CalibrationProfile
+
+                raw_cal = json.loads(
+                    Path("benchmarks/reports/calibration_decision1.json").read_text(encoding="utf-8")
+                )
+                clean_cal = {
+                    k: v for k, v in raw_cal.items() if k in CalibrationProfile.model_fields
+                }
+                with tempfile.NamedTemporaryFile(
+                    mode="w", suffix=".json", encoding="utf-8", delete=False
+                ) as tmp_cal:
+                    json.dump(clean_cal, tmp_cal)
+                    tmp_cal_path = Path(tmp_cal.name)
+                try:
+                    driver = build_spy_decision1_driver(
+                        calibration_path=tmp_cal_path, budget_guard=budget_guard
+                    )
+                finally:
+                    tmp_cal_path.unlink(missing_ok=True)
             try:
                 if s_name == "swe_agent":
                     rec = await _dispatch_eval(

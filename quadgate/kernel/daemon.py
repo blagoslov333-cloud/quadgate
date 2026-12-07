@@ -50,7 +50,7 @@ from quadgate.index.ast_gists import AstGistIndexer
 from quadgate.index.cochange import CoChangeGraph
 from quadgate.index.delta_capsule import DeltaCapsuleAssembler
 from quadgate.index.slicer import HybridContextSlicer, render_slice
-from quadgate.index.sqlite_fts import SqliteFtsStore
+from quadgate.index.sqlite_fts import SqliteFtsStore, is_broad_umbrella_workspace_root
 from quadgate.index.state_graph import (
     PoisonRejectionError,
     StateGraphStore,
@@ -58,6 +58,7 @@ from quadgate.index.state_graph import (
     format_untrusted_facts,
     format_verified_facts,
 )
+from quadgate.kernel.audit_ledger import AuditLedger
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.gates import GateEngine, ThresholdConfig, TierModelConfig
 from quadgate.kernel.healing import SelfHealingEngine
@@ -110,6 +111,7 @@ class _WorkspaceContext:
     sync_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     sync_in_flight: bool = False
     pending_sync_task: asyncio.Task[None] | None = None
+    audit_ledger: AuditLedger | None = None
 
 
 def _safe_stat_mtime_ns(path: Path | str) -> int:
@@ -214,6 +216,24 @@ def _attach_saved_calibration(
     return driver
 
 
+def _resolve_api_key_with_credentials(api_key_env: str, home_dir: Path) -> str | None:
+    """Resolve `api_key_env` from `os.environ` or fallback `home_dir/credentials.json`."""
+    env_val = (os.environ.get(api_key_env) or "").strip()
+    if env_val:
+        return env_val
+    creds_path = home_dir / "credentials.json"
+    if creds_path.is_file():
+        try:
+            creds = json.loads(creds_path.read_text(encoding="utf-8"))
+            if isinstance(creds, dict):
+                cred_val = str(creds.get(api_key_env) or "").strip()
+                if cred_val:
+                    return cred_val
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def build_driver_from_config(
     driver_name: str | None = None,
     *,
@@ -279,11 +299,13 @@ def build_driver_from_config(
             api_key_env = str(d1_cfg.get("api_key_env", "DECISION1_API_KEY"))
             driver = Decision1Driver(
                 endpoint=str(d1_cfg.get("endpoint", "https://api.decision1.ai/v1/score")),
-                api_key=os.environ.get(api_key_env),
+                api_key=_resolve_api_key_with_credentials(api_key_env, cal_dir.parent),
                 max_heads=int(d1_cfg.get("max_heads", 1000)),
             )
         else:
-            driver = Decision1Driver()
+            driver = Decision1Driver(
+                api_key=_resolve_api_key_with_credentials("DECISION1_API_KEY", cal_dir.parent)
+            )
     elif requested == "jev":
         jev_cfg = classifier_cfg.get("jev", {})
         if isinstance(jev_cfg, dict):
@@ -485,6 +507,7 @@ class QuadGateDaemon:
         self._workspace_lock: asyncio.Lock | None = None
         self._workspace_init_locks: dict[str, asyncio.Lock] = {}
         self._stopped_event: asyncio.Event | None = None
+        self._audit_tasks: set[asyncio.Task[None]] = set()
 
         self._fts_store = SqliteFtsStore(self.home_dir / "pass0.db")
         self._fts_initialized: bool = False
@@ -515,6 +538,7 @@ class QuadGateDaemon:
         home_dir: Path | str | None = None,
         token_path: Path | str | None = None,
         state_path: Path | str | None = None,
+        calibration_dir: Path | str | None = None,
     ) -> QuadGateDaemon:
         """Construct a daemon configured from `quadgate.toml` and optional CLI overrides."""
         data = load_toml_config(config_path)
@@ -552,9 +576,14 @@ class QuadGateDaemon:
         )
 
         resolved_home = resolve_quadgate_home(home_dir)
+        resolved_cal = (
+            Path(calibration_dir).expanduser()
+            if calibration_dir is not None
+            else (resolved_home / "calibration")
+        )
         driver = build_driver_from_config(
             toml_data=data,
-            calibration_dir=resolved_home / "calibration",
+            calibration_dir=resolved_cal,
         )
         return cls(
             daemon_cfg,
@@ -567,6 +596,7 @@ class QuadGateDaemon:
             tiers=tiers,
             idle_timeout_seconds=idle_timeout_seconds,
             hygiene_interval_seconds=hygiene_interval_seconds,
+            calibration_dir=resolved_cal,
         )
 
     @property
@@ -689,7 +719,7 @@ class QuadGateDaemon:
         return QuadGateDaemon._classify_resync_need(ctx, now_mono) is not None
 
     async def _run_periodic_workspace_sync(self, ctx: _WorkspaceContext) -> None:
-        if ctx.sync_in_flight:
+        if ctx.sync_in_flight or is_broad_umbrella_workspace_root(str(ctx.workspace_root)):
             return
         async with ctx.sync_lock:
             if not self._running or self._classify_resync_need(ctx, time.monotonic()) is None:
@@ -719,7 +749,9 @@ class QuadGateDaemon:
                 resync_kind = self._classify_resync_need(ctx, now_mono)
                 if resync_kind is None:
                     return ctx
-                if resync_kind == "dirty":
+                if resync_kind == "dirty" and not is_broad_umbrella_workspace_root(
+                    str(ctx.workspace_root)
+                ):
                     async with ctx.sync_lock:
                         if self._classify_resync_need(ctx, time.monotonic()) is not None:
                             ctx.sync_in_flight = True
@@ -753,7 +785,8 @@ class QuadGateDaemon:
 
             indexer = AstGistIndexer(resolved, cartridge=self.cartridge)
             cochange = CoChangeGraph(resolved)
-            await asyncio.to_thread(self._sync_workspace_index, indexer, cochange)
+            if not is_broad_umbrella_workspace_root(str(resolved)):
+                await asyncio.to_thread(self._sync_workspace_index, indexer, cochange)
 
             ws_state_dir = self.home_dir / "workspaces" / ws_hash
             healing_db = ws_state_dir / "healing.db"
@@ -769,6 +802,18 @@ class QuadGateDaemon:
                 tiers=self.tiers,
                 state_graph=self._state_graph,
             )
+            env_audit = os.environ.get("QUADGATE_AUDIT_LEDGER", "").strip().lower()
+            audit_ledger: AuditLedger | None = None
+            if env_audit not in {"0", "false", "no", "off"} and (
+                env_audit in {"1", "true", "yes", "on"} or (resolved / ".quadgate").is_dir()
+            ):
+                    ledger_target = (
+                        resolved / ".quadgate" / "logs" / "audit_ledger.jsonl"
+                        if resolved.exists()
+                        else ws_state_dir / "audit_ledger.jsonl"
+                    )
+                    audit_ledger = AuditLedger(ledger_target)
+
             engine = GateEngine(
                 self.cartridge,
                 thresholds=self.thresholds,
@@ -782,6 +827,8 @@ class QuadGateDaemon:
                 slicer=self._slicer,
                 delta_assembler=self._delta_assembler,
                 tier2_queue=self.tier2_queue,
+                audit_ledger=audit_ledger,
+                audit_async_dispatch=True,
             )
             sync_mono = time.monotonic()
             ctx = _WorkspaceContext(
@@ -795,6 +842,7 @@ class QuadGateDaemon:
                 last_used_monotonic=sync_mono,
                 last_synced_monotonic=sync_mono,
                 last_root_mtime_ns=_safe_stat_mtime_ns(resolved),
+                audit_ledger=audit_ledger,
             )
             self._workspaces[ws_hash] = ctx
             return ctx
@@ -1720,6 +1768,16 @@ class QuadGateDaemon:
                     ctx.healing.close()
             self._workspaces.clear()
 
+            if self._audit_tasks:
+                pending_audit = [t for t in list(self._audit_tasks) if not t.done()]
+                if pending_audit:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(
+                            asyncio.gather(*pending_audit, return_exceptions=True),
+                            timeout=1.0,
+                        )
+                self._audit_tasks.clear()
+
             with contextlib.suppress(Exception):
                 await self.tier2_queue.stop()
 
@@ -1772,10 +1830,44 @@ class QuadGateDaemon:
             if verdict.latency_ms <= 0.0:
                 verdict = verdict.model_copy(update={"latency_ms": round(elapsed_ms, 4)})
             self._record_stats(event, verdict, elapsed_ms)
+            if ctx.audit_ledger is not None:
+                self._schedule_audit_append(ctx.audit_ledger, event, verdict)
             return verdict
         finally:
             self._inflight_requests = max(0, self._inflight_requests - 1)
             self._last_activity_monotonic = time.monotonic()
+
+    def _schedule_audit_append(
+        self,
+        ledger: AuditLedger,
+        event: GateEvent,
+        verdict: GateVerdict,
+    ) -> None:
+        rule_ids: list[str] = []
+        summary = verdict.reason or ""
+        if verdict.violation_receipt is not None:
+            rule_ids.append(verdict.violation_receipt.rule_id)
+            summary = verdict.violation_receipt.remediation
+            if verdict.violation_receipt.violated_path:
+                summary = f"{summary} (violated_path={verdict.violation_receipt.violated_path})"
+
+        async def _flush() -> None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(
+                    ledger.append_event,
+                    event.harness.value,
+                    event.gate.value,
+                    verdict.action.value,
+                    rule_ids=rule_ids,
+                    workspace_root=event.workspace_root,
+                    session_id=event.session_id,
+                    tool_name=event.tool_name,
+                    summary=summary,
+                )
+
+        task = asyncio.create_task(_flush())
+        self._audit_tasks.add(task)
+        task.add_done_callback(self._audit_tasks.discard)
 
     async def health(self) -> dict[str, object]:
         """Return daemon liveness, uptime, and active driver metadata."""

@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "failClosed": true,
+  "hooks": {
+    "beforeSubmitPrompt": [
+      {
+        "command": "qg-shim --harness cursor --gate intake"
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "qg-shim --harness cursor --gate firewall",
+        "failClosed": true
+      }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "qg-shim --harness cursor --gate firewall",
+        "failClosed": true
+      }
+    ],
+    "beforeReadFile": [
+      {
+        "command": "qg-shim --harness cursor --gate firewall",
+        "failClosed": true
+      }
+    ],
+    "stop": [
+      {
+        "command": "qg-shim --harness cursor --gate stop_audit"
+      }
+    ]
+  }
+}

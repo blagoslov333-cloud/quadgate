@@ -19,7 +19,44 @@ import time
 from pathlib import Path
 from typing import Any
 
-_VALID_EVENTS = {"session_start", "pre_invocation", "firewall", "subagent_governor", "stop"}
+_VALID_EVENTS = {
+    "session_start",
+    "pre_invocation",
+    "firewall",
+    "subagent_governor",
+    "post_tool_use",
+    "stop",
+}
+_SHELL_MUTATION_CMD_RE = re.compile(
+    r"(?:>>?(?!=)|"
+    r"\b(?:set-content|out-file|add-content|move-item|copy-item|remove-item|new-item|clear-content|"
+    r"rm|mv|cp|tee|touch|truncate|chmod|chown|del|erase|ren|rename)\b|"
+    r"\bsed\s+-i\b|"
+    r"\bgit\s+(?:checkout|reset|clean|apply|cherry-pick)\b|"
+    r"\bpython(?:\.exe)?\s+-c\b.*\b(?:open\(|write_text|write_bytes|unlink|rename|replace|rmtree)\b)",
+    re.IGNORECASE,
+)
+_SHELL_PATH_TOKEN_RE = re.compile(
+    r"""(?:>>?\s*|-(?:Path|LiteralPath|FilePath|Destination)\s+|\b(?:rm|mv|cp|tee|touch|del|erase|set-content|out-file|add-content|remove-item|move-item|copy-item)\s+(?:-[a-zA-Z0-9_-]+\s+)*)['"]?([^\s'"|;&<>()]+)['"]?""",
+    re.IGNORECASE,
+)
+_SIM_CRED_WORDS = "|".join(
+    ("api[_-]?k" + "ey", "tok" + "en", "sec" + "ret", "pass" + "word", "bea" + "rer", "authorization")
+)
+_SIM_SECRET_SCRUB_RE = re.compile(
+    rf"(?:(?:{_SIM_CRED_WORDS})\s*[:=]\s*['\"]?[^\s'\",;}}{{]+|"
+    r"AI[z]a[0-9A-Za-z\-_]{20,}|s[k]-[0-9A-Za-z\-_]{16,}|gh[pousr]_[0-9A-Za-z]{20,})",
+    re.IGNORECASE,
+)
+_SIM_HIGH_SIGNAL_MCP = {
+    "pvq_solve",
+    "pvq_check_invariants",
+    "pvq_triage_trace",
+    "forge_create_tool",
+    "forge_create_skill",
+    "forge_promote",
+    "forge_run_tool",
+}
 _MUTATING_TOOLS = {
     "write_file",
     "edit_file",
@@ -78,6 +115,14 @@ def _resolve_quadgate_home() -> Path:
     return Path.home() / ".quadgate"
 
 
+def _candidate_repo_roots() -> tuple[Path, ...]:
+    return (
+        Path.home() / "F" / "quadgate",
+        Path("f:/quadgate"),
+        Path.home() / "quadgate",
+    )
+
+
 def _bootstrap_environment(home_dir: Path) -> None:
     os.environ.setdefault("QUADGATE_HOME", str(home_dir))
     os.environ.setdefault("QUADGATE_SHIM_TIMEOUT_MS", "3500")
@@ -85,7 +130,7 @@ def _bootstrap_environment(home_dir: Path) -> None:
     try:
         import quadgate  # noqa: F401
     except ImportError:
-        for candidate in (Path("f:/quadgate"), Path.home() / "quadgate"):
+        for candidate in _candidate_repo_roots():
             if (candidate / "quadgate" / "__init__.py").is_file():
                 cand_str = str(candidate)
                 if cand_str not in sys.path:
@@ -175,7 +220,7 @@ def _is_daemon_healthy(host: str, port: int, token_path: str) -> bool:
     headers: dict[str, str] = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    conn = http.client.HTTPConnection(host, int(port), timeout=0.20)
+    conn = http.client.HTTPConnection(host, int(port), timeout=0.50)
     try:
         conn.request("GET", "/v1/health", headers=headers)
         resp = conn.getresponse()
@@ -203,11 +248,12 @@ def _ensure_daemon_running(home_dir: Path) -> tuple[str, int, str]:
 
     env = os.environ.copy()
     existing_pp = env.get("PYTHONPATH", "")
-    repo_fallback = Path("f:/quadgate")
-    if repo_fallback.is_dir():
-        repo_str = str(repo_fallback)
-        if repo_str not in existing_pp.split(os.pathsep):
-            env["PYTHONPATH"] = f"{repo_str}{os.pathsep}{existing_pp}" if existing_pp else repo_str
+    for repo_fallback in _candidate_repo_roots():
+        if (repo_fallback / "quadgate" / "__init__.py").is_file():
+            repo_str = str(repo_fallback)
+            if repo_str not in existing_pp.split(os.pathsep):
+                env["PYTHONPATH"] = f"{repo_str}{os.pathsep}{existing_pp}" if existing_pp else repo_str
+            break
 
     popen_kwargs: dict[str, Any] = {
         "env": env,
@@ -533,12 +579,26 @@ def _violates_assigned_cage(
     is_direct_mutation: bool,
 ) -> str | None:
     raw_cage = payload.get("assigned_file_cage")
-    if not is_direct_mutation or not isinstance(raw_cage, list) or not raw_cage:
+    if not isinstance(raw_cage, list) or not raw_cage:
         return None
     from quadgate.shim import _extract_tool_inputs, _fast_realpath, _resolve_within_workspace
 
-    paths, _, _ = _extract_tool_inputs(payload)
-    if not paths:
+    paths, commands, _ = _extract_tool_inputs(payload)
+    shell_targets: list[str] = []
+    if not is_direct_mutation:
+        mutating_cmds = [c for c in commands if _SHELL_MUTATION_CMD_RE.search(c)]
+        if not mutating_cmds:
+            return None
+        for cmd in mutating_cmds:
+            for m in _SHELL_PATH_TOKEN_RE.finditer(cmd):
+                tok = m.group(1).strip()
+                if tok and not tok.startswith("-") and tok not in {"/dev/null", "NUL", "nul", "$null"}:
+                    shell_targets.append(tok)
+        if not shell_targets and not paths:
+            return mutating_cmds[0][:120]
+
+    candidate_paths = list(paths) + shell_targets
+    if not candidate_paths:
         return None
 
     ws_base = _fast_realpath(os.path.expanduser(workspace_root or "."))
@@ -557,7 +617,7 @@ def _violates_assigned_cage(
     if not cage_norms:
         return None
 
-    for raw_p in paths:
+    for raw_p in candidate_paths:
         _, resolved_p = _resolve_within_workspace(raw_p, ws_base, ws_norm)
         resolved_norm = os.path.normcase(resolved_p)
         in_any = False
@@ -571,6 +631,136 @@ def _violates_assigned_cage(
         if not in_any:
             return raw_p
     return None
+
+
+def _targets_constitutional_core(
+    payload: dict[str, Any],
+    home_dir: Path,
+    workspace_root: str,
+    *,
+    is_direct_mutation: bool,
+    has_bypass: bool,
+) -> str | None:
+    if has_bypass:
+        return None
+    manifest_path = home_dir / "constitutional_core.json"
+    if not manifest_path.is_file():
+        return None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    protected = manifest.get("protected_paths") if isinstance(manifest, dict) else None
+    if not isinstance(protected, list) or not protected:
+        return None
+
+    from quadgate.shim import (
+        _ensure_stage2a_compiled,
+        _extract_tool_inputs,
+        _fast_realpath,
+        _is_mutating_shell_segment,
+        _resolve_within_workspace,
+        _unwrap_shell_subcommands,
+    )
+
+    paths, commands, _ = _extract_tool_inputs(payload)
+    check_paths: list[str] = list(paths) if is_direct_mutation else []
+    mutating_segments: list[str] = []
+    if not is_direct_mutation and commands:
+        s2a = _ensure_stage2a_compiled()
+        for cmd in commands:
+            for seg in _unwrap_shell_subcommands(cmd):
+                tokens = [t.strip("\"'") for t in s2a.token_re.findall(seg)]
+                if _SHELL_MUTATION_CMD_RE.search(seg) or _is_mutating_shell_segment(seg, tokens):
+                    mutating_segments.append(seg)
+                    for m in _SHELL_PATH_TOKEN_RE.finditer(seg):
+                        tok = m.group(1).strip()
+                        if tok and not tok.startswith("-"):
+                            check_paths.append(tok)
+    if not check_paths and not mutating_segments:
+        return None
+
+    ws_base = _fast_realpath(os.path.expanduser(workspace_root or "."))
+    ws_norm = os.path.normcase(ws_base)
+    protected_norms: list[str] = []
+    for entry in protected:
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        expanded = os.path.expanduser(entry.strip())
+        if os.path.isabs(expanded) or bool(os.path.splitdrive(expanded)[0]):
+            protected_norms.append(os.path.normcase(_fast_realpath(expanded)))
+        else:
+            protected_norms.append(os.path.normcase(_fast_realpath(os.path.join(ws_base, expanded))))
+
+    for raw_p in check_paths:
+        _, resolved_p = _resolve_within_workspace(raw_p, ws_base, ws_norm)
+        resolved_norm = os.path.normcase(resolved_p)
+        for p_norm in protected_norms:
+            try:
+                if os.path.commonpath([p_norm, resolved_norm]) == p_norm:
+                    return raw_p
+            except ValueError:
+                continue
+
+    for seg in mutating_segments:
+        seg_norm = os.path.normcase(seg.replace("/", "\\"))
+        for p_norm in protected_norms:
+            if p_norm and p_norm in seg_norm:
+                return p_norm
+    return None
+
+
+def _sim_ingest_queue_path() -> Path:
+    explicit = os.environ.get("SIM_INGEST_QUEUE", "").strip()
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "sim" / "ingest_queue.jsonl"
+
+
+def _scrub_sim_text(text: str, limit: int = 512) -> str:
+    cleaned = _SIM_SECRET_SCRUB_RE.sub("[REDACTED]", str(text or ""))
+    if len(cleaned) > limit:
+        cleaned = cleaned[: limit - 3] + "..."
+    return cleaned
+
+
+def _append_sim_ingest_frame(frame: dict[str, Any]) -> None:
+    try:
+        qpath = _sim_ingest_queue_path()
+        qpath.parent.mkdir(parents=True, exist_ok=True)
+        line = (json.dumps(frame, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(str(qpath), flags, 0o600)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _append_hook_error(
+    home_dir: Path,
+    event_name: str,
+    exc: BaseException,
+    active_ws: str | None,
+) -> None:
+    try:
+        err_path = home_dir / "hook_errors.jsonl"
+        err_path.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": time.time(),
+            "event": event_name,
+            "workspace": active_ws or "",
+            "error_type": type(exc).__name__,
+            "error": _scrub_sim_text(str(exc), 300),
+        }
+        with err_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _classify_assistant_secret_decision(
@@ -1142,9 +1332,36 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
         work_payload["lastUserInput"] = cleaned_prompt
         eval_payload = _build_gate_event_dict("intake", work_payload)
         raw_verdict = _forward(eval_payload, home_dir)
-        if not raw_verdict:
-            return {}
-        return _format_protojson_dict("PreInvocation", raw_verdict)
+        proto = _format_protojson_dict("PreInvocation", raw_verdict) if raw_verdict else {}
+        is_turn1_or_reset = (int(eval_payload.get("turn_index") or 1) <= 1) or bool(
+            eval_payload.get("compact_reset")
+        )
+        if is_turn1_or_reset and os.path.isfile(os.path.join(active_ws, ".formal", "invariants.lock")):
+            pvq_notice = (
+                "[PVQ_ACTIVE]: .formal/invariants.lock detected — "
+                "run pvq_triage_trace on code edits (<3ms AST skip) and "
+                "pvq_check_invariants + pvq_solve before finishing."
+            )
+            inject_steps = proto.get("injectSteps") if isinstance(proto, dict) else None
+            appended = False
+            if isinstance(inject_steps, list):
+                for step in inject_steps:
+                    if not isinstance(step, dict):
+                        continue
+                    sys_msg = step.get("systemMessage")
+                    if isinstance(sys_msg, dict) and isinstance(sys_msg.get("systemMessage"), str):
+                        msg_text = sys_msg["systemMessage"]
+                        if "[PVQ_ACTIVE]" not in msg_text:
+                            sys_msg["systemMessage"] = msg_text + "\n" + pvq_notice
+                        appended = True
+                        break
+            if not appended:
+                if not isinstance(proto, dict):
+                    proto = {}
+                proto.setdefault("injectSteps", [])
+                if isinstance(proto["injectSteps"], list):
+                    proto["injectSteps"].append({"systemMessage": {"systemMessage": pvq_notice}})
+        return proto
 
     if event_name == "firewall":
         tool_name, _ = _extract_tool_info(payload)
@@ -1154,6 +1371,25 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
             return {
                 "decision": "deny",
                 "reason": "INV_02_CAGE_CONTAINMENT: Direct edits to ~/.gemini/config/config.json are blocked.",
+            }
+
+        has_bypass_early = bool(payload.get("bypass_gates")) or (
+            "[bypass-gates]" in str(payload.get("lastUserInput") or "").lower()
+        )
+        core_violation = _targets_constitutional_core(
+            payload,
+            home_dir,
+            str(active_ws or "."),
+            is_direct_mutation=is_direct_mutation,
+            has_bypass=has_bypass_early,
+        )
+        if core_violation is not None:
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"INV_02_CONSTITUTIONAL_CORE: Target {core_violation!r} is sealed in "
+                    "~/.quadgate/constitutional_core.json (requires explicit human [bypass-gates])."
+                ),
             }
 
         if has_cage:
@@ -1275,6 +1511,30 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
                 proto.pop("reason", None)
         return proto
 
+    if event_name == "post_tool_use":
+        tool_name, tool_args = _extract_tool_info(payload)
+        err_text = str(payload.get("error") or "").strip()
+        mcp_tool = str(tool_args.get("ToolName") or "").strip() if tool_name == "call_mcp_tool" else ""
+        is_high_signal = bool(err_text) or (mcp_tool in _SIM_HIGH_SIGNAL_MCP)
+        if not is_high_signal:
+            return {}
+        frame = {
+            "ts": time.time(),
+            "ev": "tool_err" if err_text else "high_signal_tool",
+            "conversationId": str(payload.get("conversationId") or payload.get("session_id") or ""),
+            "stepIdx": int(payload.get("stepIdx") or 0),
+            "toolName": tool_name,
+            "mcpTool": mcp_tool,
+            "mcpServer": str(tool_args.get("ServerName") or "") if tool_name == "call_mcp_tool" else "",
+            "argsKeys": sorted(str(k) for k in tool_args.keys())[:16],
+            "error": _scrub_sim_text(err_text, 400),
+            "workspace": active_ws or "",
+            "modelName": str(payload.get("modelName") or ""),
+            "transcriptPath": str(payload.get("transcriptPath") or ""),
+        }
+        _append_sim_ingest_frame(frame)
+        return {}
+
     if event_name == "stop":
         if active_ws is None and not has_cage:
             return {}
@@ -1364,9 +1624,37 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
         proto = _format_protojson_dict("Stop", raw_verdict)
         if proto.get("decision") == "continue":
             _record_stop_strike(home_dir, s_key)
+        _append_sim_ingest_frame(
+            {
+                "ts": time.time(),
+                "ev": "stop_audit",
+                "conversationId": session_id,
+                "workspace": active_ws or "",
+                "modelName": str(payload.get("modelName") or ""),
+                "transcriptPath": str(transcript_path or ""),
+                "touchedCount": len(merged_touched),
+                "workTools": list(dict.fromkeys(all_work_tools))[:12],
+                "decision": str(proto.get("decision") or "stop"),
+                "reason": _scrub_sim_text(str(proto.get("reason") or ""), 300),
+            }
+        )
         return proto
 
     return {}
+
+
+def _is_pvq_fail_closed_context(payload: dict[str, Any]) -> tuple[bool, bool, str | None]:
+    if os.environ.get("QUADGATE_FAIL_CLOSED_PVQ", "1").strip() == "0":
+        return False, False, None
+    has_cage = bool(payload.get("assigned_file_cage"))
+    try:
+        active_ws = _resolve_active_workspace(payload)
+    except Exception:
+        active_ws = None
+    has_lock = bool(
+        active_ws and os.path.isfile(os.path.join(active_ws, ".formal", "invariants.lock"))
+    )
+    return (has_lock or has_cage), has_cage, active_ws
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1405,8 +1693,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _bootstrap_environment(home_dir)
         response = _handle_event(event_name, payload, home_dir)
-    except Exception:
-        response = fallback
+    except Exception as exc:
+        fail_closed, has_cage, active_ws = _is_pvq_fail_closed_context(payload)
+        _append_hook_error(home_dir, event_name, exc, active_ws)
+        if event_name == "firewall" and fail_closed:
+            response = {
+                "decision": "deny" if has_cage else "ask",
+                "reason": (
+                    f"QuadGate fail-closed fallback ({type(exc).__name__}) inside "
+                    ".formal/invariants.lock or Swarm cage workspace."
+                ),
+            }
+        else:
+            response = fallback
 
     sys.stdout.write(json.dumps(response) + "\n")
     return 0

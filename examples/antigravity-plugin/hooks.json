@@ -37,6 +37,18 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "^(run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|run_workflow|invoke_subagent|swarm)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python hooks/antigravity_hook.py --event post_tool_use",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "type": "command",

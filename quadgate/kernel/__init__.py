@@ -6,6 +6,12 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from quadgate.kernel.audit_ledger import (
+        AuditLedger as AuditLedger,
+    )
+    from quadgate.kernel.audit_ledger import (
+        AuditVerificationReport as AuditVerificationReport,
+    )
     from quadgate.kernel.calibration import (
         CalibrationEngine as CalibrationEngine,
     )
@@ -35,6 +41,8 @@ if TYPE_CHECKING:
     )
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "AuditLedger": ("quadgate.kernel.audit_ledger", "AuditLedger"),
+    "AuditVerificationReport": ("quadgate.kernel.audit_ledger", "AuditVerificationReport"),
     "CalibrationEngine": ("quadgate.kernel.calibration", "CalibrationEngine"),
     "CalibrationSample": ("quadgate.kernel.calibration", "CalibrationSample"),
     "ColdSessionProxy": ("quadgate.kernel.proxy", "ColdSessionProxy"),
@@ -63,6 +71,8 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "AuditLedger",
+    "AuditVerificationReport",
     "CalibrationEngine",
     "CalibrationSample",
     "ColdSessionProxy",

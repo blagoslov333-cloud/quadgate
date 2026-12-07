@@ -24,8 +24,24 @@ from quadgate.adapters.antigravity import AntigravityAdapter
 from quadgate.adapters.base import HarnessAdapter
 from quadgate.adapters.claude_code import ClaudeCodeAdapter
 from quadgate.adapters.codex_cli import CodexCliAdapter
+from quadgate.adapters.cursor import CursorAdapter
 from quadgate.adapters.mcp_bridge import McpBridgeAdapter
-from quadgate.contracts import GateEvent, GateType, GateVerdict, HarnessType
+from quadgate.ci_gate import (
+    _discover_triad_spec_paths,
+    _load_triad_spec_from_file,
+    _spec_id_from_path,
+    format_ci_gate_report,
+    run_ci_gate,
+)
+from quadgate.contracts import (
+    GateEvent,
+    GateType,
+    GateVerdict,
+    HarnessType,
+    SolverBackend,
+    TriadCheckResult,
+    VerificationStatus,
+)
 from quadgate.drivers.base import CalibrationMethod, ClassifierDriver
 from quadgate.drivers.decision1 import Decision1Driver
 from quadgate.drivers.jev import JevDriver
@@ -42,6 +58,7 @@ from quadgate.index.state_graph import (
     format_untrusted_facts,
     format_verified_facts,
 )
+from quadgate.kernel.audit_ledger import AuditLedger, default_ledger_path
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.daemon import (
     DaemonConfig,
@@ -52,10 +69,26 @@ from quadgate.kernel.daemon import (
     resolve_state_path,
     resolve_token_path,
 )
+from quadgate.kernel.gates import TierModelConfig
+from quadgate.pvq.healing_loop import CounterexampleHealer
+from quadgate.pvq.locks import (
+    LOCK_REL_PATH,
+    check_atomicity_yield_parity,
+    load_invariants_lock,
+    verify_invariants_lock,
+)
 from quadgate.pvq.property_shims import probe_property_runtimes
+from quadgate.pvq.solvers import SyncTier1Runner, Z3SolverAdapter
 from quadgate.pvq.solvers import check_prereqs as check_tier1_prereqs
+from quadgate.pvq.spec_audit import validate_spec_audit_card
+from quadgate.pvq.statechart import (
+    render_mermaid_statechart,
+    shortest_counterexample_path,
+    validate_mermaid_syntax,
+)
 from quadgate.pvq.tier2_adapters import check_tier2_prereqs
 from quadgate.pvq.tier2_queue import VerificationReceiptStore
+from quadgate.pvq.triad import TriadAction, TriadSpec
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _DEFAULT_TOML_TEMPLATE = """[daemon]
@@ -269,6 +302,8 @@ def _get_harness_adapter(harness_name: str) -> HarnessAdapter:
         return ClaudeCodeAdapter()
     if normalized in {"codex", "codex-cli"}:
         return CodexCliAdapter()
+    if normalized in {"cursor", "cursor-ide"}:
+        return CursorAdapter()
     if normalized == "mcp":
         return McpBridgeAdapter()
     raise ValueError(f"Unsupported harness: {harness_name!r}")
@@ -312,6 +347,10 @@ async def _cmd_init(ns: argparse.Namespace) -> int:
 
     adapter = _get_harness_adapter(str(ns.harness))
     hooks_path = adapter.install_hooks(workspace)
+    pvq_skills_paths: list[str] = []
+    install_skills = getattr(adapter, "install_pvq_skills", None)
+    if callable(install_skills):
+        pvq_skills_paths = [str(p) for p in install_skills(workspace)]
 
     downloaded_model: str | None = None
     if ns.local:
@@ -331,6 +370,7 @@ async def _cmd_init(ns: argparse.Namespace) -> int:
         "config_path": str(toml_path),
         "config_created": created_toml,
         "hooks_path": str(hooks_path),
+        "pvq_skills_paths": pvq_skills_paths,
         "logs_dir": str(logs_dir),
         "fts_db_path": str(fts_db),
         "indexed_files": len(gists),
@@ -350,6 +390,8 @@ async def _cmd_init(ns: argparse.Namespace) -> int:
         ),
         f"  harness:{ns.harness} | cartridge: {cartridge.name}",
     ]
+    if pvq_skills_paths:
+        lines.append(f"  skills: {len(pvq_skills_paths)} PVQ skill file(s) installed")
     if downloaded_model:
         lines.append(f"  local:  {downloaded_model}")
     _render_output(summary, lines, as_json=bool(getattr(ns, "json", False)))
@@ -955,9 +997,102 @@ def _cmd_stats(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _run_pvq_doctor_self_verify() -> dict[str, Any]:
+    """Run live PVQ Level-1 Proof Self-Verify probe for `quadgate doctor --verify`."""
+    errors: list[str] = []
+    prereqs = check_tier1_prereqs()
+    prereqs_ready = bool(prereqs.get("sync_tier1_ready")) and bool(
+        prereqs.get("z3", {}).get("ready", False)
+    )
+    if not prereqs_ready:
+        errors.append("Tier-1 PVQ prerequisites report sync_tier1_ready/z3 not ready.")
+
+    z3_adapter = Z3SolverAdapter()
+    buggy_spec = TriadSpec(
+        spec_id="doctor_probe_buggy_boundary",
+        fn_name="doctor_probe_quota",
+        initial_state={"used": 0, "limit": 50, "completed": False},
+        variable_bounds={"used": (0, 50)},
+        actions=[
+            TriadAction(
+                name="consume_unit",
+                guard="used <= limit",
+                updates={"used": "used + 1", "completed": True},
+            )
+        ],
+        safety_invariants=["used <= limit"],
+        canary_predicates=["completed == True"],
+        liveness_predicates=["completed == True or used == limit"],
+    )
+    safe_spec = buggy_spec.model_copy(
+        update={
+            "spec_id": "doctor_probe_safe_boundary",
+            "actions": [
+                TriadAction(
+                    name="consume_unit",
+                    guard="used < limit",
+                    updates={"used": "used + 1", "completed": True},
+                )
+            ],
+        }
+    )
+
+    buggy_res = z3_adapter.check(buggy_spec, timeout_ms=250.0)
+    z3_caught_bug = (not buggy_res.safety_passed) and (not buggy_res.all_passed)
+    if not z3_caught_bug:
+        errors.append("Z3SolverAdapter failed to catch synthetic boundary violation.")
+
+    safe_res = z3_adapter.check(safe_spec, timeout_ms=250.0)
+    z3_proved_safe = safe_res.safety_passed and safe_res.all_passed
+    if not z3_proved_safe:
+        errors.append(
+            f"Z3SolverAdapter failed to prove safe boundary spec: {safe_res.failure_reason or 'unknown'}"
+        )
+
+    mermaid_text = render_mermaid_statechart(buggy_res, diagram_type="flowchart")
+    syntax_errors = validate_mermaid_syntax(mermaid_text)
+    statechart_valid = len(syntax_errors) == 0 and mermaid_text.startswith("flowchart ")
+    if not statechart_valid:
+        errors.append(f"Mermaid statechart validation failed: {'; '.join(syntax_errors)}")
+
+    offline_drv = ZeroDepDriver()
+    caps = offline_drv.capabilities
+    offline_driver_ok = (
+        offline_drv.driver_id == "zero_dep"
+        and not caps.is_cloud
+        and bool(caps.supports_offline_pvq_clustering)
+    )
+    if not offline_driver_ok:
+        errors.append("Offline ZeroDepDriver capability probe failed.")
+
+    passed = (
+        prereqs_ready
+        and z3_caught_bug
+        and z3_proved_safe
+        and statechart_valid
+        and offline_driver_ok
+    )
+    return {
+        "passed": passed,
+        "prereqs_sync_tier1_ready": prereqs_ready,
+        "z3_effective_backend": prereqs.get("z3", {}).get("effective_backend"),
+        "z3_caught_boundary_bug": z3_caught_bug,
+        "z3_proved_safe_unsat": z3_proved_safe,
+        "statechart_valid": statechart_valid,
+        "statechart_syntax_errors": syntax_errors,
+        "offline_driver": offline_drv.driver_id,
+        "offline_pvq_clustering": caps.supports_offline_pvq_clustering,
+        "errors": errors,
+    }
+
+
 async def _cmd_doctor(ns: argparse.Namespace) -> int:
     requested_port = int(getattr(ns, "port", 0) or 0)
     as_json = bool(getattr(ns, "json", False))
+    verify_pvq = bool(getattr(ns, "verify", False))
+    raw_cfg = str(getattr(ns, "config", "quadgate.toml") or "quadgate.toml")
+    cfg_path = _resolve_daemon_config_path(raw_cfg)
+    real_cal_dir = resolve_quadgate_home() / "calibration"
 
     with tempfile.TemporaryDirectory(prefix="quadgate-doctor-") as tmp_dir:
         tmp_home = Path(tmp_dir)
@@ -967,12 +1102,24 @@ async def _cmd_doctor(ns: argparse.Namespace) -> int:
             "def check_health() -> bool:\n    return True\n",
             encoding="utf-8",
         )
-        daemon = QuadGateDaemon(
-            DaemonConfig(host="127.0.0.1", port=requested_port),
-            home_dir=tmp_home,
-            token_path=tmp_home / "run.token",
-            state_path=tmp_home / "daemon.json",
-        )
+        if cfg_path is not None:
+            daemon = QuadGateDaemon.from_toml(
+                cfg_path,
+                host="127.0.0.1",
+                port=requested_port,
+                home_dir=tmp_home,
+                token_path=tmp_home / "run.token",
+                state_path=tmp_home / "daemon.json",
+                calibration_dir=real_cal_dir,
+            )
+        else:
+            daemon = QuadGateDaemon(
+                DaemonConfig(host="127.0.0.1", port=requested_port),
+                home_dir=tmp_home,
+                token_path=tmp_home / "run.token",
+                state_path=tmp_home / "daemon.json",
+                calibration_dir=real_cal_dir,
+            )
         await daemon.start()
         try:
             # Always connect explicitly to 127.0.0.1 (never "localhost") to avoid IPv6 DNS lag on Windows.
@@ -1025,7 +1172,12 @@ async def _cmd_doctor(ns: argparse.Namespace) -> int:
     clean_shutdown = not daemon.state_path.exists() and not daemon.is_running
     ok = health_ok and clean_shutdown and int(stats_data.get("total_requests", 0)) >= 1
 
-    report = {
+    pvq_verify_result: dict[str, Any] | None = None
+    if verify_pvq:
+        pvq_verify_result = _run_pvq_doctor_self_verify()
+        ok = ok and bool(pvq_verify_result.get("passed", False))
+
+    report: dict[str, Any] = {
         "status": "ok" if ok else "degraded",
         "host": "127.0.0.1",
         "port": daemon.bound_port,
@@ -1044,6 +1196,14 @@ async def _cmd_doctor(ns: argparse.Namespace) -> int:
         f"  active_driver:       {report['active_driver']} | cartridge={report['active_cartridge']}",
         f"  clean_shutdown:      {report['clean_shutdown']}",
     ]
+    if pvq_verify_result is not None:
+        report["pvq_verify"] = pvq_verify_result
+        lines.append(
+            f"  pvq_verify:          {'PASS' if pvq_verify_result.get('passed') else 'FAIL'} "
+            f"(z3_bug={pvq_verify_result.get('z3_caught_boundary_bug')}, "
+            f"z3_safe={pvq_verify_result.get('z3_proved_safe_unsat')}, "
+            f"statechart={pvq_verify_result.get('statechart_valid')})"
+        )
     _render_output(report, lines, as_json=as_json)
     return 0 if ok else 1
 
@@ -1240,8 +1400,10 @@ def _cmd_index_compact(
         fts_store.set_workspace_trigram_mode(ws_hash, trigram_mode_val)
 
     no_evict = bool(getattr(ns, "no_evict", False))
+    prune_orphans = bool(getattr(ns, "prune_orphans", False))
     report = fts_store.compact(
         evict_ttl=not no_evict,
+        prune_orphans=prune_orphans,
         trigram_mode=trigram_mode_val,
     )
     lines = [
@@ -1265,7 +1427,11 @@ def _cmd_index_evict(
     as_json: bool,
 ) -> int:
     ttl_days = getattr(ns, "ttl_days", None)
-    evicted = fts_store.evict_expired(ttl_days_override=ttl_days)
+    prune_orphans = bool(getattr(ns, "prune_orphans", False))
+    evicted = fts_store.evict_expired(
+        ttl_days_override=ttl_days,
+        prune_orphans=prune_orphans,
+    )
     payload = {
         "status": "ok",
         "db_path": str(db_path),
@@ -1517,6 +1683,462 @@ def _cmd_index(ns: argparse.Namespace) -> int:
         fts_store.close()
 
 
+def _cmd_audit(ns: argparse.Namespace) -> int:
+    ledger_override = getattr(ns, "ledger", None)
+    ledger_path = (
+        Path(ledger_override).expanduser().resolve()
+        if ledger_override
+        else default_ledger_path(getattr(ns, "workspace", "."))
+    )
+    ledger = AuditLedger(ledger_path)
+    action = str(getattr(ns, "action", "verify"))
+
+    if action == "verify":
+        report = ledger.verify()
+        payload = report.to_dict()
+        payload["ledger_path"] = str(ledger_path)
+        lines = [
+            (
+                f"audit verify: {'VALID' if report.valid else 'INVALID'} "
+                f"(entries={report.entry_count}, head_hash={report.head_hash[:16]}...)"
+            )
+        ]
+        if report.error:
+            lines.append(f"  error (seq={report.first_broken_seq}): {report.error}")
+        _render_output(payload, lines, as_json=bool(getattr(ns, "json", False)))
+        return 0 if report.valid else 1
+
+    if action == "export":
+        fmt = str(getattr(ns, "format", "json"))
+        verify_flag = not bool(getattr(ns, "no_verify", False))
+        try:
+            rendered = ledger.export(fmt, require_valid=verify_flag)  # type: ignore[arg-type]
+        except ValueError as exc:
+            sys.stderr.write(f"quadgate audit export error: {exc}\n")
+            return 1
+        out_path = getattr(ns, "output", None)
+        if out_path:
+            dest = Path(out_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(rendered, encoding="utf-8")
+        else:
+            sys.stdout.write(rendered)
+        return 0
+
+    raise ValueError(f"Unsupported audit action: {action!r}")
+
+
+def _resolve_cli_spec_path(ws_root: Path, raw_spec: str) -> Path:
+    cand = Path(raw_spec)
+    if cand.is_absolute():
+        return cand
+    ws_cand = ws_root / cand
+    if ws_cand.exists():
+        return ws_cand
+    return cand
+
+
+def _cmd_pvq_prereqs(ns: argparse.Namespace) -> int:
+    as_json = bool(getattr(ns, "json", False))
+    tier1 = check_tier1_prereqs()
+    tier2 = check_tier2_prereqs()
+    payload: dict[str, Any] = {
+        "status": "ok",
+        **tier1,
+        "tier2": tier2,
+    }
+    lines = [
+        f"QuadGate PVQ prerequisites (platform={tier1['platform']}, shell={tier1['shell']}):",
+        f"  sync_tier1_ready: {tier1['sync_tier1_ready']} | jvm_required={tier1['jvm_required']}",
+        f"  z3:         available={tier1['z3']['available']} (effective={tier1['z3']['effective_backend']})",
+        f"  fizzbee:    available={tier1['fizzbee']['available']} (effective={tier1['fizzbee']['effective_backend']})",
+        f"  hypothesis: available={tier1['hypothesis']['available']}",
+        f"  fast_check: available={tier1['fast_check']['available']}",
+        f"  tier2:      tlc={tier1['tlc']['available']} | quint={tier1['quint']['available']} | kani={tier1['kani']['available']} | lean4={tier1['lean']['available']}",
+    ]
+    _render_output(payload, lines, as_json=as_json)
+    return 0
+
+
+def _cmd_pvq_check(ns: argparse.Namespace) -> int:
+    as_json = bool(getattr(ns, "json", False))
+    ws_root = Path(getattr(ns, "workspace", ".")).resolve()
+    raw_spec = getattr(ns, "spec", None)
+    raw_code = getattr(ns, "code", None)
+    check_audit = bool(getattr(ns, "check_spec_audit", False))
+
+    lock_file = ws_root / LOCK_REL_PATH
+    lock_exists = lock_file.is_file()
+    lock_receipt = None
+    if raw_spec:
+        lock_receipt = verify_invariants_lock(
+            ws_root,
+            target_path=str(raw_spec),
+            bypass_gates=False,
+        )
+    elif lock_exists:
+        lock_receipt = verify_invariants_lock(ws_root, bypass_gates=False)
+        if lock_receipt is None:
+            lock_map = load_invariants_lock(ws_root)
+            checked_specs: set[str] = set()
+            for entry in lock_map.values():
+                if entry.spec_path in checked_specs:
+                    continue
+                checked_specs.add(entry.spec_path)
+                lock_receipt = verify_invariants_lock(
+                    ws_root,
+                    target_path=entry.spec_path,
+                    bypass_gates=False,
+                )
+                if lock_receipt is not None:
+                    break
+
+    code_text = ""
+    if raw_code:
+        code_path = _resolve_cli_spec_path(ws_root, str(raw_code))
+        if code_path.is_file():
+            code_text = code_path.read_text(encoding="utf-8", errors="replace")
+
+    spec_targets: list[str] = []
+    if raw_spec:
+        spec_targets.append(str(raw_spec))
+    else:
+        spec_targets.extend(_discover_triad_spec_paths(ws_root, []))
+
+    atomicity_receipts: list[dict[str, Any]] = []
+    for rel_spec in spec_targets:
+        resolved_spec = _resolve_cli_spec_path(ws_root, rel_spec)
+        if not resolved_spec.is_file():
+            continue
+        spec_text = resolved_spec.read_text(encoding="utf-8", errors="replace")
+        try:
+            rel_arg = resolved_spec.resolve().relative_to(ws_root).as_posix()
+        except ValueError:
+            rel_arg = rel_spec
+        atom_rec = check_atomicity_yield_parity(
+            ws_root,
+            spec_path=rel_arg,
+            spec_text=spec_text,
+            code_text=code_text,
+            bypass_gates=False,
+        )
+        if atom_rec is not None:
+            atomicity_receipts.append(atom_rec.model_dump(mode="json"))
+
+    audit_path = ws_root / "SPEC_AUDIT.md"
+    spec_audit_errors: list[str] = []
+    if audit_path.is_file():
+        spec_audit_errors = validate_spec_audit_card(
+            audit_path.read_text(encoding="utf-8", errors="replace")
+        )
+    elif check_audit:
+        spec_audit_errors = ["SPEC_AUDIT.md not found."]
+
+    lock_ok = lock_receipt is None
+    atomicity_ok = len(atomicity_receipts) == 0
+    spec_audit_ok = len(spec_audit_errors) == 0
+    passed = lock_ok and atomicity_ok and spec_audit_ok
+
+    payload: dict[str, Any] = {
+        "status": "ok" if passed else "failed",
+        "passed": passed,
+        "workspace": str(ws_root),
+        "lock_exists": lock_exists,
+        "lock_ok": lock_ok,
+        "atomicity_ok": atomicity_ok,
+        "spec_audit_ok": spec_audit_ok,
+        "specs_checked": spec_targets,
+        "lock_receipt": lock_receipt.model_dump(mode="json") if lock_receipt is not None else None,
+        "atomicity_receipts": atomicity_receipts,
+        "spec_audit_errors": spec_audit_errors,
+    }
+    lines = [
+        f"QuadGate PVQ check: {'PASS' if passed else 'FAIL'} (workspace={ws_root})",
+        f"  lock_ok:       {lock_ok} (lock_exists={lock_exists})",
+        f"  atomicity_ok:  {atomicity_ok} (specs_checked={len(spec_targets)})",
+        f"  spec_audit_ok: {spec_audit_ok}",
+    ]
+    if lock_receipt is not None:
+        lines.append(f"  lock_error:    [{lock_receipt.rule_id}] {lock_receipt.remediation}")
+    for rec in atomicity_receipts:
+        lines.append(f"  atomicity_err: [{rec['rule_id']}] {rec['remediation']}")
+    for err in spec_audit_errors:
+        lines.append(f"  audit_error:   {err}")
+    _render_output(payload, lines, as_json=as_json)
+    return 0 if passed else 1
+
+
+def _cmd_pvq_solve(ns: argparse.Namespace) -> int:
+    as_json = bool(getattr(ns, "json", False))
+    ws_root = Path(getattr(ns, "workspace", ".")).resolve()
+    raw_spec = getattr(ns, "spec", None)
+    solver_choice = str(getattr(ns, "solver", "auto") or "auto").lower()
+    timeout_ms = max(1.0, float(getattr(ns, "timeout_ms", 45.0) or 45.0))
+
+    spec_files: list[tuple[str, Path]] = []
+    if raw_spec:
+        resolved = _resolve_cli_spec_path(ws_root, str(raw_spec))
+        if not resolved.is_file():
+            err_payload = {
+                "status": "error",
+                "passed": False,
+                "error": f"Spec file not found: {resolved}",
+            }
+            _render_output(err_payload, [f"Error: spec file not found: {resolved}"], as_json=as_json)
+            return 1
+        spec_files.append((str(raw_spec), resolved))
+    else:
+        for rel in _discover_triad_spec_paths(ws_root, []):
+            spec_files.append((rel, ws_root / rel))
+        if not spec_files:
+            err_msg = f"No Triad specs found under {ws_root / 'specs'} and --spec was not provided."
+            err_payload = {
+                "status": "error",
+                "passed": False,
+                "error": err_msg,
+            }
+            _render_output(err_payload, [err_msg], as_json=as_json)
+            return 1
+
+    solver_enum: SolverBackend | None = None
+    if solver_choice == "z3":
+        solver_enum = SolverBackend.Z3
+        budget_ms = max(1.0, timeout_ms * 2.5)
+    elif solver_choice == "fizzbee":
+        solver_enum = SolverBackend.FIZZBEE
+        budget_ms = 500.0 if timeout_ms == 45.0 else timeout_ms
+    else:
+        budget_ms = 500.0 if timeout_ms == 45.0 else timeout_ms
+
+    runner = SyncTier1Runner(budget_ms=budget_ms)
+    results: list[dict[str, Any]] = []
+    all_passed = True
+    first_receipt = None
+
+    for rel_label, full_path in spec_files:
+        try:
+            triad_spec = _load_triad_spec_from_file(full_path, rel_label)
+        except Exception as exc:  # noqa: BLE001
+            all_passed = False
+            results.append(
+                {
+                    "spec_path": rel_label,
+                    "spec_id": _spec_id_from_path(rel_label),
+                    "passed": False,
+                    "status": VerificationStatus.ERROR.value,
+                    "error": str(exc),
+                }
+            )
+            continue
+
+        receipt = runner.run(triad_spec, workspace_root=ws_root, solver=solver_enum)
+        if first_receipt is None:
+            first_receipt = receipt
+        triad_res = receipt.triad
+        passed = (
+            receipt.status == VerificationStatus.PROVISIONAL_PASS
+            and triad_res is not None
+            and triad_res.all_passed
+        )
+        if not passed:
+            all_passed = False
+        results.append(
+            {
+                "spec_path": rel_label,
+                "spec_id": triad_spec.spec_id,
+                "passed": passed,
+                "status": receipt.status.value,
+                "solver": receipt.solver.value,
+                "receipt": receipt.model_dump(mode="json"),
+                "triad": triad_res.model_dump(mode="json") if triad_res is not None else None,
+            }
+        )
+
+    payload: dict[str, Any] = {
+        "status": "provisional_pass" if all_passed else "failed",
+        "passed": all_passed,
+        "workspace": str(ws_root),
+        "solver": solver_choice,
+        "timeout_ms": timeout_ms,
+        "results": results,
+    }
+    if len(results) == 1:
+        payload["spec_path"] = results[0].get("spec_path")
+        payload["spec_id"] = results[0].get("spec_id")
+        payload["receipt"] = results[0].get("receipt")
+        payload["triad"] = results[0].get("triad")
+
+    lines = [
+        f"QuadGate PVQ solve: {'PASS' if all_passed else 'FAIL'} ({len(results)} spec(s), solver={solver_choice})"
+    ]
+    for item in results:
+        lines.append(
+            f"  - {item['spec_path']} ({item['spec_id']}): {item['status']} "
+            f"[passed={item['passed']}]"
+        )
+    _render_output(payload, lines, as_json=as_json)
+    return 0 if all_passed else 1
+
+
+def _cmd_pvq_statechart(ns: argparse.Namespace) -> int:
+    as_json = bool(getattr(ns, "json", False))
+    ws_root = Path(getattr(ns, "workspace", ".")).resolve()
+    raw_spec = getattr(ns, "spec", None)
+    diagram_type = str(getattr(ns, "diagram_type", "flowchart") or "flowchart")
+
+    target_path: Path | None = None
+    target_label = ""
+    if raw_spec:
+        target_path = _resolve_cli_spec_path(ws_root, str(raw_spec))
+        target_label = str(raw_spec)
+    else:
+        discovered = _discover_triad_spec_paths(ws_root, [])
+        if discovered:
+            target_label = discovered[0]
+            target_path = ws_root / target_label
+
+    if target_path is None or not target_path.is_file():
+        err_msg = f"Spec file not found for statechart: {target_path or '(none)'}"
+        _render_output({"status": "error", "valid": False, "error": err_msg}, [err_msg], as_json=as_json)
+        return 1
+
+    chart_source: TriadCheckResult | dict[str, Any]
+    spec_id = _spec_id_from_path(target_label)
+    loaded_json: Any = None
+    if target_label.lower().endswith(".json"):
+        try:
+            loaded_json = json.loads(target_path.read_text(encoding="utf-8", errors="replace"))
+        except ValueError:
+            loaded_json = None
+
+    if isinstance(loaded_json, dict) and (
+        "nodes" in loaded_json or "state_graph" in loaded_json
+    ) and "actions" not in loaded_json:
+        chart_source = loaded_json
+        ce_path = shortest_counterexample_path(
+            loaded_json.get("state_graph", loaded_json)  # type: ignore[arg-type]
+        )
+    else:
+        triad_spec = _load_triad_spec_from_file(target_path, target_label)
+        spec_id = triad_spec.spec_id
+        triad_res, _ = SyncTier1Runner(budget_ms=500.0).check_triad(triad_spec)
+        chart_source = triad_res
+        ce_path = shortest_counterexample_path(triad_res.state_graph)
+
+    mermaid_text = render_mermaid_statechart(
+        chart_source,
+        diagram_type=diagram_type,  # type: ignore[arg-type]
+    )
+    syntax_errors = validate_mermaid_syntax(mermaid_text)
+    valid = len(syntax_errors) == 0
+
+    payload: dict[str, Any] = {
+        "status": "ok" if valid else "invalid",
+        "valid": valid,
+        "spec_id": spec_id,
+        "spec_path": target_label,
+        "diagram_type": diagram_type,
+        "mermaid": mermaid_text,
+        "syntax_errors": syntax_errors,
+        "counterexample_path": ce_path,
+    }
+    if as_json:
+        _render_output(payload, [], as_json=True)
+    else:
+        sys.stdout.write(mermaid_text)
+    return 0 if valid else 1
+
+
+async def _cmd_pvq_triage(ns: argparse.Namespace) -> int:
+    as_json = bool(getattr(ns, "json", False))
+    ws_root = Path(getattr(ns, "workspace", ".")).resolve()
+    raw_spec = getattr(ns, "spec", None)
+    failure_reason = str(getattr(ns, "failure_reason", "") or "")
+    strike_count = int(getattr(ns, "strike_count", 0) or 0)
+    diagram_type = str(getattr(ns, "diagram_type", "flowchart") or "flowchart")
+
+    triad_res: TriadCheckResult | None = None
+    spec_text = ""
+    spec_rel: str | None = str(raw_spec) if raw_spec else None
+
+    if raw_spec:
+        spec_path = _resolve_cli_spec_path(ws_root, str(raw_spec))
+        if not spec_path.is_file():
+            err_msg = f"Spec file not found for triage: {spec_path}"
+            _render_output({"status": "error", "error": err_msg}, [err_msg], as_json=as_json)
+            return 1
+        spec_text = spec_path.read_text(encoding="utf-8", errors="replace")
+        try:
+            spec_rel = spec_path.resolve().relative_to(ws_root).as_posix()
+        except ValueError:
+            spec_rel = str(raw_spec)
+        triad_spec = _load_triad_spec_from_file(spec_path, spec_rel)
+        triad_res, _ = SyncTier1Runner(budget_ms=500.0).check_triad(triad_spec)
+        if not failure_reason and triad_res.failure_reason:
+            failure_reason = triad_res.failure_reason
+
+    healer = CounterexampleHealer(driver=ZeroDepDriver(), tiers=TierModelConfig())
+    cause, conf = await healer.classify_counterexample(
+        triad_res,
+        failure_reason=failure_reason,
+        spec_text=spec_text,
+        cloud_egress_allowed=False,
+    )
+    decision = healer.decide_healing_action(
+        cause,
+        strike_count=strike_count,
+        confidence=conf,
+        workspace_root=ws_root,
+        spec_path=spec_rel,
+    )
+    mermaid_text = (
+        render_mermaid_statechart(triad_res, diagram_type=diagram_type)  # type: ignore[arg-type]
+        if triad_res is not None
+        else None
+    )
+
+    payload: dict[str, Any] = {
+        "status": "ok",
+        "workspace": str(ws_root),
+        "spec_path": spec_rel,
+        "root_cause": cause.value,
+        "confidence": round(conf, 4),
+        "healing_decision": decision.model_dump(mode="json"),
+        "mermaid": mermaid_text,
+        "triad": triad_res.model_dump(mode="json") if triad_res is not None else None,
+    }
+    lines = [
+        f"QuadGate PVQ triage: root_cause={cause.value} (confidence={conf:.2f})",
+        f"  action:               {decision.action}",
+        f"  allow_lock_relaxation:{decision.allow_lock_relaxation}",
+        f"  escalate_to_human:    {decision.escalate_to_human}",
+        f"  reason:               {decision.reason}",
+    ]
+    _render_output(payload, lines, as_json=as_json)
+    return 0
+
+
+async def _cmd_ci_gate(ns: argparse.Namespace) -> int:
+    fmt = "json" if bool(getattr(ns, "json", False)) else str(getattr(ns, "format", "text"))
+    report = await run_ci_gate(
+        workspace_root=getattr(ns, "workspace", "."),
+        base_ref=getattr(ns, "base_ref", None),
+        files=list(getattr(ns, "files", None) or []) or None,
+        cartridge_name=str(getattr(ns, "cartridge", "software_engineering")),
+        skip_oracles=bool(getattr(ns, "skip_oracles", False)),
+        skip_pvq=bool(getattr(ns, "skip_pvq", False)),
+        allow_lock_update=bool(getattr(ns, "allow_lock_update", False)),
+    )
+    rendered = format_ci_gate_report(report, fmt=fmt)  # type: ignore[arg-type]
+    out_path = getattr(ns, "output", None)
+    if out_path:
+        dest = Path(out_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(rendered, encoding="utf-8")
+    sys.stdout.write(rendered)
+    return 0 if report.status == "pass" else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the CLI argument parser for all QuadGate subcommands."""
     parser = argparse.ArgumentParser(
@@ -1528,7 +2150,7 @@ def build_parser() -> argparse.ArgumentParser:
     init_p = subparsers.add_parser("init", help="Initialize workspace index and harness hooks.")
     init_p.add_argument(
         "--harness",
-        choices=["antigravity", "claude-code", "codex", "mcp"],
+        choices=["antigravity", "claude-code", "codex", "cursor", "mcp"],
         default="antigravity",
     )
     init_p.add_argument("--local", action="store_true", help="Prepare local ONNX model assets.")
@@ -1569,6 +2191,11 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_p = subparsers.add_parser("doctor", help="Run end-to-end health and latency diagnostics.")
     doctor_p.add_argument("--config", default="quadgate.toml")
     doctor_p.add_argument("--port", type=int, default=0)
+    doctor_p.add_argument(
+        "--verify",
+        action="store_true",
+        help="Run live PVQ Level-1 Proof Self-Verify probe (Z3 boundary, UNSAT, Mermaid, offline driver).",
+    )
     doctor_p.add_argument("--json", action="store_true")
 
     bench_p = subparsers.add_parser("bench", help="Run reproducible A/B benchmark suite.")
@@ -1622,6 +2249,11 @@ def build_parser() -> argparse.ArgumentParser:
     index_p.add_argument("--pin", action="store_true", help="Pin workspace to prevent TTL eviction.")
     index_p.add_argument("--unpin", action="store_true", help="Unpin workspace to allow TTL eviction.")
     index_p.add_argument("--no-evict", action="store_true", help="Skip TTL eviction during compaction.")
+    index_p.add_argument(
+        "--prune-orphans",
+        action="store_true",
+        help="Purge legacy unpinned entries missing workspace_root metadata.",
+    )
     index_p.add_argument("--query", default="", help="Query string for context slicing.")
     index_p.add_argument("--budget", type=int, default=2000, help="Token budget for context slice.")
     index_p.add_argument("--max-candidates", type=int, default=32, help="Max candidates in context slice.")
@@ -1647,6 +2279,75 @@ def build_parser() -> argparse.ArgumentParser:
     index_p.add_argument("--fact-id", default=None, help="Fact ID for retraction.")
     index_p.add_argument("--as-of", type=int, default=None, help="Point-in-time timestamp (ns) for query.")
     index_p.add_argument("--fact-ttl", type=int, default=None, help="Fact TTL in seconds.")
+
+    audit_p = subparsers.add_parser(
+        "audit",
+        help="Verify and export tamper-evident SHA-256 hash-chained compliance audit logs.",
+    )
+    audit_p.add_argument("action", choices=["verify", "export"], help="Audit ledger operation.")
+    audit_p.add_argument("--workspace", default=".", help="Workspace root containing .quadgate/logs/audit_ledger.jsonl.")
+    audit_p.add_argument("--ledger", default=None, help="Explicit path to audit_ledger.jsonl.")
+    audit_p.add_argument("--format", choices=["json", "csv", "soc2"], default="json", help="Export format.")
+    audit_p.add_argument("--output", default=None, help="Optional output file path for export.")
+    audit_p.add_argument("--no-verify", action="store_true", help="Skip chain verification before export.")
+    audit_p.add_argument("--json", action="store_true", help="Emit JSON output for verify.")
+
+    ci_p = subparsers.add_parser(
+        "ci-gate",
+        help="Run deterministic Stage-2A, Gate-4 truth oracle, and PVQ invariant lock checks for CI/PRs.",
+    )
+    ci_p.add_argument("--workspace", default=".", help="Workspace root directory.")
+    ci_p.add_argument("--base-ref", default=None, help="Git base ref for PR diff discovery (e.g. origin/main).")
+    ci_p.add_argument("--files", nargs="+", default=None, help="Explicit file paths to scan.")
+    ci_p.add_argument("--cartridge", default="software_engineering", help="Domain cartridge name.")
+    ci_p.add_argument("--skip-oracles", action="store_true", help="Skip Gate-4 extension/builtin truth oracles.")
+    ci_p.add_argument("--skip-pvq", action="store_true", help="Skip PVQ invariant lock and atomicity checks.")
+    ci_p.add_argument("--allow-lock-update", action="store_true", help="Allow direct PR updates to .formal/invariants.lock.")
+    ci_p.add_argument("--format", choices=["text", "json", "markdown"], default="text", help="Output report format.")
+    ci_p.add_argument("--json", action="store_true", help="Alias for --format json.")
+    ci_p.add_argument("--output", default=None, help="Optional output file path (e.g. $GITHUB_STEP_SUMMARY).")
+
+    pvq_p = subparsers.add_parser("pvq", help="PVQ-Stack formal verification CLI tools.")
+    pvq_sub = pvq_p.add_subparsers(dest="pvq_action", required=True)
+
+    pvq_prereqs_p = pvq_sub.add_parser("prereqs", help="Probe Z3, FizzBee, and optional Tier-2 solver binaries.")
+    pvq_prereqs_p.add_argument("--json", action="store_true")
+
+    pvq_check_p = pvq_sub.add_parser("check", help="Verify .formal/invariants.lock and AST yield-boundary atomicity.")
+    pvq_check_p.add_argument("--workspace", default=".")
+    pvq_check_p.add_argument("--spec", default=None)
+    pvq_check_p.add_argument("--code", default=None)
+    pvq_check_p.add_argument("--check-spec-audit", action="store_true")
+    pvq_check_p.add_argument("--json", action="store_true")
+
+    pvq_solve_p = pvq_sub.add_parser("solve", help="Run SyncTier1Runner Triad & boundary proof checks.")
+    pvq_solve_p.add_argument("--workspace", default=".")
+    pvq_solve_p.add_argument("--spec", default=None)
+    pvq_solve_p.add_argument("--solver", choices=["auto", "z3", "fizzbee"], default="auto")
+    pvq_solve_p.add_argument("--timeout-ms", type=float, default=45.0)
+    pvq_solve_p.add_argument("--json", action="store_true")
+
+    pvq_chart_p = pvq_sub.add_parser("statechart", help="Generate and validate O(V + E) Mermaid statechart.")
+    pvq_chart_p.add_argument("--workspace", default=".")
+    pvq_chart_p.add_argument("--spec", default=None)
+    pvq_chart_p.add_argument(
+        "--diagram-type",
+        choices=["flowchart", "stateDiagram-v2"],
+        default="flowchart",
+    )
+    pvq_chart_p.add_argument("--json", action="store_true")
+
+    pvq_triage_p = pvq_sub.add_parser("triage", help="Run offline CounterexampleHealer diagnosis.")
+    pvq_triage_p.add_argument("--workspace", default=".")
+    pvq_triage_p.add_argument("--spec", default=None)
+    pvq_triage_p.add_argument("--failure-reason", default="")
+    pvq_triage_p.add_argument("--strike-count", type=int, default=0)
+    pvq_triage_p.add_argument(
+        "--diagram-type",
+        choices=["flowchart", "stateDiagram-v2"],
+        default="flowchart",
+    )
+    pvq_triage_p.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1685,6 +2386,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         return asyncio.run(_cmd_bench(ns))
     if ns.command == "index":
         return _cmd_index(ns)
+    if ns.command == "audit":
+        return _cmd_audit(ns)
+    if ns.command == "ci-gate":
+        return asyncio.run(_cmd_ci_gate(ns))
+    if ns.command == "pvq":
+        if ns.pvq_action == "prereqs":
+            return _cmd_pvq_prereqs(ns)
+        if ns.pvq_action == "check":
+            return _cmd_pvq_check(ns)
+        if ns.pvq_action == "solve":
+            return _cmd_pvq_solve(ns)
+        if ns.pvq_action == "statechart":
+            return _cmd_pvq_statechart(ns)
+        if ns.pvq_action == "triage":
+            return asyncio.run(_cmd_pvq_triage(ns))
     raise NotImplementedError(f"Unsupported command: {ns.command}")
 
 

@@ -8,8 +8,10 @@ import contextlib
 import contextvars
 import inspect
 import json
+import logging
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -31,6 +33,8 @@ from quadgate.drivers.base import (
 )
 from quadgate.index.ast_gists import AstGistIndexer
 
+logger = logging.getLogger(__name__)
+
 _GEMINI_DEFAULT_ENDPOINT = "https://api.decision1.ai/v1/score"
 _GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 _GEMINI_MODEL_META_URL = (
@@ -38,6 +42,9 @@ _GEMINI_MODEL_META_URL = (
 )
 _GEMINI_RETRY_BACKOFFS_S = (0.4, 0.8)
 _GEMINI_RETRY_IN_RE = re.compile(r"retry\s+in\s+(\d+(?:\.\d+)?)s", re.IGNORECASE)
+_GEMINI_QUOTA_ZERO_RE = re.compile(r'"quota_limit_value"\s*:\s*"0"', re.IGNORECASE)
+_GEMINI_HARD_QUOTA_COOLDOWN_S = 60.0
+_GEMINI_HARD_QUOTA_UNTIL: dict[tuple[str, str, int], float] = {}
 _GEMINI_SEMAPHORES: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
     WeakKeyDictionary()
 )
@@ -89,6 +96,24 @@ def _extract_retry_after_seconds(data: Any) -> float | None:
         except ValueError:
             return None
     return None
+
+
+def _is_hard_quota_or_auth_failure(status: int, data: Any) -> bool:
+    """Return True when HTTP status/payload indicates hard 0-quota or invalid credentials."""
+    if status in {401, 403}:
+        return True
+    if status != 429:
+        return False
+    text = json.dumps(data) if not isinstance(data, str) else data
+    if _GEMINI_QUOTA_ZERO_RE.search(text):
+        return True
+    upper = text.upper()
+    return "BILLING_DISABLED" in upper or "API_KEY_INVALID" in upper
+
+
+def reset_hard_quota_circuit_breaker() -> None:
+    """Clear hard-quota circuit breaker timestamps (used by diagnostics and tests)."""
+    _GEMINI_HARD_QUOTA_UNTIL.clear()
 
 TransportFn = Callable[
     [str, str, dict[str, str], dict[str, Any] | None, float],
@@ -886,6 +911,17 @@ class Decision1Driver(ClassifierDriver):
 
         if self._is_gemini_decisions_mode():
             gemini_url = self._gemini_decisions_url()
+            cb_key = (
+                gemini_url,
+                self._resolve_api_key(),
+                id(self._http._transport) if self._http._transport is not None else 0,
+            )
+            now_mono = time.monotonic()
+            if _GEMINI_HARD_QUOTA_UNTIL.get(cb_key, 0.0) > now_mono:
+                raise RuntimeError(
+                    "DECISION1_HARD_QUOTA_CIRCUIT_OPEN: Decision 1 hard-quota/auth cooldown active."
+                )
+
             input_text = _format_gemini_input(request)
             if self.compact_mode and (len(input_text) // 4) > self.max_input_tokens:
                 input_text = _compress_input_via_ast_gist(input_text, self.max_input_tokens)
@@ -906,13 +942,17 @@ class Decision1Driver(ClassifierDriver):
             max_attempts = 8 if self.retry_429_max_wait_s > 0.0 else (len(_GEMINI_RETRY_BACKOFFS_S) + 1)
             for attempt in range(max_attempts):
                 while True:
-                    if self.retry_429_max_wait_s > 0.0:
+                    if self.retry_429_max_wait_s > 0.0 or self._http._transport is None:
                         await _await_gemini_cooldown()
                     async with sem:
-                        if self.retry_429_max_wait_s > 0.0:
+                        if self.retry_429_max_wait_s > 0.0 or self._http._transport is None:
                             loop = asyncio.get_running_loop()
                             if _GEMINI_COOLDOWN_UNTIL.get(loop, 0.0) > loop.time():
                                 continue
+                        if _GEMINI_HARD_QUOTA_UNTIL.get(cb_key, 0.0) > time.monotonic():
+                            raise RuntimeError(
+                                "DECISION1_HARD_QUOTA_CIRCUIT_OPEN: Decision 1 hard-quota/auth cooldown active."
+                            )
                         status, data = await self._http.request(
                             "POST",
                             gemini_url,
@@ -921,6 +961,18 @@ class Decision1Driver(ClassifierDriver):
                             timeout_s=timeout_s,
                         )
                         break
+                if _is_hard_quota_or_auth_failure(status, data):
+                    _GEMINI_HARD_QUOTA_UNTIL[cb_key] = (
+                        time.monotonic() + _GEMINI_HARD_QUOTA_COOLDOWN_S
+                    )
+                    logger.warning(
+                        "DECISION1_HARD_QUOTA_ZERO: HTTP %s (circuit open for %.0fs)",
+                        status,
+                        _GEMINI_HARD_QUOTA_COOLDOWN_S,
+                    )
+                    raise RuntimeError(
+                        f"DECISION1_HARD_QUOTA_ZERO: Decision 1 endpoint returned HTTP {status}: {data}"
+                    )
                 if status == 429 and self.retry_429_max_wait_s > 0.0 and attempt + 1 < max_attempts:
                     hint_s = _extract_retry_after_seconds(data)
                     base_wait = (
@@ -933,7 +985,10 @@ class Decision1Driver(ClassifierDriver):
                 if (status == 429 or 500 <= status < 600) and attempt < len(
                     _GEMINI_RETRY_BACKOFFS_S
                 ):
-                    await asyncio.sleep(_GEMINI_RETRY_BACKOFFS_S[attempt])
+                    backoff_s = _GEMINI_RETRY_BACKOFFS_S[attempt]
+                    if status == 429 and self._http._transport is None:
+                        _set_gemini_cooldown(backoff_s)
+                    await asyncio.sleep(backoff_s)
                     continue
                 break
 
@@ -1033,6 +1088,13 @@ class Decision1Driver(ClassifierDriver):
     async def health_check(self) -> bool:
         """Probe Decision 1 health endpoint without raising on failure."""
         is_gemini = self._is_gemini_decisions_mode()
+        cb_key = (
+            self._gemini_decisions_url(),
+            self._resolve_api_key(),
+            id(self._http._transport) if self._http._transport is not None else 0,
+        )
+        if is_gemini and _GEMINI_HARD_QUOTA_UNTIL.get(cb_key, 0.0) > time.monotonic():
+            return False
         health_url = _GEMINI_MODEL_META_URL if is_gemini else _derive_health_url(self.endpoint)
         timeout_s = 5.0 if is_gemini else 2.0
         try:
@@ -1044,6 +1106,9 @@ class Decision1Driver(ClassifierDriver):
                 timeout_s=timeout_s,
             )
         except Exception:  # noqa: BLE001
+            return False
+        if is_gemini and _is_hard_quota_or_auth_failure(status, data):
+            _GEMINI_HARD_QUOTA_UNTIL[cb_key] = time.monotonic() + _GEMINI_HARD_QUOTA_COOLDOWN_S
             return False
         return _is_healthy_response(status, data)
 

@@ -430,7 +430,8 @@ class PvqTriageEngine:
         diff_text: str,
         cloud_egress_allowed: bool,
     ) -> TriageDecision:
-        active_driver = self._select_driver(cloud_egress_allowed)
+        effective_cloud_egress = bool(cloud_egress_allowed and self.cloud_egress_allowed)
+        active_driver = self._select_driver(effective_cloud_egress)
         target_fns = [*changed, *added]
         context_summary = f"{new_snap.rel_path}: {', '.join(target_fns[:6])}"
         heads = build_pvq_triage_heads(context_summary=context_summary)
@@ -445,9 +446,12 @@ class PvqTriageEngine:
         req = ClassifierRequest(
             query_text=combined_query,
             heads=heads,
-            cloud_egress_allowed=cloud_egress_allowed,
+            cloud_egress_allowed=effective_cloud_egress,
         )
-        resp = await active_driver.classify(req)
+        if not effective_cloud_egress and hasattr(active_driver, "classify_pvq_offline"):
+            resp = await active_driver.classify_pvq_offline(req)
+        else:
+            resp = await active_driver.classify(req)
 
         raw_risk = float(resp.raw_scores.get("risk_tier", 0.0))
         risk_tier = max(0, min(3, round(raw_risk)))

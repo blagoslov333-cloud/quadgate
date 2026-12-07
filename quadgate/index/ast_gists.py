@@ -7,6 +7,7 @@ import hashlib
 import os
 import posixpath
 import re
+import tempfile
 import threading
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -103,6 +104,7 @@ _PRIVATE_TAGS: tuple[str, ...] = (
 
 # Module-level parser cache: created once per language, never re-created per file.
 _PARSER_CACHE: dict[str, Any] = {}
+_PARSER_CACHE_LOCK = threading.Lock()
 _THREAD_LOCAL_PARSERS = threading.local()
 
 # Pre-compiled fallback & Markdown extraction regexes.
@@ -240,22 +242,45 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(parts))
 
 
+def _ensure_tslp_cache_dir() -> None:
+    if os.environ.get("TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"):
+        return
+    has_native_cache = bool(
+        os.environ.get("LOCALAPPDATA") if os.name == "nt" else (os.environ.get("HOME") or os.environ.get("XDG_CACHE_HOME"))
+    )
+    if not has_native_cache:
+        cache_dir = Path(tempfile.gettempdir()) / "quadgate-tslp-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"] = str(cache_dir)
+
+
 def _get_ts_parser(language: str) -> Any | None:
     """Return a cached tree-sitter Parser for `language`, or None if unavailable."""
-    if language in _PARSER_CACHE:
-        return _PARSER_CACHE[language]
-    try:
-        import tree_sitter_language_pack as tslp  # type: ignore[import-not-found,import-untyped]
-    except ImportError:
-        return None
-    if tslp is None or not hasattr(tslp, "get_parser"):
-        return None
-    try:
-        parser = tslp.get_parser(cast(Any, language))
-    except Exception:  # noqa: BLE001
-        return None
-    _PARSER_CACHE[language] = parser
-    return parser
+    with _PARSER_CACHE_LOCK:
+        if language in _PARSER_CACHE:
+            return _PARSER_CACHE[language]
+        try:
+            import tree_sitter_language_pack as tslp  # type: ignore[import-not-found,import-untyped]
+        except ImportError:
+            _PARSER_CACHE[language] = None
+            return None
+        if tslp is None or not hasattr(tslp, "get_parser"):
+            _PARSER_CACHE[language] = None
+            return None
+        _ensure_tslp_cache_dir()
+        try:
+            parser = tslp.get_parser(cast(Any, language))
+        except Exception:  # noqa: BLE001
+            cache_dir = Path(tempfile.gettempdir()) / "quadgate-tslp-cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            os.environ["TREE_SITTER_LANGUAGE_PACK_CACHE_DIR"] = str(cache_dir)
+            try:
+                parser = tslp.get_parser(cast(Any, language))
+            except Exception:  # noqa: BLE001
+                _PARSER_CACHE[language] = None
+                return None
+        _PARSER_CACHE[language] = parser
+        return parser
 
 
 def _get_thread_ts_parser(language: str) -> Any | None:

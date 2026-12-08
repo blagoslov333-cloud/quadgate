@@ -545,7 +545,7 @@ async def test_antigravity_swarm_gating_and_protojson_formatter(
             "args": {
                 "action": "add",
                 "name": "doc-worker",
-                "model": "gemini-4-argon-high",
+                "model": "gemini-4-neon-high",
                 "brief": "Add a docstring to greet in helper.py",
                 "tasks": ["helper.py"],
             },
@@ -563,9 +563,9 @@ async def test_antigravity_swarm_gating_and_protojson_formatter(
     assert "model" in verdict.updated_tool_args
     assert "Model" not in verdict.updated_tool_args
     assert verdict.updated_tool_args["model"] in {
-        "gemini-3.8-flash-low",
-        "gemini-3.8-flash-high",
-        "gemini-4-argon-high",
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-high",
+        "gemini-4-neon-high",
     }
 
     proto = adapter.format_protojson_verdict("PreToolUse", verdict, tool_name="swarm")

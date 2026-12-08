@@ -718,12 +718,12 @@ def _infer_tier_from_model(model_name: str | None) -> ModelTier | None:
     if not low:
         return None
     if low in {"floor", "flash_lite", "flash-lite"} or any(
-        tok in low for tok in ("flash_lite", "flash-lite", "haiku", "mini", "nano", "lite")
+        tok in low for tok in ("flash_lite", "flash-lite", "haiku", "mini", "nano", "lite", "hydrogen-low")
     ):
         return ModelTier.FLOOR
-    if low in {"mid", "flash"} or any(tok in low for tok in ("flash", "sonnet")):
+    if low in {"mid", "flash"} or any(tok in low for tok in ("flash", "sonnet", "hydrogen")):
         return ModelTier.MID
-    if low in {"frontier", "pro"} or any(tok in low for tok in ("pro", "opus", "argon")):
+    if low in {"frontier", "pro"} or any(tok in low for tok in ("pro", "opus", "argon", "neon", "carbon")):
         return ModelTier.FRONTIER
     return None
 

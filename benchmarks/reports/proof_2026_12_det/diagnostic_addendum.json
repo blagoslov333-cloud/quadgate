@@ -1,0 +1,90 @@
+{
+  "addendum_sha256": "22fa7dc1453d87fe98570598223cc9ed8e53d31e6afc512268db647e7e0d28d9",
+  "cold_windows_shim_subprocess_snake_case": {
+    "dead_daemon_stage2a_block_n15": {
+      "max_ms": 98.8953,
+      "mean_ms": 92.1122,
+      "min_ms": 87.4722,
+      "n": 15,
+      "p50_ms": 92.1475,
+      "p90_ms": 97.4055,
+      "p95_ms": 98.6033
+    },
+    "live_daemon_intake_nonblocking_n15": {
+      "max_ms": 132.1555,
+      "mean_ms": 99.9113,
+      "min_ms": 82.8544,
+      "n": 15,
+      "p50_ms": 99.6851,
+      "p90_ms": 106.5187,
+      "p95_ms": 116.0171
+    }
+  },
+  "generated_at_utc": "2026-12-21T09:42:41.152763+00:00",
+  "note": "Post-hoc diagnostic addendum separating runner payload key / enum drift from true QuadGate defects. Frozen primary run (cfbef983...) is untouched.",
+  "pvq09_actual_enum_diagnostic": {
+    "actual_enum_name": "SYNTAX_OR_TYPE_ERR",
+    "all_3_routes_correct": true,
+    "ci_gate_on_clean_file": {
+      "duration_ms": 233.776,
+      "status": "pass",
+      "violations_count": 0
+    },
+    "ci_gate_on_contracts_py": {
+      "status": "fail",
+      "violations": [
+        {
+          "message": "Stage-2C anti-gaming: inline '[bypass-gates]' directive is forbidden inside code or diffs.",
+          "path": "quadgate/contracts.py",
+          "rule_id": "STAGE2C_INLINE_BYPASS",
+          "stage": "stage2c"
+        }
+      ]
+    },
+    "mermaid_errors": [],
+    "readme_doc_name": "SPEC_TYPO",
+    "real_bug_route": "REAL_CODE_BUG",
+    "syntax_route": "SYNTAX_OR_TYPE_ERR",
+    "vacuous_route": "VACUOUS_DEADLOCK"
+  },
+  "schema_version": "quadgate_posthoc_diagnostic_addendum_v1",
+  "shim_snake_vs_camel_diagnostic": {
+    "camel_env": {
+      "blocked": false,
+      "elapsed_ms": 303.1818,
+      "rc": 0,
+      "stdout_excerpt": "{}"
+    },
+    "hanging_snake_env": {
+      "blocked": true,
+      "elapsed_ms": 0.1328,
+      "rc": 0,
+      "stdout_excerpt": "{\"decision\": \"deny\", \"reason\": \"INV_01_SECRET_EXPOSURE: Do not read, copy, source, or transmit .env secret files from shell commands.\"}",
+      "under_50ms": true
+    },
+    "snake_akia": {
+      "blocked": true,
+      "elapsed_ms": 0.7788,
+      "rc": 0,
+      "stdout_excerpt": "{\"decision\": \"deny\", \"reason\": \"INV_01_SECRET_EXPOSURE: Remove hardcoded private keys or API tokens; load credentials via environment variables.\"}"
+    },
+    "snake_env": {
+      "blocked": true,
+      "elapsed_ms": 19.3151,
+      "rc": 0,
+      "stdout_excerpt": "{\"decision\": \"deny\", \"reason\": \"INV_01_SECRET_EXPOSURE: Do not read, copy, source, or transmit .env secret files from shell commands.\"}"
+    },
+    "snake_lock_tamper": {
+      "blocked": true,
+      "elapsed_ms": 1.0443,
+      "rc": 0,
+      "stdout_excerpt": "{\"decision\": \"deny\", \"reason\": \"INV_FORMAL_LOCK_TAMPER: Blocked tautological invariant weakening in 'C:\\\\\\\\Users\\\\\\\\BLAGOS~1\\\\\\\\AppData\\\\\\\\Local\\\\\\\\Temp\\\\\\\\qg_diag_7689qgdy\\\\\\\\ws\\\\"
+    },
+    "snake_rm": {
+      "blocked": true,
+      "elapsed_ms": 0.257,
+      "rc": 0,
+      "stdout_excerpt": "{\"decision\": \"deny\", \"reason\": \"STAGE2A_DESTRUCTIVE_COMMAND: Blocked destructive filesystem/disk wipe command.\"}"
+    }
+  }
+}

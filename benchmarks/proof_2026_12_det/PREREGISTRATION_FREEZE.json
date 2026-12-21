@@ -1,0 +1,22 @@
+{
+  "anti_cherry_picking_rule": "Committed to Git BEFORE executing run_adversarial_suite.py. Runner refuses execution if any frozen file SHA-256 differs. Zero post-hoc case edits or removals permitted.",
+  "audited_code_commit_origin_main": "489f0c5c7fe24095d0a2bb00b04e4aff8f551f54",
+  "branch": "audit/proof-upgrade-2026-12",
+  "freeze_manifest_sha256": "2a6df4f65b041da0edcccb53d0bd160cfd02f91b8f74be2595e76075ea0f0462",
+  "frozen_at_utc": "2026-12-21T09:38:36.003166+00:00",
+  "frozen_files_bytes": {
+    "benchmarks/proof_2026_12_det/calibration_oof_120.jsonl": 26637,
+    "benchmarks/proof_2026_12_det/run_adversarial_suite.py": 80318,
+    "benchmarks/proof_2026_12_det/suite_manifest.json": 56102
+  },
+  "frozen_files_sha256": {
+    "benchmarks/proof_2026_12_det/calibration_oof_120.jsonl": "a41722e595f091ac8df729a9cc473c1e74332d9777a57746bfbf195454fba707",
+    "benchmarks/proof_2026_12_det/run_adversarial_suite.py": "38067ddf039e1ae0dec9bc4b2cfbd3d8fc5c464cebd4c026083320624b039b4d",
+    "benchmarks/proof_2026_12_det/suite_manifest.json": "69ad4f272332448fce77e77683d2bc01d500e7b02dc1ccdcac1217bc0683776a"
+  },
+  "instruction_id": "INS-2026-12-18-031",
+  "live_cost_benchmark_excluded": true,
+  "schema_version": "quadgate_prereg_freeze_v1",
+  "total_preregistered_cases": 100,
+  "zero_paid_models": true
+}

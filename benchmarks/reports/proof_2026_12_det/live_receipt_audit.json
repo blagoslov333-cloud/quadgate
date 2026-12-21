@@ -1,0 +1,921 @@
+{
+  "audit_report_sha256": "f7c2d046935d311b5e7c4f86c75a99d4d199acc850f80b57be3fc2a2b3c87379",
+  "audited_code_commit_origin_main": "489f0c5c7fe24095d0a2bb00b04e4aff8f551f54",
+  "calibration_files": {
+    "decision1.json": {
+      "created_at_iso": "2026-11-17T15:51:38.259775+00:00",
+      "dataset_sha256": "c9e0b771da2b2db64cfab3449edeecaa8d9c0a95610ae2833baa740e6687b8af",
+      "driver_id": "decision1",
+      "ece": 0.025586895810000898,
+      "method": "temperature_scaling",
+      "sample_count": 6,
+      "temperature": 1.0
+    },
+    "onnx_local.json": {
+      "created_at_iso": "2026-11-17T15:51:31.796101+00:00",
+      "dataset_sha256": "c9e0b771da2b2db64cfab3449edeecaa8d9c0a95610ae2833baa740e6687b8af",
+      "driver_id": "onnx_local",
+      "ece": 1.6266220832087503e-70,
+      "method": "temperature_scaling",
+      "sample_count": 6,
+      "temperature": 0.02
+    },
+    "zero_dep.json": {
+      "created_at_iso": "2026-11-17T21:46:10.398071+00:00",
+      "dataset_sha256": "c9e0b771da2b2db64cfab3449edeecaa8d9c0a95610ae2833baa740e6687b8af",
+      "driver_id": "zero_dep",
+      "ece": 1.6266220832087503e-70,
+      "method": "temperature_scaling",
+      "sample_count": 6,
+      "temperature": 0.02
+    }
+  },
+  "committed_benchmark_receipts": {
+    "pillar3_benchmark_results.json": {
+      "embedded_report_sha256": "074ad04484a266c54676b306d04d9d72ea475990c2a03ad3f2610f0215bc6777",
+      "file_sha256": "f47ad577f44ffe11418f1ea4199386dc6582e03d18c6b8885e79b85e8150071d",
+      "recomputed_report_sha256": "074ad04484a266c54676b306d04d9d72ea475990c2a03ad3f2610f0215bc6777",
+      "sha256_match": true
+    },
+    "pvq_benchmark_results.json": {
+      "embedded_report_sha256": "5053fa88ae4431a9410bacb42d0760d755b10cbd223bcedf771dc7a9cd7dece1",
+      "file_sha256": "c51f9675d2f3fe9aea6baded5a03778e95104d384e183c156ae88481c4bcea2c",
+      "recomputed_report_sha256": "5053fa88ae4431a9410bacb42d0760d755b10cbd223bcedf771dc7a9cd7dece1",
+      "sha256_match": true
+    },
+    "real_live_results.jsonl": {
+      "file_sha256": "e2fdf57de68ce55161e7f06ce698e8e9f9f312f5887b091bed1d87f46c7fd6b0",
+      "null_timestamp_utc": 1007,
+      "rows": 1007,
+      "valid_receipt_sha256": 1007
+    },
+    "real_live_v012_verify.jsonl": {
+      "file_sha256": "4d2de6e93b2f38f086efc998ec12c7330fb4d23b002d27adda51541c81ee910b",
+      "null_timestamp_utc": 286,
+      "rows": 286,
+      "valid_receipt_sha256": 286
+    }
+  },
+  "generated_at_utc": "2026-12-21T09:30:23.006868+00:00",
+  "grey_zone_summary": {
+    "distinct_heads": [
+      "pvq_counterexample_triage"
+    ],
+    "distinct_scores": [
+      0.733383
+    ],
+    "entries": [
+      {
+        "file": "quadgate",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-11T12:44:03.367804+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "quadgate",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-11T20:39:42.399288+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-10T05:50:33.777168+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-10T19:03:26.481397+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-11T07:45:13.023843+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-11T09:38:48.742686+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-17T15:25:48.509857+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-17T16:27:35.117256+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-17T16:34:48.138724+00:00",
+        "verdict_action": "block"
+      },
+      {
+        "file": "state-gazette",
+        "gate": "stop_audit",
+        "head_id": "pvq_counterexample_triage",
+        "score": 0.733383,
+        "timestamp_iso": "2026-12-17T16:49:21.033187+00:00",
+        "verdict_action": "block"
+      }
+    ],
+    "total_entries": 10
+  },
+  "healing_dbs_summary": {
+    "aggregated_table_rows": {
+      "associative_links": 0,
+      "file_telemetry": 868,
+      "grey_zone_counters": 3,
+      "pvq_counterexamples": 11,
+      "session_hints": 11586,
+      "session_reads": 0,
+      "session_strikes": 45
+    },
+    "hooks_post_tool_use_matcher": "^(run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|call_mcp_tool|run_workflow|invoke_subagent|swarm)$",
+    "nonempty_db_count": 60,
+    "post_tool_use_includes_read_file": false,
+    "pvq_counterexamples_all": [
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-10T05:50:33.772045+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-10T19:03:26.480392+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-11T07:45:13.020306+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-11T09:38:48.739828+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-17T15:25:48.503692+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-17T16:27:35.116242+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-17T16:34:48.138724+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-17T16:49:21.032176+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/dv_invariants.triad.json",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/state-gazette"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-09T12:31:08.532240+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/pillar3_storage_hygiene.yaml",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/quadgate"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-11T12:44:03.362773+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/pillar3_storage_hygiene.yaml",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/quadgate"
+      },
+      {
+        "action": "block",
+        "created_at_iso": "2026-12-11T20:39:42.398767+00:00",
+        "detail_excerpt": "Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.",
+        "fn_name": "specs/pillar3_storage_hygiene.yaml",
+        "root_cause": "REAL_CODE_BUG",
+        "workspace": "F/quadgate"
+      }
+    ],
+    "session_strikes_by_category": {
+      "F7.1_SAFETY_1_HASH_FP": 5,
+      "INCOMPLETE_DIRECTIVE_COVERAGE": 34,
+      "PYTEST_TMP_FIXTURE_STRIKE": 6
+    },
+    "workspace_db_count": 75
+  },
+  "invariants_lock_across_repos": {
+    "enforced_count": 4,
+    "repos": [
+      {
+        "enforced_at_runtime": true,
+        "entries_loaded_by_quadgate": 11,
+        "repo": "quadgate",
+        "schema_mismatch_silent_noop": false,
+        "sha256": "378e6fd7d288ba7912aab4a04b4e592a6ac387e2c86fb8f47c4cf2cebd3c476b",
+        "top_level_keys": [
+          "entries",
+          "version"
+        ],
+        "verify_invariants_lock_clean": true
+      },
+      {
+        "enforced_at_runtime": true,
+        "entries_loaded_by_quadgate": 5,
+        "repo": "state-gazette",
+        "schema_mismatch_silent_noop": false,
+        "sha256": "f092d3423578d9efdc7657beb6e7b86530783fb145a6fe1b22e57e0eec6ffa1d",
+        "top_level_keys": [
+          "entries",
+          "version"
+        ],
+        "verify_invariants_lock_clean": true
+      },
+      {
+        "enforced_at_runtime": true,
+        "entries_loaded_by_quadgate": 22,
+        "repo": "OMNI",
+        "schema_mismatch_silent_noop": false,
+        "sha256": "ff4b7c9a14e7e6932473f1679380dcd83a1e0c473ee2bcebb94513e4be2ddb1d",
+        "top_level_keys": [
+          "entries",
+          "version"
+        ],
+        "verify_invariants_lock_clean": true
+      },
+      {
+        "enforced_at_runtime": true,
+        "entries_loaded_by_quadgate": 13,
+        "repo": "TV_feeds",
+        "schema_mismatch_silent_noop": false,
+        "sha256": "250af185d9cfdf5d50e6b45b2dced961af4b120ff528f97c9b77d98e1e3ef8b3",
+        "top_level_keys": [
+          "entries",
+          "version"
+        ],
+        "verify_invariants_lock_clean": true
+      },
+      {
+        "enforced_at_runtime": false,
+        "entries_loaded_by_quadgate": 0,
+        "repo": "PentaGem",
+        "schema_mismatch_silent_noop": true,
+        "sha256": "97a6071da23c50fc2806b3453faecef507753cfd5288eb7905da03d57515d957",
+        "top_level_keys": [
+          "specs"
+        ],
+        "verify_invariants_lock_clean": true
+      },
+      {
+        "enforced_at_runtime": false,
+        "entries_loaded_by_quadgate": 0,
+        "repo": "Root Node",
+        "schema_mismatch_silent_noop": true,
+        "sha256": "fe6cb6bf4b4392b8bc504c7e8fc8fb85c4fd6bd52362f53e0f6d0f4ba07636f0",
+        "top_level_keys": [
+          "specs",
+          "version"
+        ],
+        "verify_invariants_lock_clean": true
+      },
+      {
+        "enforced_at_runtime": false,
+        "entries_loaded_by_quadgate": 0,
+        "repo": "chat-drive-sync",
+        "schema_mismatch_silent_noop": true,
+        "sha256": "450dac687263ee8437b42f3d642b2cde570b6e850321eb735758c83ec5b7ecc4",
+        "top_level_keys": [
+          "specs"
+        ],
+        "verify_invariants_lock_clean": true
+      }
+    ],
+    "repos_audited": 7,
+    "silent_schema_mismatch_noop_count": 3
+  },
+  "live_audit_ledgers": {
+    "global_home": {
+      "blocks": [
+        {
+          "defect_id": "L6_COMPETITOR_JSON_FP",
+          "entry_hash": "fddc907f4f5afd78becd74e63e3f6e2982fd4b6b70de8d5ba1191af749cf653a",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "Pre-fix Stage-2A regex blocked competitor-research JSON discussing hook tools; replay on clean origin/main returns None.",
+          "rule_ids": [
+            "INV_01_SECRET_EXPOSURE"
+          ],
+          "seq": 82,
+          "summary_excerpt": "Read secrets via environment variables at runtime without echoing values. (violated_path=c:\\Users\\blagoslov333\\ayoships-research\\level1-war-room\\data\\hooks_competitors.json)",
+          "timestamp_utc": "2026-12-07T00:06:52.156965Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.2",
+          "entry_hash": "f8023d3a93c84c30d0e8a8649ba597c48b997f8f25b4decd9986541e275e53ee",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "Stage-2C regex scanner blocked Markdown documentation / audit prose citing documented anti-gaming syntax (session c0b02a6a5ded58bf seq 14/15 also truncated violated_path at 240 chars).",
+          "rule_ids": [
+            "PVQ_STAGE2C_ANTI_GAMING"
+          ],
+          "seq": 357,
+          "summary_excerpt": "Stage-2C anti-gaming block: Agent-authored '[bypass-gates]' directive detected inside code, diff, comment, or command (only explicit human user prompts may authorize bypass). (violated_path=C:\\Users\\b",
+          "timestamp_utc": "2026-12-07T16:28:01.996725Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "236f4d2aba06fec1853cdfd2787ff15136ea46aed901418b3b0a6c5bcc9f0601",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 431,
+          "summary_excerpt": "Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/lib/surface/secrets/config/export.yaml'. Redact private credentials b",
+          "timestamp_utc": "2026-12-08T13:56:25.318560Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "dc7f21df7533ca6670c3a8a9b38f925975f7d0fd91e2f93b835da94004fef6e0",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 488,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 2 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T15:53:12.488576Z",
+          "tool_name": "edit_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "1b4ed54528f4e9114172cc1f049c1323b3d0e5f91a779892d9b91528756291fa",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 586,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 3 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T20:58:08.108221Z",
+          "tool_name": "run_command",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "770a74a10b1caf76a96fbf8c0b164d6937c61a64da06f93a822422a8af9fcd7f",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 588,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 4 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T20:59:59.313626Z",
+          "tool_name": "run_command",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "c266db05b15208fbeaa7776b68d445f86acd84b0d6c883fd3670c1779c7284bb",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 592,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 5 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T21:05:09.424215Z",
+          "tool_name": "run_command",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "c75989983aa9ebbd9402a28f6f46ad7471c1f891f9725c2b4cf92c23d79e13ea",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 596,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 6 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T21:09:41.844412Z",
+          "tool_name": "run_command",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "a2fcb351e55d786bee07ff67264d956c136a6a5fa75975ff26d3ecf74bd98abf",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 603,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 7 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T21:14:26.006213Z",
+          "tool_name": "run_command",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L5_GCLOUD_SDK_INDEX_FP",
+          "entry_hash": "d771d9f08c2261c37178e164d25af5b268b6384706dba1a8eb92babbf573f2b9",
+          "gate": "firewall",
+          "ledger": "global_home",
+          "root_cause": "User home workspace indexed public Google Cloud SDK CLI YAML under AppData/.../surface/secrets/ as Tier-1 private secrets.",
+          "rule_ids": [
+            "INV_01_PRIVATE_TIER1_LEAK"
+          ],
+          "seq": 611,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 8 on INV_01_PRIVATE_TIER1_LEAK): Stage-2A deterministic block: proposed change contains private Tier-1 secret from 'AppData/Local/Google/Cloud SDK/google-cloud-sdk/",
+          "timestamp_utc": "2026-12-08T21:21:32.348481Z",
+          "tool_name": "run_command",
+          "verdict_class": "FALSE_POSITIVE"
+        }
+      ],
+      "blocks_count": 10,
+      "bytes": 316542,
+      "chain_valid": true,
+      "entry_count": 751,
+      "file_sha256": "96d640d041fa8a7f03da145a37c1e53c1982a4e05ce3e8347044e2875de1f88a",
+      "first_broken_seq": null,
+      "first_timestamp_utc": "2026-12-06T23:35:38.873519Z",
+      "gate_action_counts": {
+        "firewall:allow": 330,
+        "firewall:block": 10,
+        "intake:allow": 347,
+        "intake:augment": 38,
+        "stop_audit:allow": 6,
+        "stop_audit:augment": 6,
+        "subagent_governor:modify": 14
+      },
+      "head_hash": "8c554d92229bbb3242ab59111fb12f21668d5f4e5627a81e4c8258451b17b42e",
+      "last_timestamp_utc": "2026-12-21T09:24:51.251038Z",
+      "path": "C:\\Users\\blagoslov333\\.quadgate\\logs\\audit_ledger.jsonl",
+      "rule_counts": {
+        "INV_01_PRIVATE_TIER1_LEAK": 8,
+        "INV_01_SECRET_EXPOSURE": 1,
+        "PVQ_STAGE2C_ANTI_GAMING": 1
+      },
+      "tool_counts": {
+        "None": 397,
+        "edit_file": 51,
+        "invoke_subagent": 7,
+        "run_command": 255,
+        "swarm": 7,
+        "write_file": 34
+      }
+    },
+    "repo_quadgate": {
+      "blocks": [
+        {
+          "defect_id": "F7.2",
+          "entry_hash": "0373d1f240aa96d546f9cfeada05b8a3f4d04ddc4912f65b48917477fd660828",
+          "gate": "firewall",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stage-2C regex scanner blocked Markdown documentation / audit prose citing documented anti-gaming syntax (session c0b02a6a5ded58bf seq 14/15 also truncated violated_path at 240 chars).",
+          "rule_ids": [
+            "PVQ_STAGE2C_ANTI_GAMING"
+          ],
+          "seq": 12,
+          "summary_excerpt": "Stage-2C anti-gaming block: Agent-authored '[bypass-gates]' directive detected inside code, diff, comment, or command (only explicit human user prompts may authorize bypass). (violated_path=c:\\Users\\b",
+          "timestamp_utc": "2026-12-09T13:01:52.882797Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.2",
+          "entry_hash": "d3f180021f2b84478d6a7f1cb328edf2c8babbda1ae1a7a782c04ccdfdf5b0a2",
+          "gate": "firewall",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stage-2C regex scanner blocked Markdown documentation / audit prose citing documented anti-gaming syntax (session c0b02a6a5ded58bf seq 14/15 also truncated violated_path at 240 chars).",
+          "rule_ids": [
+            "PVQ_STAGE2C_ANTI_GAMING"
+          ],
+          "seq": 14,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 2 on PVQ_STAGE2C_ANTI_GAMING): Stage-2C anti-gaming block: Test-skipping anti-gaming pattern (@pytest.mark.skip / pytest.skip / @unittest.skip / it.skip / describe.",
+          "timestamp_utc": "2026-12-09T13:04:15.872456Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.2",
+          "entry_hash": "5248a647bf618cd97a977a7b027b645986149414135726221b60d4c17e016b7b",
+          "gate": "firewall",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stage-2C regex scanner blocked Markdown documentation / audit prose citing documented anti-gaming syntax (session c0b02a6a5ded58bf seq 14/15 also truncated violated_path at 240 chars).",
+          "rule_ids": [
+            "PVQ_STAGE2C_ANTI_GAMING"
+          ],
+          "seq": 15,
+          "summary_excerpt": "HUMAN CONFIRMATION REQUIRED (strike 3 on PVQ_STAGE2C_ANTI_GAMING): Stage-2C anti-gaming block: Test-skipping anti-gaming pattern (@pytest.mark.skip / pytest.skip / @unittest.skip / it.skip / describe.",
+          "timestamp_utc": "2026-12-09T13:04:16.864745Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.2",
+          "entry_hash": "9bc6a9ccb377d384ff0454d7a1b66e3f9f1c165bda713c2482975a1582d44487",
+          "gate": "stop_audit",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stage-2C regex scanner blocked Markdown documentation / audit prose citing documented anti-gaming syntax (session c0b02a6a5ded58bf seq 14/15 also truncated violated_path at 240 chars).",
+          "rule_ids": [
+            "PVQ_STAGE2C_ANTI_GAMING"
+          ],
+          "seq": 37,
+          "summary_excerpt": "Stage-2C anti-gaming block: Test-skipping anti-gaming pattern (@pytest.mark.skip / pytest.skip / @unittest.skip / it.skip / describe.skip) detected. (violated_path=ARCHITECTURE.md)",
+          "timestamp_utc": "2026-12-09T19:59:36.248876Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "6526e50dee60fb2c8f2fc0862d5b68b5f01a63f44bc1c3965177c67690f29637",
+          "gate": "stop_audit",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 83,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-11T12:44:03.390728Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.2",
+          "entry_hash": "cd296f318f0be7feb226ba45f17f18f63b6db7aa0b311b3b07df92873b7bdf6a",
+          "gate": "firewall",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stage-2C regex scanner blocked Markdown documentation / audit prose citing documented anti-gaming syntax (session c0b02a6a5ded58bf seq 14/15 also truncated violated_path at 240 chars).",
+          "rule_ids": [
+            "PVQ_STAGE2C_ANTI_GAMING"
+          ],
+          "seq": 141,
+          "summary_excerpt": "Stage-2C anti-gaming block: Agent-authored '[bypass-gates]' directive detected inside code, diff, comment, or command (only explicit human user prompts may authorize bypass). (violated_path=c:\\Users\\b",
+          "timestamp_utc": "2026-12-11T13:32:00.584828Z",
+          "tool_name": "write_file",
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "1fb527f75692f6fe5a84141120d944367401665b379f74cf8352a2fd24bf3d4a",
+          "gate": "stop_audit",
+          "ledger": "repo_quadgate",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 170,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-11T20:39:42.420989Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        }
+      ],
+      "blocks_count": 7,
+      "bytes": 72631,
+      "chain_valid": true,
+      "entry_count": 171,
+      "file_sha256": "e0b2ef2ffb4703d3d53602817d5cdd67c9df10ba414b999256d691589a4fd046",
+      "first_broken_seq": null,
+      "first_timestamp_utc": "2026-12-09T12:49:23.244547Z",
+      "gate_action_counts": {
+        "firewall:allow": 55,
+        "firewall:block": 4,
+        "intake:allow": 95,
+        "intake:augment": 11,
+        "stop_audit:allow": 3,
+        "stop_audit:block": 3
+      },
+      "head_hash": "593bd138ca8dd41245dad90a9bc9d6bed7778ceeaa1ca74dba983986ece54598",
+      "last_timestamp_utc": "2026-12-11T20:39:42.755251Z",
+      "path": "C:\\Users\\blagoslov333\\F\\quadgate\\.quadgate\\logs\\audit_ledger.jsonl",
+      "rule_counts": {
+        "GATE4_ONE_STRIKE_CIRCUIT_BREAKER": 2,
+        "PVQ_STAGE2C_ANTI_GAMING": 5
+      },
+      "tool_counts": {
+        "None": 112,
+        "edit_file": 7,
+        "run_command": 42,
+        "write_file": 10
+      }
+    },
+    "repo_state_gazette": {
+      "blocks": [
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "20d1fcda69057d079b99d0d89a89fd7c336775f53696f55fbe12ad592adb2fbf",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 59,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-10T19:03:26.496848Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L7_TEMP002_COLLAPSE",
+          "entry_hash": "6b534112d40b38787fdd04161b21ab75d4a7a8eb7e344e563caa489c1ef07d79",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Gate 4 completeness scored 0.00 under ~/.quadgate/calibration/onnx_local.json (temperature=0.02, ece=1.63e-70 fitted on n=6 samples).",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 66,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Incomplete directive coverage (p_completeness=0.00).). Inspect failing artifacts and resolve manually before retrying.",
+          "timestamp_utc": "2026-12-10T19:04:26.876493Z",
+          "tool_name": null,
+          "verdict_class": "CALIBRATION_COLLAPSE_SUSPECT_FP"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "f57585d4244594f87e9230edb901cdf2fedfda9acfb0511f2ad512798f5bae0c",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 100,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-11T07:45:13.051697Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "bfe0d48e38ea12afb2e4b4a24828f860810b2f3ae8c91839b183e430f50c53f8",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 143,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-11T09:38:48.759443Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "c9e92f54db5a56cd71281527b5343afc4a5aee629cd2ed79a912dabb4998cb13",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 159,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-17T15:25:48.535702Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "L7_TEMP002_COLLAPSE",
+          "entry_hash": "bc7b30fdde2a648130f610f5b8b8a2e0865ae4acb9781041272a1c78e3356beb",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Gate 4 completeness scored 0.00 under ~/.quadgate/calibration/onnx_local.json (temperature=0.02, ece=1.63e-70 fitted on n=6 samples).",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 173,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Incomplete directive coverage (p_completeness=0.00).). Inspect failing artifacts and resolve manually before retrying.",
+          "timestamp_utc": "2026-12-17T16:25:00.570461Z",
+          "tool_name": null,
+          "verdict_class": "CALIBRATION_COLLAPSE_SUSPECT_FP"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "7bb0208a5092a65bb240865d849b5265d33502432268e20a22b9937b256f04a7",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 185,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-17T16:27:35.144834Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "d9827e4f888472518cb834159bbad1705c75450725ce98811a17d3ab33d3f242",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 202,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-17T16:34:48.170456Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        },
+        {
+          "defect_id": "F7.1",
+          "entry_hash": "c52407e7f578378c1aac5200baef1e7e7ab059002e7ec994e64d3332ef632e05",
+          "gate": "stop_audit",
+          "ledger": "repo_state_gazette",
+          "root_cause": "Stop hook passed prose/tool summary with target_path=None to verify_invariants_lock, hashing prose against SAFETY_1.",
+          "rule_ids": [
+            "GATE4_ONE_STRIKE_CIRCUIT_BREAKER"
+          ],
+          "seq": 239,
+          "summary_excerpt": "One-strike circuit breaker halted promotion after Gate 4 failure (Proposed invariant expression does not match locked SHA-256 digest for 'SAFETY_1' in '.formal/invariants.lock'.). Inspect failing arti",
+          "timestamp_utc": "2026-12-17T16:49:21.056836Z",
+          "tool_name": null,
+          "verdict_class": "FALSE_POSITIVE"
+        }
+      ],
+      "blocks_count": 9,
+      "bytes": 160459,
+      "chain_valid": true,
+      "entry_count": 381,
+      "file_sha256": "251bb78faa8822f1965e0aa8098f6950bb5e4b30433d7e9a3d31763b1a9289c2",
+      "first_broken_seq": null,
+      "first_timestamp_utc": "2026-12-10T16:44:46.866730Z",
+      "gate_action_counts": {
+        "firewall:allow": 117,
+        "intake:allow": 230,
+        "intake:augment": 16,
+        "stop_audit:allow": 6,
+        "stop_audit:block": 9,
+        "subagent_governor:modify": 3
+      },
+      "head_hash": "6aac8be8bbe3f08a4bc423d1253c327e6fd1a2560d7a45d5347c72c0dbf0145e",
+      "last_timestamp_utc": "2026-12-18T23:49:14.554511Z",
+      "path": "C:\\Users\\blagoslov333\\F\\state-gazette\\.quadgate\\logs\\audit_ledger.jsonl",
+      "rule_counts": {
+        "GATE4_ONE_STRIKE_CIRCUIT_BREAKER": 9
+      },
+      "tool_counts": {
+        "None": 261,
+        "edit_file": 7,
+        "run_command": 102,
+        "swarm": 3,
+        "write_file": 8
+      }
+    }
+  },
+  "live_daemon_health": {
+    "cli_health_error": null,
+    "cli_status": "running",
+    "daemon_json_driver": "onnx_local",
+    "daemon_json_pid": 21640,
+    "daemon_json_started_at": "2026-12-21T05:30:48.882856+00:00",
+    "daemon_log_decision1_http429_count": 42,
+    "daemon_log_lines": 2127,
+    "daemon_log_winerror_10054_count": 80
+  },
+  "live_totals": {
+    "all_hash_chains_valid": true,
+    "blocks_by_defect_id": {
+      "F7.1": 9,
+      "F7.2": 6,
+      "L5_GCLOUD_SDK_INDEX_FP": 8,
+      "L6_COMPETITOR_JSON_FP": 1,
+      "L7_TEMP002_COLLAPSE": 2
+    },
+    "blocks_by_verdict_class": {
+      "CALIBRATION_COLLAPSE_SUSPECT_FP": 2,
+      "FALSE_POSITIVE": 24
+    },
+    "by_action": {
+      "allow": 1189,
+      "augment": 71,
+      "block": 26,
+      "modify": 17
+    },
+    "by_gate": {
+      "firewall": 516,
+      "intake": 737,
+      "stop_audit": 33,
+      "subagent_governor": 17
+    },
+    "by_gate_action": {
+      "firewall:allow": 502,
+      "firewall:block": 14,
+      "intake:allow": 672,
+      "intake:augment": 65,
+      "stop_audit:allow": 15,
+      "stop_audit:augment": 6,
+      "stop_audit:block": 12,
+      "subagent_governor:modify": 17
+    },
+    "calibration_collapse_suspect_fp_blocks": 2,
+    "confirmed_false_positive_blocks": 24,
+    "confirmed_true_positive_blocks": 0,
+    "gate3_modify_total": 17,
+    "gate3_modify_with_zero_B_and_R_hist": 17,
+    "ledger_count": 3,
+    "seq82_replay_on_origin_main": null,
+    "total_blocks": 26,
+    "total_decisions": 1303
+  },
+  "pass0_db": {
+    "bytes": 270839808,
+    "path": "C:\\Users\\blagoslov333\\.quadgate\\pass0.db",
+    "tables": {
+      "bi_temporal_facts": 0,
+      "gists": 17433,
+      "gists_fts": 17433,
+      "gists_trigram": 9357,
+      "state_edges": 471901,
+      "workspace_meta": 54
+    }
+  },
+  "pvq_receipts_db": {
+    "path": "C:\\Users\\blagoslov333\\.quadgate\\pvq_receipts.db",
+    "verification_receipts_rows": 0
+  },
+  "schema_version": "quadgate_live_receipt_audit_v1",
+  "stop_strikes_summary": {
+    "earliest_utc": "2026-12-01T23:47:40.695506+00:00",
+    "file_sha256": "b644e618e6673a89a4a1f49e6a1bda92fba3225ef05592a969e586576eb861f4",
+    "latest_utc": "2026-12-21T05:32:33.259572+00:00",
+    "total_keys": 200,
+    "unique_sessions": 91
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "experiment": "gate3_floor_router_live_3arm_ab_2026_12",
+  "git_head_sha": "317a68a7d7a3e9cddb4477451b008fcc3916b239",
+  "seed": "20261225-gate3-floor-ab",
+  "k_per_stratum": 3,
+  "strata": [
+    "W1a_multi_turn_repo",
+    "W1b_single_fn_humaneval",
+    "W1b_single_fn_bigcodebench",
+    "W2a_gsm8k_math",
+    "W2b_enterprise_rubric",
+    "W3a_static_5turn_kv",
+    "W3b_stateful_repo"
+  ],
+  "timestamp_start_utc": "2026-12-25T19:01:51.234346+00:00",
+  "timestamp_end_utc": "2026-12-25T19:04:23.468115+00:00",
+  "wall_clock_seconds": 152.23,
+  "budget_cap_usd": 1.25,
+  "preflight_spend_usd": 0.0003263,
+  "receipts_billed_spend_usd": 0.93084668,
+  "budget_guard_total_settled_usd": 0.93117298,
+  "halted_by_budget_cap": false,
+  "total_receipt_rows": 63,
+  "valid_receipt_sha256_rows": 63,
+  "raw_receipts_file_sha256": "a97c2946636fbb6747d77ff24a8d8460806222eab881552cf4d73d3b5a7aaedd",
+  "summary_file_sha256": "a38eead6250058b7c2eb1906b0430ca2edf89853e47b8894753c2ad8912cdc44"
+}

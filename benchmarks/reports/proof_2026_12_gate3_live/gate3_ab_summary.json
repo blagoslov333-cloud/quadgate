@@ -1,0 +1,578 @@
+{
+  "complete_triplets": 21,
+  "overall": {
+    "baseline_floor": {
+      "n": 21,
+      "passed": 18,
+      "pass_at_1": 0.857143,
+      "total_cost_usd": 0.065961,
+      "wall_p50_s": 2.237,
+      "wall_mean_s": 2.847,
+      "routed_models": {
+        "gemini-3.5-flash-lite": 21
+      },
+      "gate4_promotions": 0
+    },
+    "baseline_mid": {
+      "n": 21,
+      "passed": 18,
+      "pass_at_1": 0.857143,
+      "total_cost_usd": 0.541817,
+      "wall_p50_s": 4.047,
+      "wall_mean_s": 11.915,
+      "routed_models": {
+        "gemini-4-hydrogen": 21
+      },
+      "gate4_promotions": 0
+    },
+    "quadgate_ecc": {
+      "n": 21,
+      "passed": 17,
+      "pass_at_1": 0.809524,
+      "total_cost_usd": 0.323069,
+      "wall_p50_s": 3.52,
+      "wall_mean_s": 8.33,
+      "routed_models": {
+        "gemini-3.5-flash-lite": 10,
+        "gemini-4-hydrogen": 7,
+        "gemini-4-carbon": 4
+      },
+      "gate4_promotions": 0
+    }
+  },
+  "comparisons": {
+    "qg_cost_delta_vs_mid_pct": -40.37,
+    "qg_pass_delta_vs_mid_pp": -4.76,
+    "qg_pass_delta_vs_floor_pp": -4.76,
+    "qg_cost_ratio_vs_floor": 4.9,
+    "floor_strictly_dominates_qg": true,
+    "mid_strictly_dominates_qg": false,
+    "qg_strictly_dominates_mid": false,
+    "qg_strictly_dominates_floor": false,
+    "qg_on_pareto_frontier": false
+  },
+  "by_stratum": {
+    "W1a_multi_turn_repo": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.004016,
+        "wall_p50_s": 5.079,
+        "wall_mean_s": 5.605,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.039092,
+        "wall_p50_s": 15.609,
+        "wall_mean_s": 24.782,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.029535,
+        "wall_p50_s": 16.857,
+        "wall_mean_s": 14.696,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      }
+    },
+    "W1b_single_fn_humaneval": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.001073,
+        "wall_p50_s": 1.471,
+        "wall_mean_s": 1.867,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.008889,
+        "wall_p50_s": 2.907,
+        "wall_mean_s": 3.105,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.004597,
+        "wall_p50_s": 2.665,
+        "wall_mean_s": 2.912,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 2,
+          "gemini-4-hydrogen": 1
+        },
+        "gate4_promotions": 0
+      }
+    },
+    "W1b_single_fn_bigcodebench": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.001036,
+        "wall_p50_s": 1.296,
+        "wall_mean_s": 1.562,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.009251,
+        "wall_p50_s": 3.064,
+        "wall_mean_s": 3.214,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.002072,
+        "wall_p50_s": 2.249,
+        "wall_mean_s": 3.192,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 2,
+          "gemini-4-carbon": 1
+        },
+        "gate4_promotions": 0
+      }
+    },
+    "W2a_gsm8k_math": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.001249,
+        "wall_p50_s": 0.862,
+        "wall_mean_s": 1.024,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.006223,
+        "wall_p50_s": 2.027,
+        "wall_mean_s": 1.901,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 2,
+        "pass_at_1": 0.666667,
+        "total_cost_usd": 0.001026,
+        "wall_p50_s": 1.65,
+        "wall_mean_s": 1.379,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      }
+    },
+    "W2b_enterprise_rubric": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 0,
+        "pass_at_1": 0.0,
+        "total_cost_usd": 0.001538,
+        "wall_p50_s": 1.164,
+        "wall_mean_s": 1.099,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 0,
+        "pass_at_1": 0.0,
+        "total_cost_usd": 0.021728,
+        "wall_p50_s": 4.047,
+        "wall_mean_s": 3.966,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 0,
+        "pass_at_1": 0.0,
+        "total_cost_usd": 0.02377,
+        "wall_p50_s": 8.098,
+        "wall_mean_s": 11.809,
+        "routed_models": {
+          "gemini-4-carbon": 3
+        },
+        "gate4_promotions": 0
+      }
+    },
+    "W3a_static_5turn_kv": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.024407,
+        "wall_p50_s": 2.911,
+        "wall_mean_s": 2.921,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.14247,
+        "wall_p50_s": 10.196,
+        "wall_mean_s": 11.457,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.024426,
+        "wall_p50_s": 3.348,
+        "wall_mean_s": 3.316,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      }
+    },
+    "W3b_stateful_repo": {
+      "baseline_floor": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.03264,
+        "wall_p50_s": 5.076,
+        "wall_mean_s": 5.849,
+        "routed_models": {
+          "gemini-3.5-flash-lite": 3
+        },
+        "gate4_promotions": 0
+      },
+      "baseline_mid": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.314165,
+        "wall_p50_s": 34.339,
+        "wall_mean_s": 34.981,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      },
+      "quadgate_ecc": {
+        "n": 3,
+        "passed": 3,
+        "pass_at_1": 1.0,
+        "total_cost_usd": 0.237643,
+        "wall_p50_s": 20.696,
+        "wall_mean_s": 21.009,
+        "routed_models": {
+          "gemini-4-hydrogen": 3
+        },
+        "gate4_promotions": 0
+      }
+    }
+  },
+  "per_task": [
+    {
+      "task_id": "BigCodeBench/1",
+      "stratum": "W1b_single_fn_bigcodebench",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000198,
+      "mid_pass": true,
+      "mid_cost": 0.00234,
+      "qg_pass": true,
+      "qg_cost": 0.000194
+    },
+    {
+      "task_id": "BigCodeBench/2",
+      "stratum": "W1b_single_fn_bigcodebench",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000389,
+      "mid_pass": true,
+      "mid_cost": 0.004455,
+      "qg_pass": true,
+      "qg_cost": 0.000394
+    },
+    {
+      "task_id": "BigCodeBench/3",
+      "stratum": "W1b_single_fn_bigcodebench",
+      "routed_model": "gemini-4-carbon",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000449,
+      "mid_pass": true,
+      "mid_cost": 0.002455,
+      "qg_pass": true,
+      "qg_cost": 0.001484
+    },
+    {
+      "task_id": "CODING_01",
+      "stratum": "W1a_multi_turn_repo",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.001367,
+      "mid_pass": true,
+      "mid_cost": 0.008939,
+      "qg_pass": true,
+      "qg_cost": 0.00819
+    },
+    {
+      "task_id": "CODING_02",
+      "stratum": "W1a_multi_turn_repo",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.001131,
+      "mid_pass": true,
+      "mid_cost": 0.012644,
+      "qg_pass": true,
+      "qg_cost": 0.010323
+    },
+    {
+      "task_id": "CODING_03",
+      "stratum": "W1a_multi_turn_repo",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.001518,
+      "mid_pass": true,
+      "mid_cost": 0.01751,
+      "qg_pass": true,
+      "qg_cost": 0.011022
+    },
+    {
+      "task_id": "HumanEval/0",
+      "stratum": "W1b_single_fn_humaneval",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000358,
+      "mid_pass": true,
+      "mid_cost": 0.0033,
+      "qg_pass": true,
+      "qg_cost": 0.000355
+    },
+    {
+      "task_id": "HumanEval/12",
+      "stratum": "W1b_single_fn_humaneval",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000326,
+      "mid_pass": true,
+      "mid_cost": 0.002302,
+      "qg_pass": true,
+      "qg_cost": 0.000326
+    },
+    {
+      "task_id": "HumanEval/6",
+      "stratum": "W1b_single_fn_humaneval",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000389,
+      "mid_pass": true,
+      "mid_cost": 0.003286,
+      "qg_pass": true,
+      "qg_cost": 0.003916
+    },
+    {
+      "task_id": "GSM8K_000",
+      "stratum": "W2a_gsm8k_math",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000169,
+      "mid_pass": true,
+      "mid_cost": 0.001707,
+      "qg_pass": true,
+      "qg_cost": 0.000169
+    },
+    {
+      "task_id": "GSM8K_001",
+      "stratum": "W2a_gsm8k_math",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000116,
+      "mid_pass": true,
+      "mid_cost": 0.001613,
+      "qg_pass": true,
+      "qg_cost": 9.9e-05
+    },
+    {
+      "task_id": "GSM8K_002",
+      "stratum": "W2a_gsm8k_math",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.000965,
+      "mid_pass": true,
+      "mid_cost": 0.002904,
+      "qg_pass": false,
+      "qg_cost": 0.000758
+    },
+    {
+      "task_id": "KNOWLEDGE_01",
+      "stratum": "W2b_enterprise_rubric",
+      "routed_model": "gemini-4-carbon",
+      "gate4_retries": 0,
+      "floor_pass": false,
+      "floor_cost": 0.000429,
+      "mid_pass": false,
+      "mid_cost": 0.007609,
+      "qg_pass": false,
+      "qg_cost": 0.009332
+    },
+    {
+      "task_id": "KNOWLEDGE_02",
+      "stratum": "W2b_enterprise_rubric",
+      "routed_model": "gemini-4-carbon",
+      "gate4_retries": 0,
+      "floor_pass": false,
+      "floor_cost": 0.000466,
+      "mid_pass": false,
+      "mid_cost": 0.006548,
+      "qg_pass": false,
+      "qg_cost": 0.006336
+    },
+    {
+      "task_id": "KNOWLEDGE_03",
+      "stratum": "W2b_enterprise_rubric",
+      "routed_model": "gemini-4-carbon",
+      "gate4_retries": 0,
+      "floor_pass": false,
+      "floor_cost": 0.000644,
+      "mid_pass": false,
+      "mid_cost": 0.00757,
+      "qg_pass": false,
+      "qg_cost": 0.008102
+    },
+    {
+      "task_id": "LC_STATEFUL_01",
+      "stratum": "W3b_stateful_repo",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.01538,
+      "mid_pass": true,
+      "mid_cost": 0.121559,
+      "qg_pass": true,
+      "qg_cost": 0.079431
+    },
+    {
+      "task_id": "LC_STATEFUL_02",
+      "stratum": "W3b_stateful_repo",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.008792,
+      "mid_pass": true,
+      "mid_cost": 0.092247,
+      "qg_pass": true,
+      "qg_cost": 0.079589
+    },
+    {
+      "task_id": "LC_STATEFUL_03",
+      "stratum": "W3b_stateful_repo",
+      "routed_model": "gemini-4-hydrogen",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.008468,
+      "mid_pass": true,
+      "mid_cost": 0.100359,
+      "qg_pass": true,
+      "qg_cost": 0.078623
+    },
+    {
+      "task_id": "LC_STATIC_01",
+      "stratum": "W3a_static_5turn_kv",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.008134,
+      "mid_pass": true,
+      "mid_cost": 0.048676,
+      "qg_pass": true,
+      "qg_cost": 0.00814
+    },
+    {
+      "task_id": "LC_STATIC_02",
+      "stratum": "W3a_static_5turn_kv",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.008136,
+      "mid_pass": true,
+      "mid_cost": 0.046533,
+      "qg_pass": true,
+      "qg_cost": 0.008142
+    },
+    {
+      "task_id": "LC_STATIC_03",
+      "stratum": "W3a_static_5turn_kv",
+      "routed_model": "gemini-3.5-flash-lite",
+      "gate4_retries": 0,
+      "floor_pass": true,
+      "floor_cost": 0.008137,
+      "mid_pass": true,
+      "mid_cost": 0.047261,
+      "qg_pass": true,
+      "qg_cost": 0.008144
+    }
+  ]
+}

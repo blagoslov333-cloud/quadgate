@@ -244,14 +244,14 @@ async def test_antigravity_plugin_hooks_triple_round_e2e(tmp_path: Path) -> None
                         "args": {
                             "action": "add",
                             "name": "leaf",
-                            "model": "gemini-4-argon-high",
+                            "model": "gemini-4-neon-high",
                             "brief": "Add a brief docstring to examples/cursor/mcp.json",
                         },
                     },
                 },
             )
             assert sub_leaf["decision"] == "allow"
-            assert sub_leaf["overwrite"]["model"] == "gemini-3.8-flash-low"
+            assert sub_leaf["overwrite"]["model"] == "gemini-4-hydrogen-low"
 
             # 8. Gate 3 Swarm complex kernel task -> promote to frontier
             sub_kernel = await run_hook(
@@ -266,7 +266,7 @@ async def test_antigravity_plugin_hooks_triple_round_e2e(tmp_path: Path) -> None
                         "args": {
                             "action": "add",
                             "name": "arch",
-                            "model": "gemini-3.8-flash-low",
+                            "model": "gemini-4-hydrogen-low",
                             "brief": (
                                 "Refactor security architecture, invariant enforcement, and authentication "
                                 "state machine across quadgate/kernel/gates.py and quadgate/adapters/antigravity.py"
@@ -276,7 +276,7 @@ async def test_antigravity_plugin_hooks_triple_round_e2e(tmp_path: Path) -> None
                 },
             )
             assert sub_kernel["decision"] == "allow"
-            assert sub_kernel["overwrite"]["model"] == "gemini-4-argon-high"
+            assert sub_kernel["overwrite"]["model"] == "gemini-4-neon-high"
 
             # 9. Stop pure chat Q&A (no work tools/edits) -> {}
             stop_qa = await run_hook(
@@ -669,14 +669,14 @@ async def test_antigravity_plugin_always_on_assistant_mode_triple_round_e2e(tmp_
                         "args": {
                             "action": "add",
                             "name": "leaf",
-                            "model": "gemini-4-argon-high",
+                            "model": "gemini-4-neon-high",
                             "brief": "Add a brief docstring to examples/cursor/mcp.json",
                         },
                     },
                 },
             )
             assert sub_leaf["decision"] == "allow"
-            assert sub_leaf["overwrite"]["model"] == "gemini-3.8-flash-low"
+            assert sub_leaf["overwrite"]["model"] == "gemini-4-hydrogen-low"
 
             stop_qa = await run_hook(
                 hooks["Stop"][0]["command"],

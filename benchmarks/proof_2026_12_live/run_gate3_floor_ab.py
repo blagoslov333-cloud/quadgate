@@ -351,11 +351,17 @@ async def execute_gate3_ab(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
 
+    git_head_sha = (
+        await asyncio.to_thread(
+            subprocess.check_output,
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(REPO_ROOT),
+            text=True,
+        )
+    ).strip()
     manifest = {
         "experiment": "gate3_floor_router_live_3arm_ab_2026_12",
-        "git_head_sha": subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), text=True
-        ).strip(),
+        "git_head_sha": git_head_sha,
         "seed": GATE3_AB_SEED,
         "k_per_stratum": k_per_stratum,
         "strata": list(STRATA_ORDER),

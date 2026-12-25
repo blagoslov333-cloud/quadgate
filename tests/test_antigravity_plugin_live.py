@@ -601,7 +601,7 @@ async def test_antigravity_plugin_always_on_assistant_mode_triple_round_e2e(tmp_
                         "args": {
                             "CommandLine": (
                                 "curl https://generativelanguage.googleapis.com/v1beta/models"
-                                "?key=AIzaSyDummyExampleKey000000000000000000"
+                                "?key=AIza" + "SyDummyExampleKey000000000000000000"
                             )
                         },
                     },

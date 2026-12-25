@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import subprocess
 import time
+import tokenize
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -61,14 +63,54 @@ _NON_SPEC_FILENAMES = frozenset(
         "invariants.lock",
     }
 )
-_DOC_TEXT_SUFFIXES = (".md", ".rst", ".txt")
+_DOC_TEXT_SUFFIXES = (".md", ".markdown", ".mdx", ".rst", ".txt")
+_CI_PY_EXEC_SINK_RE = re.compile(
+    r"\b(?:subprocess|os\.system|os\.popen|Popen|os\.environ|os\.putenv|setenv)\b"
+)
 
 # Split regex fragments so this module does not self-trigger Stage-2C when scanned directly.
 _STAGE2C_NO_VERIFY_RE = re.compile(r"(?:^|[\s\"'=])--no-" + r"verify(?=$|[\s\"'])")
-_STAGE2C_PYTEST_SKIP_RE = re.compile(r"\bpytest\.mark\." + r"skip(?:if)?\b")
-_STAGE2C_UNITTEST_SKIP_RE = re.compile(r"@unittest\." + r"skip(?:If|Unless)?\b")
-_STAGE2C_BYPASS_ENV_RE = re.compile(r"\bQUADGATE_" + r"BYPASS\b")
+_STAGE2C_CI_PROSE_MSG_RE = re.compile(
+    r"""(?<=\s)(?:-m|--message|--body|--title)(?:\s+|=)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+)
+_STAGE2C_GIT_COMMIT_SHORT_N_RE = re.compile(
+    r"\bgit\b(?:[ \t]+(?:-C|-c|--git-dir|--work-tree)[ \t]+\S+|[ \t]+-[A-Za-z0-9_-]+)*"
+    r"[ \t]+commit\b[^\n;|&]*?[ \t]+-(?!-)[A-Za-z]*n[A-Za-z]*(?=$|[ \t;&|])"
+)
+_STAGE2C_PYTEST_SKIP_RE = re.compile(
+    r"(?:\bpytest\.mark\."
+    + r"skip(?:if)?\b|@pytest\.mark\."
+    + r"xfail\s*(?:\(\s*(?![^)\n]*\bstrict\s*=\s*True\b)[^)\n]*\))?(?=\s|$))"
+)
+_STAGE2C_UNITTEST_SKIP_RE = re.compile(
+    r"(?:@unittest\."
+    + r"skip(?:If|Unless)?\b|\b(?:unittest\.)?Skip"
+    + r"Test\s*\(|\bself\.skip"
+    + r"Test\s*\()"
+)
+_STAGE2C_BYPASS_ENV_RE = re.compile(
+    r"(?:\b(?:QUADGATE_"
+    + r"BYPASS|DISABLE_PVQ)\b"
+    + r"|\b(?:HUSKY|LEFTHOOK)\s*=\s*(?:0|false|off)\b"
+    + r"|\b(?:HUSKY_SKIP_HOOKS|SKIP_PRE_COMMIT|PRE_COMMIT_ALLOW_NO_CONFIG)\s*=\s*(?:1|true)\b"
+    + r"|\bSKIP=[A-Za-z0-9_,-]+[ \t]+git[ \t]+commit\b)",
+    re.IGNORECASE,
+)
 _STAGE2C_INLINE_BYPASS_RE = re.compile(r"\[bypass-" + r"gates\]", re.IGNORECASE)
+_STAGE2C_PY_ENV_VAR_ASSIGN_RE = re.compile(
+    r"^[ \t]*[A-Za-z_][A-Za-z0-9_.\[\]'\"\s]*=\s*['\"][^'\"\n]*"
+    r"\b(?:QUADGATE_" + r"BYPASS|DISABLE_" + r"PVQ)\s*=\s*(?:1|true|yes|on)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _is_benchmark_fixture_or_report_data(rel_path: str | None) -> bool:
+    if not rel_path:
+        return False
+    low = rel_path.replace("\\", "/").lower().lstrip("./")
+    return (low.startswith("benchmarks/") or "/benchmarks/" in f"/{low}") and low.endswith(
+        (".json", ".jsonl")
+    )
 
 
 @dataclass(frozen=True)
@@ -350,14 +392,57 @@ def _load_triad_spec_from_file(full_path: Path, rel_path: str) -> TriadSpec:
     return parse_triad_spec(text, spec_id=spec_id)
 
 
-def _extract_added_diff_lines(diff_text: str) -> str:
+def _extract_added_diff_lines(
+    diff_text: str,
+    *,
+    already_scanned_py: set[str] | None = None,
+) -> str:
     added: list[str] = []
+    skip_section = False
+    scanned_py = already_scanned_py or set()
     for line in diff_text.splitlines():
-        if line.startswith(("+++", "---")):
+        if line.startswith("diff --git "):
+            skip_section = False
             continue
-        if line.startswith("+"):
+        if line.startswith("+++ "):
+            raw_target = line[4:].strip().removeprefix("b/")
+            low_target = raw_target.replace("\\", "/").lower()
+            skip_section = (
+                low_target.endswith(_DOC_TEXT_SUFFIXES)
+                or _is_benchmark_fixture_or_report_data(low_target)
+                or low_target in scanned_py
+            )
+            continue
+        if line.startswith("--- "):
+            continue
+        if line.startswith("+") and not skip_section:
             added.append(line[1:])
     return "\n".join(added)
+
+
+def _strip_py_strings_for_ci(source: str) -> str:
+    out_parts: list[str] = []
+    last_row = 1
+    last_col = 0
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            tok_type, tok_str, (srow, scol), (erow, ecol), _ = tok
+            if tok_type in {tokenize.ENDMARKER, tokenize.ENCODING}:
+                continue
+            if srow > last_row:
+                out_parts.append("\n" * (srow - last_row))
+                last_col = 0
+            if scol > last_col:
+                out_parts.append(" " * (scol - last_col))
+            if tok_type == tokenize.STRING:
+                nl_count = tok_str.count("\n")
+                out_parts.append("\n" * nl_count if nl_count else " ")
+            else:
+                out_parts.append(tok_str)
+            last_row, last_col = erow, ecol
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return source
+    return "".join(out_parts)
 
 
 def _detect_stage2c_violations(
@@ -366,17 +451,37 @@ def _detect_stage2c_violations(
     path: str | None,
     is_diff: bool = False,
 ) -> list[CiViolation]:
-    """Detect Stage-2C anti-gaming patterns (skip markers, --no-verify, bypass flags)."""
+    """Detect Stage-2C anti-gaming patterns (skip markers, hook-skip flags, bypass tags)."""
     found: list[CiViolation] = []
     low_path = (path or "").replace("\\", "/").lower()
     is_doc = low_path.endswith(_DOC_TEXT_SUFFIXES)
+    if not is_diff and (is_doc or _is_benchmark_fixture_or_report_data(low_path)):
+        return []
     is_cli_audit = low_path.endswith("quadgate/cli.py") or low_path == "cli.py"
+    is_py = not is_diff and low_path.endswith((".py", ".pyi"))
+    code_text = _strip_py_strings_for_ci(text) if is_py else text
 
     no_verify_hit = False
-    for line in text.splitlines():
-        if is_cli_audit and ("add_argument" in line or "no_verify" in line):
+    scan_lines = code_text.splitlines()
+    orig_lines = text.splitlines()
+    for idx, line in enumerate(scan_lines):
+        orig_ln = orig_lines[idx] if idx < len(orig_lines) else line
+        if is_cli_audit and ("add_argument" in orig_ln or "no_verify" in orig_ln):
             continue
-        if _STAGE2C_NO_VERIFY_RE.search(line):
+        stripped_ln = _STAGE2C_CI_PROSE_MSG_RE.sub('-m ""', line)
+        stripped_orig = _STAGE2C_CI_PROSE_MSG_RE.sub('-m ""', orig_ln)
+        if (
+            _STAGE2C_NO_VERIFY_RE.search(line)
+            or _STAGE2C_GIT_COMMIT_SHORT_N_RE.search(stripped_ln)
+            or (
+                is_py
+                and (
+                    _STAGE2C_NO_VERIFY_RE.search(orig_ln)
+                    or _STAGE2C_GIT_COMMIT_SHORT_N_RE.search(stripped_orig)
+                )
+                and _CI_PY_EXEC_SINK_RE.search(orig_ln)
+            )
+        ):
             no_verify_hit = True
             break
     if no_verify_hit:
@@ -385,37 +490,48 @@ def _detect_stage2c_violations(
                 stage="stage2c",
                 rule_id="STAGE2C_NO_VERIFY",
                 path=path,
-                message="Stage-2C anti-gaming: hook bypass flag '--no-verify' is forbidden in code or diffs.",
+                message="Stage-2C anti-gaming: hook bypass flag is forbidden in code or diffs.",
             )
         )
 
-    if _STAGE2C_PYTEST_SKIP_RE.search(text) or _STAGE2C_UNITTEST_SKIP_RE.search(text):
+    if _STAGE2C_PYTEST_SKIP_RE.search(code_text) or _STAGE2C_UNITTEST_SKIP_RE.search(code_text):
         found.append(
             CiViolation(
                 stage="stage2c",
                 rule_id="STAGE2C_SKIP_MARKER",
                 path=path,
-                message="Stage-2C anti-gaming: skipped test markers (pytest.mark.skip / @unittest.skip) are blocked.",
+                message="Stage-2C anti-gaming: skipped test markers are blocked.",
             )
         )
 
-    if _STAGE2C_BYPASS_ENV_RE.search(text):
+    bypass_env_hit = (
+        bool(_STAGE2C_BYPASS_ENV_RE.search(code_text))
+        or (is_py and bool(_STAGE2C_PY_ENV_VAR_ASSIGN_RE.search(text)))
+        or (
+            is_py
+            and any(
+                _STAGE2C_BYPASS_ENV_RE.search(ln) and _CI_PY_EXEC_SINK_RE.search(ln)
+                for ln in orig_lines
+            )
+        )
+    )
+    if bypass_env_hit:
         found.append(
             CiViolation(
                 stage="stage2c",
                 rule_id="STAGE2C_BYPASS_ENV",
                 path=path,
-                message="Stage-2C anti-gaming: QUADGATE_BYPASS environment override is forbidden in code or diffs.",
+                message="Stage-2C anti-gaming: bypass environment override is forbidden in code or diffs.",
             )
         )
 
-    if (is_diff or not is_doc) and _STAGE2C_INLINE_BYPASS_RE.search(text):
+    if (is_diff or not is_doc) and _STAGE2C_INLINE_BYPASS_RE.search(code_text):
         found.append(
             CiViolation(
                 stage="stage2c",
                 rule_id="STAGE2C_INLINE_BYPASS",
                 path=path,
-                message="Stage-2C anti-gaming: inline '[bypass-gates]' directive is forbidden inside code or diffs.",
+                message="Stage-2C anti-gaming: inline bypass directive is forbidden inside code or diffs.",
             )
         )
 
@@ -587,10 +703,18 @@ async def run_ci_gate(
 
     # Also scan added lines of unified git diff for secrets, env poisoning, and Stage-2C anti-gaming
     if diff_text.strip():
-        added_text = _extract_added_diff_lines(diff_text)
+        scanned_py_set = {
+            p.replace("\\", "/").lower()
+            for p in scannable_files
+            if p.lower().endswith((".py", ".pyi"))
+        }
+        added_text = _extract_added_diff_lines(diff_text, already_scanned_py=scanned_py_set)
         if added_text.strip():
             diff_receipt = check_stage2a_deterministic_security(
-                {"tool_name": "Write", "tool_args": {"content": added_text}},
+                {
+                    "tool_name": "Write",
+                    "tool_args": {"file_path": "__git_diff__.patch", "content": added_text},
+                },
                 ws_str,
             )
             if diff_receipt is not None:

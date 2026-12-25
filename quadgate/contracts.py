@@ -104,6 +104,7 @@ class CounterexampleRootCause(StrEnum):
     """Decision 1 counterexample triage classifications."""
 
     SYNTAX_OR_TYPE_ERR = "SYNTAX_OR_TYPE_ERR"
+    SPEC_TYPO = "SYNTAX_OR_TYPE_ERR"
     MODEL_FIDELITY_BUG = "MODEL_FIDELITY_BUG"
     REAL_CODE_BUG = "REAL_CODE_BUG"
     VACUOUS_DEADLOCK = "VACUOUS_DEADLOCK"

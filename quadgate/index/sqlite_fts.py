@@ -86,11 +86,11 @@ _NATURAL_LANGUAGE_STOPWORDS: Final[frozenset[str]] = frozenset(
 
 # Pre-compiled Pass-0 Tier-1 Air-Gap detectors (< 2 ms deterministic check).
 _AIRGAP_TAG_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[(?:private|confidential|airgap|tier1-private)\]",
+    r"\[(?:private|confidential|airgap|tier-?1(?:-private)?)\]",
     re.IGNORECASE,
 )
 _AIRGAP_TAG_HEADING_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[ \t]*+#{1,6}+[ \t]++\[(?:private|confidential|airgap|tier1-private)\]",
+    r"^[ \t]*+#{1,6}+[ \t]++\[(?:private|confidential|airgap|tier-?1(?:-private)?)\]",
     re.IGNORECASE | re.MULTILINE,
 )
 _AIRGAP_PRIVATE_DIR_RE: Final[re.Pattern[str]] = re.compile(

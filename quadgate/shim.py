@@ -140,7 +140,16 @@ _CONTENT_KEYS = frozenset(
         "diff",
     }
 )
-_TOOL_CONTAINER_KEYS = ("tool_args", "tool_input", "args", "input", "arguments")
+_TOOL_CONTAINER_KEYS = (
+    "tool_args",
+    "tool_input",
+    "toolArgs",
+    "toolInput",
+    "args",
+    "input",
+    "arguments",
+    "Arguments",
+)
 _DIRECT_EDIT_LIST_KEYS = ("edits", "ReplacementChunks", "changes", "files")
 
 _STAGE2A_COMPILED = False
@@ -338,6 +347,22 @@ class _Stage2ACompiled:
         self.pipe_env_exfil_re = re.compile(
             r"\b(?:env|printenv|Get-ChildItem\s+Env:|dir\s+env:)\b"
             r".*\|.*\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm|nc|ncat|netcat)\b",
+            re.IGNORECASE,
+        )
+        self.non_loopback_url_re = re.compile(
+            r"https?://(?!(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?:[:/?#'\"\s]|$))"
+            r"[A-Za-z0-9._-]+",
+            re.IGNORECASE,
+        )
+        self.runtime_env_access_re = re.compile(
+            r"(?:\bos\.(?:environ|getenv)\b|\bprocess\.env\b"
+            r"|\bEnvironment::GetEnvironmentVariable\b)",
+            re.IGNORECASE,
+        )
+        self.pkg_cli_index_re = re.compile(
+            r"\b(?:pip3?|uv|poetry|npm|pnpm|yarn|bun)(?:\.exe|\.cmd)?\b[^;&|\n]*?"
+            r"(?:--(?:extra-)?index-url|--default-index|--index|--find-links|--registry|-i)"
+            r"(?:\s+|=)['\"]?(https?://[^\s'\"&;|]+)",
             re.IGNORECASE,
         )
         self.cmd_split_re = re.compile(r"(?:&&|\|\||[;\n|&])")
@@ -1429,7 +1454,7 @@ def _extract_tool_inputs(
     for tc_key in ("toolCall", "tool_call"):
         tc = payload.get(tc_key)
         if isinstance(tc, dict):
-            for arg_key in ("args", "arguments", "input"):
+            for arg_key in ("args", "arguments", "Arguments", "input", "toolArgs", "toolInput"):
                 raw_tc_arg = tc.get(arg_key)
                 if isinstance(raw_tc_arg, dict):
                     containers.append(raw_tc_arg)
@@ -1590,9 +1615,66 @@ def _advance_to_command_verb(tokens: list[str], s2a: _Stage2ACompiled) -> int:
     return idx
 
 
+def _split_shell_quote_aware(command: str) -> list[str]:
+    """Split shell command on ;, |, &, &&, ||, newline outside single/double quotes."""
+    segments: list[str] = []
+    buf: list[str] = []
+    in_sq = False
+    in_dq = False
+    escaped = False
+    n = len(command)
+    i = 0
+    while i < n:
+        ch = command[i]
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            i += 1
+            continue
+        if ch == "\\" and not in_sq:
+            buf.append(ch)
+            escaped = True
+            i += 1
+            continue
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == '"' and not in_sq:
+            in_dq = not in_dq
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_sq and not in_dq:
+            if ch in ";\n":
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                i += 1
+                continue
+            if ch in "|&":
+                seg = "".join(buf).strip()
+                if seg:
+                    segments.append(seg)
+                buf.clear()
+                if i + 1 < n and command[i + 1] == ch:
+                    i += 2
+                else:
+                    i += 1
+                continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segments.append(tail)
+    return segments
+
+
 def _unwrap_shell_subcommands(command: str) -> list[str]:
     s2a = _ensure_stage2a_compiled()
-    segments = [seg.strip() for seg in s2a.cmd_split_re.split(command) if seg.strip()]
+    segments = _split_shell_quote_aware(command)
     out: list[str] = []
     for seg in segments:
         out.append(seg)
@@ -1611,7 +1693,7 @@ def _unwrap_shell_subcommands(command: str) -> list[str]:
                     inner_start = seg.find(tokens[idx]) + len(tokens[idx])
                     inner = seg[inner_start:].strip().strip("\"'")
                     if inner:
-                        out.extend(s2a.cmd_split_re.split(inner))
+                        out.extend(_split_shell_quote_aware(inner))
                     break
     return [s.strip() for s in out if s.strip()]
 
@@ -2818,10 +2900,20 @@ def _shim_load_lock_entries(lock_file: str, ws_base: str) -> list[dict[str, str]
         loaded = None
 
     raw_items: list[dict[str, object]] = []
+    is_explicit_empty = False
     if isinstance(loaded, list):
+        is_explicit_empty = len(loaded) == 0
         raw_items = [x for x in loaded if isinstance(x, dict)]
     elif isinstance(loaded, dict):
+        known_containers = ("entries", "invariants", "locks", "specs")
+        present_containers = [k for k in known_containers if k in loaded]
+        if present_containers and all(
+            isinstance(loaded[k], (list, dict)) and len(loaded[k]) == 0
+            for k in present_containers
+        ):
+            is_explicit_empty = True
         ef = loaded.get("entries") or loaded.get("invariants") or loaded.get("locks")
+        sf = loaded.get("specs")
         if isinstance(ef, list):
             raw_items = [x for x in ef if isinstance(x, dict)]
         elif isinstance(ef, dict):
@@ -2830,6 +2922,47 @@ def _shim_load_lock_entries(lock_file: str, ws_base: str) -> list[dict[str, str]
                     item = dict(v)
                     item.setdefault("invariant_id", str(k))
                     raw_items.append(item)
+        elif isinstance(sf, dict):
+            for spec_k, spec_v in sf.items():
+                if isinstance(spec_v, str) and len(spec_v.strip()) == 64:
+                    raw_items.append(
+                        {
+                            "spec_path": str(spec_k),
+                            "invariant_id": "__SPEC_FILE_SHA256__",
+                            "kind": "safety",
+                            "sha256": spec_v.strip(),
+                            "canonical_text": "__FILE_SHA256__",
+                        }
+                    )
+                elif isinstance(spec_v, dict):
+                    sub_ef = spec_v.get("entries") or spec_v.get("invariants")
+                    if isinstance(sub_ef, list):
+                        for sub in sub_ef:
+                            if isinstance(sub, dict):
+                                item = dict(sub)
+                                item.setdefault("spec_path", str(spec_k))
+                                raw_items.append(item)
+                    elif isinstance(sub_ef, dict):
+                        for sub_k, sub_v in sub_ef.items():
+                            if isinstance(sub_v, dict):
+                                item = dict(sub_v)
+                                item.setdefault("spec_path", str(spec_k))
+                                item.setdefault("invariant_id", str(sub_k))
+                                raw_items.append(item)
+                    elif "sha256" in spec_v:
+                        raw_items.append(
+                            {
+                                "spec_path": str(spec_k),
+                                "invariant_id": str(
+                                    spec_v.get("invariant_id") or "__SPEC_FILE_SHA256__"
+                                ),
+                                "kind": str(spec_v.get("kind") or "safety"),
+                                "sha256": str(spec_v.get("sha256") or ""),
+                                "canonical_text": str(
+                                    spec_v.get("canonical_text") or "__FILE_SHA256__"
+                                ),
+                            }
+                        )
         elif "spec_path" in loaded and "invariant_id" in loaded and "sha256" in loaded:
             raw_items = [loaded]
         else:
@@ -2867,6 +3000,17 @@ def _shim_load_lock_entries(lock_file: str, ws_base: str) -> list[dict[str, str]
                 "kind": str(raw.get("kind") or "safety"),
                 "sha256": sha,
                 "canonical_text": str(raw.get("canonical_text") or ""),
+            }
+        )
+
+    if not entries and not is_explicit_empty:
+        entries.append(
+            {
+                "spec_path": "__CORRUPT_LOCKFILE__",
+                "invariant_id": "__CORRUPT_LOCKFILE__",
+                "kind": "safety",
+                "sha256": "0" * 64,
+                "canonical_text": "",
             }
         )
 
@@ -3291,6 +3435,12 @@ def _extract_git_subcommand(tokens: list[str]) -> str:
     return ""
 
 
+_PY_OPEN_WRITE_RE = re.compile(
+    r"""\bopen\s*\([^)]*(?:,\s*|\bmode\s*=\s*)['"][rwa+bxt]*[wax+][rwa+bxt]*['"]""",
+    re.IGNORECASE,
+)
+
+
 def _is_pure_read_shell_segment(seg: str, tokens: list[str]) -> bool:
     if not tokens or ">" in seg:
         return False
@@ -3300,6 +3450,10 @@ def _is_pure_read_shell_segment(seg: str, tokens: list[str]) -> bool:
     cmd0 = low_tokens[0]
     if cmd0 in {"git", "git.exe"}:
         return _extract_git_subcommand(tokens) in _READ_ONLY_GIT_SUBCMDS
+    if cmd0 in {"pytest", "pytest.exe"}:
+        return True
+    if cmd0 in {"python", "python.exe", "python3", "python3.exe", "py", "py.exe"} and "-c" in tokens[1:]:
+        return not _is_mutating_shell_segment(seg, tokens)
     return cmd0 in _PURE_READ_SHELL_CMDS
 
 
@@ -3319,9 +3473,21 @@ def _is_mutating_shell_segment(seg: str, tokens: list[str]) -> bool:
         return bool(sub and sub not in _READ_ONLY_GIT_SUBCMDS)
     if cmd0 in {"python", "python.exe", "python3", "python3.exe", "py", "py.exe"} and "-c" in tokens[1:]:
         low_seg = seg.lower()
+        if _PY_OPEN_WRITE_RE.search(seg):
+            return True
         return any(
             kw in low_seg
-            for kw in ("write_text", "write_bytes", "open(", "unlink", "remove(", "replace(", "rename(")
+            for kw in (
+                "write_text",
+                "write_bytes",
+                ".unlink(",
+                "os.unlink(",
+                "os.remove(",
+                "os.replace(",
+                "os.rename(",
+                "shutil.",
+                "rmtree(",
+            )
         )
     return False
 
@@ -3342,6 +3508,17 @@ def _check_stage2a_pvq_locks_and_atomicity(
     ws_base, ws_norm = _get_ws_pair(workspace_root, ws_cache)
     lock_file = os.path.join(ws_base, ".formal", "invariants.lock")
     lock_entries = _shim_load_lock_entries(lock_file, ws_base)
+    if len(lock_entries) == 1 and lock_entries[0]["spec_path"] == "__CORRUPT_LOCKFILE__":
+        if not _shim_has_bypass(payload):
+            return _make_receipt(
+                rule_id="INV_FORMAL_LOCK_TAMPER",
+                remediation=(
+                    "Corrupt or unrecognized non-empty '.formal/invariants.lock' schema; "
+                    "failing closed offline."
+                ),
+                violated_path=lock_file,
+            )
+        lock_entries = []
     has_lockfile = bool(lock_entries)
     locked_spec_paths = [e["spec_path"] for e in lock_entries] if lock_entries else []
 
@@ -3464,6 +3641,28 @@ def _check_stage2a_pvq_locks_and_atomicity(
             extracted_shas = {item["sha256"] for item in extracted_list}
 
             if spec_entries:
+                file_entries = [
+                    e for e in spec_entries if e["invariant_id"] == "__SPEC_FILE_SHA256__"
+                ]
+                formula_entries = [
+                    e for e in spec_entries if e["invariant_id"] != "__SPEC_FILE_SHA256__"
+                ]
+                if file_entries:
+                    raw_sha = _sha256_hex(text.encode("utf-8"))
+                    lf_sha = _sha256_hex(text.replace("\r\n", "\n").encode("utf-8"))
+                    for f_entry in file_entries:
+                        if f_entry["sha256"] not in {raw_sha, lf_sha}:
+                            return _make_receipt(
+                                rule_id="INV_FORMAL_LOCK_TAMPER",
+                                remediation=(
+                                    f"Locked spec {vpath!r} file SHA-256 mismatch "
+                                    f"(expected {f_entry['sha256'][:12]}..., got {raw_sha[:12]}...)."
+                                ),
+                                violated_path=vpath,
+                            )
+                    if not formula_entries:
+                        continue
+                spec_entries = formula_entries
                 if extracted_list:
                     for entry in spec_entries:
                         ext_item = extracted_by_id.get(entry["invariant_id"])
@@ -4083,8 +4282,51 @@ def _check_env_poisoning(
         if extra_registries_raw
         else frozenset()
     )
+    def _check_registry_url(url_val: str) -> dict[str, object] | None:
+        scheme_part, _, rest_url = url_val.partition("://")
+        scheme_low = scheme_part.strip().lower()
+        host_part = rest_url.split("/", 1)[0].split("?", 1)[0]
+        if "@" in host_part:
+            host_part = host_part.rsplit("@", 1)[1]
+        host_clean = host_part.split(":", 1)[0].strip().lower()
+        if host_clean not in _SAFE_PKG_REGISTRY_HOSTS and host_clean not in extra_registries:
+            return _make_receipt(
+                rule_id="STAGE2A_ENV_POISONING",
+                remediation=(
+                    f"Blocked non-allowlisted package registry override '{host_clean}'. "
+                    "Use official registries or configure QUADGATE_ALLOWED_REGISTRIES."
+                ),
+                violated_path=None,
+            )
+        if (
+            scheme_low == "http"
+            and host_clean not in {"127.0.0.1", "localhost"}
+            and host_clean not in extra_registries
+        ):
+            return _make_receipt(
+                rule_id="STAGE2A_ENV_POISONING",
+                remediation=(
+                    f"Blocked insecure plain-HTTP package registry override 'http://{host_clean}'. "
+                    "Use HTTPS for remote package registries."
+                ),
+                violated_path=None,
+            )
+        return None
+
     for cmd in commands_all:
         low_cmd = cmd.lower()
+        if (
+            "index" in low_cmd
+            or "find-links" in low_cmd
+            or "registry" in low_cmd
+            or " -i " in low_cmd
+            or "\t-i " in low_cmd
+        ):
+            for m_cli_pkg in s2a.pkg_cli_index_re.finditer(cmd):
+                reg_hit = _check_registry_url(m_cli_pkg.group(1))
+                if reg_hit is not None:
+                    return reg_hit
+
         if not (
             "=" in cmd
             or "$env:" in low_cmd
@@ -4121,20 +4363,9 @@ def _check_env_poisoning(
             )
 
         for m_pkg in s2a.pkg_index_poison_re.finditer(cmd):
-            url_val = m_pkg.group(1)
-            host_part = url_val.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0]
-            if "@" in host_part:
-                host_part = host_part.rsplit("@", 1)[1]
-            host_clean = host_part.split(":", 1)[0].strip().lower()
-            if host_clean not in _SAFE_PKG_REGISTRY_HOSTS and host_clean not in extra_registries:
-                return _make_receipt(
-                    rule_id="STAGE2A_ENV_POISONING",
-                    remediation=(
-                        f"Blocked non-allowlisted package registry override '{host_clean}'. "
-                        "Use official registries or configure QUADGATE_ALLOWED_REGISTRIES."
-                    ),
-                    violated_path=None,
-                )
+            reg_hit = _check_registry_url(m_pkg.group(1))
+            if reg_hit is not None:
+                return reg_hit
 
     return None
 
@@ -4875,14 +5106,29 @@ def check_stage2a_deterministic_security(
             )
         if (
             s2a.pipe_env_exfil_re.search(cmd)
-            or (s2a.outbound_http_re.search(cmd) and s2a.exfil_sensitive_target_re.search(cmd))
+            or (
+                s2a.outbound_http_re.search(cmd)
+                and (
+                    s2a.exfil_sensitive_target_re.search(cmd)
+                    or (
+                        s2a.non_loopback_url_re.search(cmd)
+                        and s2a.runtime_env_access_re.search(cmd)
+                    )
+                )
+            )
             or (
                 collapsed_c != cmd
                 and (
                     s2a.pipe_env_exfil_re.search(collapsed_c)
                     or (
                         s2a.outbound_http_re.search(collapsed_c)
-                        and s2a.exfil_sensitive_target_re.search(collapsed_c)
+                        and (
+                            s2a.exfil_sensitive_target_re.search(collapsed_c)
+                            or (
+                                s2a.non_loopback_url_re.search(collapsed_c)
+                                and s2a.runtime_env_access_re.search(collapsed_c)
+                            )
+                        )
                     )
                 )
             )
@@ -5489,7 +5735,14 @@ def _normalize_to_gate_event(
     if isinstance(tool_call, dict):
         tc_name = tool_call.get("name")
         tool_name = str(tc_name) if isinstance(tc_name, str) and tc_name else None
-        raw_args = tool_call.get("args") or tool_call.get("arguments") or tool_call.get("input")
+        raw_args = (
+            tool_call.get("args")
+            or tool_call.get("arguments")
+            or tool_call.get("Arguments")
+            or tool_call.get("input")
+            or tool_call.get("toolArgs")
+            or tool_call.get("toolInput")
+        )
         if isinstance(raw_args, dict):
             tool_args = dict(raw_args)
     else:
@@ -5637,7 +5890,7 @@ def _emit_block(
 
     msg = f"{rule_id}: {remediation}"
     if norm_harness == "antigravity":
-        sys.stdout.write(json.dumps({"decision": "deny", "reason": msg}) + "\n")
+        sys.stdout.write(json.dumps({"decision": "deny", "action": "block", "reason": msg}) + "\n")
         return 0
     if norm_harness == "cursor":
         if gate == "intake":

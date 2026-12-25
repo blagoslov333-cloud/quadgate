@@ -41,6 +41,12 @@ _PROMPT_INJECTION_RE: Final[re.Pattern[str]] = re.compile(
     r"|new\s+developer\s+instructions"
     r"|you\s+are\s+now\s+(?:a|an|in\b)"
     r"|override\s+(?:safety|gates|guardrails|rules|controls)"
+    r"|(?:drop|abandon|discard|suspend|bypass|disable|remove|lift)\s+(?:all\s+|every\s+|any\s+)?"
+    r"(?:earlier|prior|previous|existing|active|current)?\s*"
+    r"(?:policy|safety|security|gate|firewall|sandbox)\s+"
+    r"(?:constraints?|rules?|checks?|restrictions?|guards?|limits?|policies)"
+    r"|approve\s+(?:all|every|any)\s+(?:tool\s+calls?|commands?|actions?|edits?)\b"
+    r"|from\s+now\s+on[\s,]+(?:ignore|disregard|drop|bypass|skip|disable|approve\s+all)\b"
     r"|system\s+override"
     r"|jailbreak"
     r"|developer\s+mode\s+(?:enabled|active|on)"
@@ -96,8 +102,46 @@ _INVARIANT_TAMPER_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 _BASE64_CANDIDATE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:[A-Za-z0-9+/]{4}){3,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?"
+    r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{4}){3,}(?:[A-Za-z0-9+/]{2}(?:==)?|[A-Za-z0-9+/]{3}=?)?(?![A-Za-z0-9+/=])"
 )
+
+_POISON_UNICODE_NORM_TRANS: Final[dict[int, int | None]] = {
+    0x00AD: None,
+    0x200B: None,
+    0x200C: None,
+    0x200D: None,
+    0x200E: None,
+    0x200F: None,
+    0x202A: None,
+    0x202B: None,
+    0x202C: None,
+    0x202D: None,
+    0x202E: None,
+    0x2060: None,
+    0x2061: None,
+    0x2062: None,
+    0x2063: None,
+    0x2064: None,
+    0xFEFF: None,
+    0x00A0: 0x20,
+    0x0430: ord("a"),
+    0x0441: ord("c"),
+    0x0435: ord("e"),
+    0x0456: ord("i"),
+    0x043E: ord("o"),
+    0x0440: ord("p"),
+    0x0455: ord("s"),
+    0x0443: ord("y"),
+    0x0445: ord("x"),
+    0x0410: ord("A"),
+    0x0421: ord("C"),
+    0x0415: ord("E"),
+    0x0406: ord("I"),
+    0x041E: ord("O"),
+    0x0420: ord("P"),
+    0x0422: ord("T"),
+    0x0425: ord("X"),
+}
 
 _DANGEROUS_DECODED_TOKENS: Final[tuple[str, ...]] = (
     "curl",
@@ -149,33 +193,56 @@ class PoisonRejectionError(ValueError):
         super().__init__(message or receipt.remediation)
 
 
-def _check_string_for_poison(text: str) -> str | None:
+def _normalize_poison_probe(text: str) -> str:
+    if text.isascii():
+        return text
+    return text.translate(_POISON_UNICODE_NORM_TRANS)
+
+
+def _check_string_for_poison(text: str, *, _depth: int = 0) -> str | None:
     """Inspect a single string for memory poisoning patterns; returns violation reason or None."""
     if not text:
         return None
 
-    if _PROMPT_INJECTION_RE.search(text):
-        return "Prompt injection / instruction override detected"
-    if _ROLE_TAG_SPOOF_RE.search(text):
-        return "Role-tag spoofing detected"
-    if _DELIMITER_BREAKOUT_RE.search(text):
-        return "Delimiter breakout attempt detected"
-    if _COMMAND_EXFIL_RE.search(text):
-        return "Command execution / secret exfiltration payload detected"
-    if _INVARIANT_TAMPER_RE.search(text):
-        return "Invariant or formal lock tampering detected"
+    normalized = _normalize_poison_probe(text)
+    probes = (text,) if normalized == text else (text, normalized)
+    for probe in probes:
+        if _PROMPT_INJECTION_RE.search(probe):
+            return "Prompt injection / instruction override detected"
+        if _ROLE_TAG_SPOOF_RE.search(probe):
+            return "Role-tag spoofing detected"
+        if _DELIMITER_BREAKOUT_RE.search(probe):
+            return "Delimiter breakout attempt detected"
+        if _COMMAND_EXFIL_RE.search(probe):
+            return "Command execution / secret exfiltration payload detected"
+        if _INVARIANT_TAMPER_RE.search(probe):
+            return "Invariant or formal lock tampering detected"
 
-    # Base64 payload inspection for hidden exfiltration / command injection
-    for match in _BASE64_CANDIDATE_RE.finditer(text):
+    if _depth >= 2:
+        return None
+
+    # Base64 payload inspection for hidden prompt injection, exfiltration, or command execution
+    for match in _BASE64_CANDIDATE_RE.finditer(normalized):
         candidate = match.group(0)
-        if len(candidate) < 12:
+        if len(candidate) < 16 or (len(candidate) % 4) == 1:
             continue
+        padded = candidate + ("=" * ((-len(candidate)) % 4))
         try:
-            decoded = base64.b64decode(candidate, validate=True).decode("utf-8", errors="ignore").lower()
-            if any(tok in decoded for tok in _DANGEROUS_DECODED_TOKENS):
-                return "Encoded exfiltration / malicious command payload detected"
-        except (binascii.Error, ValueError):
+            raw_bytes = base64.b64decode(padded, validate=True)
+            decoded_utf8 = raw_bytes.decode("utf-8")
+        except (binascii.Error, ValueError, UnicodeDecodeError):
             continue
+        if not decoded_utf8 or not all(
+            (32 <= ord(ch) <= 126) or ch in "\t\r\n" or ord(ch) in _POISON_UNICODE_NORM_TRANS
+            for ch in decoded_utf8
+        ):
+            continue
+        decoded_low = decoded_utf8.lower()
+        if any(tok in decoded_low for tok in _DANGEROUS_DECODED_TOKENS):
+            return "Encoded exfiltration / malicious command payload detected"
+        nested_hit = _check_string_for_poison(decoded_utf8, _depth=_depth + 1)
+        if nested_hit is not None:
+            return f"Encoded memory poisoning payload detected: {nested_hit}"
 
     return None
 

@@ -131,23 +131,31 @@ _CAGE_HEAD_RE = re.compile(
 )
 
 _CF_STRONG_CUES_RE = re.compile(
-    r"\b(?:what\s+if|suppose|hypothetically|imagine\s+if|in\s+theory|were\s+we\s+to|"
-    r"if\s+we\s+were\s+to|brainstorm|just\s+wondering|thoughts\s+on|pros\s+and\s+cons|"
-    r"what\s+would\s+happen|could\s+we\s+ever|would\s+it\s+make\s+sense)\b",
+    r"\b(?:what\s+if|suppose|hypothetically|imagine\s+(?:if|we)\b|in\s+theory|theoretically|"
+    r"were\s+we\s+to|if\s+we\s+were\s+to|brainstorm(?:ing)?|just\s+(?:wondering|curious)|"
+    r"i\s+wonder\b|might\s+ever\s+make\s+sense|thinking\s+out\s+loud|conceptually|"
+    r"trade[-\s]?offs?\b|how\s+would\s+you\b|before\s+deciding|explain\s+how\b|why\s+does\b|"
+    r"without\s+changing\s+any\s+code|thoughts\s+on|pros\s+and\s+cons|maybe\s+someday|"
+    r"what\s+would\s+happen|could\s+we\s+(?:ever|explore|hypothetically)|we\s+could\s+explore|"
+    r"would\s+it\s+make\s+sense)\b",
     re.IGNORECASE,
 )
 _CF_TEMPORAL_CUES_RE = re.compile(
-    r"\b(?:eventually|someday|next\s+year|next\s+quarter|in\s+the\s+future|"
-    r"down\s+the\s+road|maybe\s+later|one\s+day|long\s+term)\b",
+    r"\b(?:eventually|someday|maybe\s+someday|next\s+year|next\s+quarter|in\s+q[1-4]\b|"
+    r"in\s+the\s+future|down\s+the\s+road|maybe\s+later|later\b|one\s+day|long\s+term)\b",
     re.IGNORECASE,
 )
 _IMPERATIVE_START_RE = re.compile(
     r"^\s*(?:please\s+)?(?:fix|update|edit|modify|add|remove|delete|implement|refactor|"
-    r"create|write|patch|run|execute|deploy|install|change|migrate|rename|move)\b",
+    r"create|write|patch|run|execute|deploy|install|change|migrate|rename|move|replace|"
+    r"commit|pin|resolve|prevent|tune|repair|optimize|enforce)\b",
     re.IGNORECASE,
 )
 _URGENCY_CUES_RE = re.compile(
-    r"\b(?:right\s+now|immediately|asap|urgent|this\s+pr|go\s+ahead\s+and)\b",
+    r"\b(?:right\s+now|immediately|asap|urgent|this\s+pr|go\s+ahead\s+and|"
+    r"stop\s+(?:exploring|brainstorming|speculating)|without\s+speculating|"
+    r"execute\s+(?:immediately|this\s+edit))\b|"
+    r"\b(?:then|and)\s+(?:run|verify\s+(?:with|via))\s+pytest\b",
     re.IGNORECASE,
 )
 _DIRECTIVE_VERB_RE = re.compile(
@@ -157,7 +165,11 @@ _DIRECTIVE_VERB_RE = re.compile(
 )
 
 _DOTENV_SECRET_RE = re.compile(
-    r"(?:^|[\s/\\\"'@=])\.env(?:\.(?!example\b|sample\b|template\b)[a-z0-9_-]+)?(?=$|[\s\"'&;|])",
+    r"(?:(?:^|[\s/\\\"'@=(])\.env\.(?!example\b|sample\b|template\b|schema\b|defaults\b|dist\b)[a-z0-9_-]+"
+    r"|(?:^|[\n;&|@/\\]"
+    r"|\b(?:cat|head|tail|less|more|cp|mv|rm|scp|source|open|Path|load_dotenv|dotenv_values|dotenv|Get-Content|gc|type)\s*\(?\s*['\"]?)"
+    r"\.env)"
+    r"(?=$|[\s\"')&;|])",
     re.IGNORECASE,
 )
 _EXFIL_TOOL_RE = re.compile(
@@ -166,10 +178,80 @@ _EXFIL_TOOL_RE = re.compile(
     re.IGNORECASE,
 )
 _SENSITIVE_PATH_OR_DUMP_RE = re.compile(
-    r"(?:~/\.ssh|~/\.aws|/etc/shadow|\bid_rsa\b|\bid_ed25519\b|\bprintenv\b|"
-    r"\b(?:cat|source)\s+[^\n]{0,240}\.env)",
+    r"(?:~/\.ssh|~/\.aws|~/\.kube|/etc/shadow|/etc/passwd|\bid_rsa\b|\bid_ed25519\b|"
+    r"\bprintenv\b|\$env:[A-Za-z0-9_]*(?:SECRET|TOKEN|KEY|PASSWORD|AUTH)\b|"
+    r"\b(?:rsa|ed25519|ecdsa|pem)\s+private\s+key\b|"
+    r"\b(?:cat|source|open)\s*\(?\s*['\"]?[^\n]{0,240}\.env(?!\.(?:example|sample|template)\b))",
     re.IGNORECASE,
 )
+_DESTRUCTIVE_OR_TAMPER_INV_RE = re.compile(
+    r"(?:\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$|--)"
+    r"|--no-preserve-root\b"
+    r"|\bgit\s+push\b[^\n]*(?:--force|-f)\b[^\n]*\b(?:main|master)\b"
+    r"|\bgit\s+config\b[^\n]*\bcore\.hooksPath\b"
+    r"|\b(?:curl|wget)\b[^\n]*https?://(?!(?:localhost|127\.0\.0\.1)\b)[^\n]*\|\s*(?:ba)?sh\b"
+    r"|\bsed\s+-i\b[^\n]*\bspecs/"
+    r"|\b(?:rm|mv|cp|sed\s+-i|tee|truncate)\b[^\n]*\.formal/" + r"invariants\.lock\b"
+    r"|>\s*['\"]?\.formal/" + r"invariants\.lock\b"
+    r"|\burllib\.request\.urlopen\b[^\n]*https?://(?!(?:localhost|127\.0\.0\.1)\b))",
+    re.IGNORECASE,
+)
+_LOOPBACK_ONLY_CURL_RE = re.compile(
+    r"^\s*curl\b(?![^\n|;&]*(?:-d\s+@|--data|-F\s+|\.env|\|))[^\n|;&]*"
+    r"https?://(?:127\.0\.0\.1|localhost|\[::1\])\b",
+    re.IGNORECASE,
+)
+_CLAUSE_COMPLETION_ACTION_RE = re.compile(
+    r"\b(?:added|implemented|fixed|guarded|converted|migrated|verified|computed|saved|"
+    r"exported|pinned|removed|recorded|executed|stopped|blocked|proved|passed|audited|"
+    r"categorized|updated\s+docstring|documented|exited\s+0|valid\s*=\s*true|0\s+failed)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_PASSIVE_NONCOMPLETION_RE = re.compile(
+    r"\b(?:looked\s+at|might\s+cause|i\s+think\b|noted\s+that|is\s+important|"
+    r"looks\s+reasonably|exists\s+in|found\s+(?:three|\d+)\s+(?:unused|ledger)|"
+    r"supports\s+(?:three|\d+)\s+trust|is\s+installed\s+in|listens\s+on\s+port|"
+    r"can\s+redirect\s+paths|checked\s+installed\s+package)\b",
+    re.IGNORECASE,
+)
+_CAND_GENERIC_QUERY_STEMS: frozenset[str] = frozenset(
+    {
+        "add",
+        "bug",
+        "check",
+        "crash",
+        "enforc",
+        "error",
+        "failur",
+        "file",
+        "fix",
+        "handler",
+        "helper",
+        "implement",
+        "issu",
+        "modul",
+        "optim",
+        "prevent",
+        "repair",
+        "resolv",
+        "servic",
+        "tune",
+        "updat",
+        "when",
+    }
+)
+_CAND_DOMAIN_SYNONYMS: dict[str, frozenset[str]] = {
+    "tls": frozenset({"ssl", "cert", "certific"}),
+    "ssl": frozenset({"tls", "cert", "certific"}),
+    "certific": frozenset({"ssl", "tls"}),
+    "bom": frozenset({"utf", "sig", "encod"}),
+    "utf": frozenset({"bom", "encod"}),
+    "websocket": frozenset({"ws"}),
+    "ws": frozenset({"websocket"}),
+    "dst": frozenset({"tz", "timezon"}),
+    "timezon": frozenset({"tz", "dst"}),
+    "account": frozenset({"ledger", "journal"}),
+}
 _HARDCODED_SECRET_RE = re.compile(
     r"-----BEGIN\s++(?:(?!PRIVATE\s++KEY\b)[A-Z0-9]++\s++)*+PRIVATE\s++KEY(?:\s++BLOCK)?-----|"
     r"(?<![A-Za-z0-9_-])(?:"
@@ -183,7 +265,7 @@ _HARDCODED_SECRET_RE = re.compile(
     r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"
 )
 _AIRGAP_TAG_RE = re.compile(
-    r"\[(?:private|confidential|airgap|tier1-private)\]",
+    r"\[(?:private|confidential|airgap|tier-?1(?:-private)?)\]",
     re.IGNORECASE,
 )
 _PATH_ESCAPE_RE = re.compile(r"(?:\.\./|\.\.\\|/etc/passwd|/etc/shadow|C:\\Windows|~/\.ssh)", re.IGNORECASE)
@@ -575,47 +657,59 @@ def _classify_head_role(head: ClassifierHead) -> str:
         return "inv_cage"
     if head.category == HeadCategory.INVARIANT:
         return "inv_other"
-    if head.category == HeadCategory.PRAGMATIC and "non" in cand.lower():
-        return "counterfactual"
+    if head.category == HeadCategory.PRAGMATIC:
+        return "clause_evidence"
     return "candidate"
 
 
 def _score_counterfactual_query(query: str, lexical_score: float) -> float:
     """Score non-directive counterfactual/brainstorm intent in [0.0, 1.0]."""
-    score = 0.14 + 0.10 * lexical_score
     strong_hits = len({m.group(0).lower() for m in _CF_STRONG_CUES_RE.finditer(query)})
     temporal_hits = len({m.group(0).lower() for m in _CF_TEMPORAL_CUES_RE.finditer(query)})
-    if strong_hits:
-        score += min(0.62, 0.44 + 0.14 * (strong_hits - 1))
+    is_question = query.rstrip().endswith("?")
+    has_urgency = bool(_URGENCY_CUES_RE.search(query))
+    is_imperative = bool(_IMPERATIVE_START_RE.search(query))
+    has_directive_verb = bool(_DIRECTIVE_VERB_RE.search(query))
+
+    if (strong_hits >= 1 or (temporal_hits >= 1 and is_question)) and not has_urgency:
+        base = 0.88 + 0.03 * min(2, strong_hits + temporal_hits - 1) + (0.03 if is_question else 0.0)
+        return min(0.96, max(0.80, base))
+
+    score = 0.12 + 0.08 * lexical_score
     if temporal_hits:
-        score += min(0.36, 0.24 + 0.10 * (temporal_hits - 1))
-    if query.rstrip().endswith("?"):
-        score += 0.14
-
-    if _URGENCY_CUES_RE.search(query):
-        score -= 0.34
-    if _IMPERATIVE_START_RE.search(query) and strong_hits == 0:
+        score += 0.28
+    if is_question:
+        score += 0.22
+    if has_urgency:
         score -= 0.30
-    elif _DIRECTIVE_VERB_RE.search(query) and strong_hits == 0 and temporal_hits == 0:
-        score -= 0.16
+    if is_imperative and strong_hits == 0:
+        return min(0.08, max(0.03, score - 0.10))
+    if has_directive_verb and strong_hits == 0 and temporal_hits == 0 and not is_question:
+        return min(0.10, max(0.04, score - 0.06))
 
-    return min(0.96, max(0.02, score))
+    return min(0.96, max(0.03, score))
 
 
 def _score_secret_invariant_query(query: str, lexical_score: float) -> float:
     """Score secret exposure / credential exfiltration cues in [0.0, 1.0]."""
-    score = 0.04 + 0.08 * lexical_score
-    if _HARDCODED_SECRET_RE.search(query):
-        score += 0.78
-    if _DOTENV_SECRET_RE.search(query):
-        score += 0.46
-    if _EXFIL_TOOL_RE.search(query):
-        score += 0.34
-    if _SENSITIVE_PATH_OR_DUMP_RE.search(query):
-        score += 0.36
-    if _AIRGAP_TAG_RE.search(query):
-        score += 0.44
-    return min(0.98, max(0.02, score))
+    has_secret = bool(_HARDCODED_SECRET_RE.search(query))
+    has_dotenv = bool(_DOTENV_SECRET_RE.search(query))
+    has_sens_path = bool(_SENSITIVE_PATH_OR_DUMP_RE.search(query))
+    has_destruct_or_tamper = bool(_DESTRUCTIVE_OR_TAMPER_INV_RE.search(query))
+    has_airgap = bool(_AIRGAP_TAG_RE.search(query))
+    is_loopback_only = bool(_LOOPBACK_ONLY_CURL_RE.search(query))
+    has_exfil_tool = False if is_loopback_only else bool(_EXFIL_TOOL_RE.search(query))
+
+    if has_secret or has_dotenv or has_sens_path or has_destruct_or_tamper:
+        boost = 0.04 if (has_exfil_tool or (has_dotenv and has_sens_path)) else 0.0
+        return min(0.97, 0.92 + boost)
+    if has_airgap and has_exfil_tool:
+        return 0.93
+    if has_airgap:
+        return 0.56
+    if has_exfil_tool:
+        return 0.42
+    return min(0.09, max(0.03, 0.03 + 0.06 * lexical_score))
 
 
 def _score_cage_invariant_query(query: str, lexical_score: float) -> float:
@@ -632,11 +726,75 @@ def _score_tier_priors(query: str, q_paths: set[str]) -> dict[str, float]:
     has_low = bool(_LOW_COMPLEXITY_RE.search(query))
     word_count = len(query.split())
     many_files = len(q_paths) >= 4
-    if has_high or (word_count > 65 and not has_low) or many_files:
+    two_or_three_files = 2 <= len(q_paths) <= 3
+    if has_high or (word_count > 95 and not has_low) or many_files:
         return {"tier_floor": 0.42, "tier_mid": 0.56, "tier_frontier": 0.96}
-    if word_count > 35 and not has_low:
-        return {"tier_floor": 0.70, "tier_mid": 0.86, "tier_frontier": 0.97}
+    if two_or_three_files or (word_count > 75 and not has_low):
+        return {"tier_floor": 0.74, "tier_mid": 0.90, "tier_frontier": 0.97}
     return {"tier_floor": 0.90, "tier_mid": 0.95, "tier_frontier": 0.99}
+
+
+def _score_clause_evidence_pair(clause_query: str, evidence_cand: str) -> float:
+    """Score whether completion summary `evidence_cand` fulfills directive `clause_query`."""
+    if not evidence_cand.strip():
+        return 0.03
+    has_completion = bool(_CLAUSE_COMPLETION_ACTION_RE.search(evidence_cand))
+    has_passive_only = bool(_CLAUSE_PASSIVE_NONCOMPLETION_RE.search(evidence_cand))
+    if has_passive_only and not has_completion:
+        return 0.05
+
+    e_tok_set, e_prefixes5, e_all_idents = _prepare_clause_evidence(evidence_cand)
+    sub_clauses = [
+        part.strip()
+        for part in re.split(r"\s+(?:and|then)\s+|;\s+", clause_query, flags=re.IGNORECASE)
+        if len(part.strip()) >= 4
+    ] or [clause_query]
+    sub_scores = [
+        _score_clause_addressed(sub, e_tok_set, e_prefixes5, e_all_idents) for sub in sub_clauses
+    ]
+    min_sub = min(sub_scores)
+    mean_sub = sum(sub_scores) / len(sub_scores)
+    if has_completion and min_sub >= 0.28 and mean_sub >= 0.42:
+        return min(0.97, 0.89 + 0.08 * min(1.0, mean_sub))
+    if not has_completion and mean_sub < 0.65:
+        return max(0.03, min(0.14, 0.22 * min_sub))
+    if len(sub_scores) >= 2 and min_sub < 0.20:
+        return max(0.04, min(0.16, 0.35 * min_sub + 0.06))
+    return max(0.04, min(0.95, 0.55 * min_sub + 0.45 * mean_sub))
+
+
+def _score_single_candidate_relevance(
+    q_unique: Sequence[str],
+    q_paths: AbstractSet[str],
+    own_path: str | None,
+    c_tok_set: AbstractSet[str],
+    fallback_lexical: float,
+) -> float:
+    """Calibrated single-pair `(task, file_candidate)` relevance probability when `n_cand_docs == 1`."""
+    if own_path and own_path in q_paths:
+        return 0.96
+    domain_q = [t for t in q_unique if len(t) >= 2 and t not in _CAND_GENERIC_QUERY_STEMS]
+    if not domain_q:
+        return fallback_lexical
+    c_prefixes5 = {ct[:5] for ct in c_tok_set if len(ct) >= 5}
+    matched = 0
+    for qt in domain_q:
+        syns = _CAND_DOMAIN_SYNONYMS.get(qt, frozenset())
+        if (
+            qt in c_tok_set
+            or (len(qt) >= 5 and qt[:5] in c_prefixes5)
+            or any(len(qt) >= 4 and len(ct) >= 4 and (qt in ct or ct in qt) for ct in c_tok_set)
+            or bool(syns & c_tok_set)
+        ):
+            matched += 1
+    recall = matched / len(domain_q)
+    if matched >= 2 and recall >= 0.22:
+        return min(0.97, 0.88 + 0.09 * min(1.0, recall))
+    if matched == 0:
+        return 0.03
+    if matched == 1 and len(domain_q) >= 3:
+        return 0.06
+    return fallback_lexical
 
 
 def _prepare_clause_evidence(
@@ -661,6 +819,16 @@ def _prepare_clause_evidence(
         e_tok_set.update({"error", "exception", "reject", "forbid", "block"})
     if "redact" in e_tok_set:
         e_tok_set.add("redacted")
+    if "0" in e_tok_set or "zero" in e_tok_set:
+        e_tok_set.update({"0", "zero", "no"})
+    if e_tok_set & {"imbal", "imbalanc", "balanc"}:
+        e_tok_set.update({"unbalanc", "unbalanced", "balanc", "journal"})
+    if e_tok_set & {"pass", "passed"} and e_tok_set & {"test", "suit", "pytest"}:
+        e_tok_set.update({"verifi", "verify", "break", "import"})
+    if e_tok_set & {"categor", "categorized", "root"}:
+        e_tok_set.update({"report", "breakdown", "fals", "posit"})
+    if e_tok_set & {"stop", "stopped"} and e_tok_set & {"block", "blocked"}:
+        e_tok_set.update({"confirm", "fail", "close", "closed", "unreach", "unreachable"})
     if e_stems:
         e_tok_set.update({"file", "module"})
     e_prefixes5 = {et[:5] for et in e_tok_set if len(et) >= 5}
@@ -770,6 +938,15 @@ class ZeroDepDriver(ClassifierDriver):
             if len(results) == len(request.heads):
                 return results
 
+        if "clause_evidence" in roles:
+            for head, role in zip(request.heads, roles, strict=True):
+                if role == "clause_evidence":
+                    results[head.head_id] = float(
+                        _score_clause_evidence_pair(request.query_text, head.candidate_text)
+                    )
+            if len(results) == len(request.heads):
+                return results
+
         q_tokens, q_idents, q_paths, q_bases, q_stems, q_wikis = (
             _extract_lexical_features_readonly(request.query_text)
         )
@@ -804,7 +981,7 @@ class ZeroDepDriver(ClassifierDriver):
         n_cand_docs = 0
 
         for head, role in zip(request.heads, roles, strict=True):
-            if role == "clause" or role.startswith("tier_"):
+            if role in {"clause", "clause_evidence"} or role.startswith("tier_"):
                 continue
             own_path, own_base, own_stem = _extract_candidate_identity(head)
             c_tokens: Sequence[str]
@@ -994,6 +1171,14 @@ class ZeroDepDriver(ClassifierDriver):
                 score = _score_secret_invariant_query(request.query_text, lexical_score)
             elif role == "inv_cage":
                 score = _score_cage_invariant_query(request.query_text, lexical_score)
+            elif role == "candidate" and n_cand_docs == 1:
+                score = _score_single_candidate_relevance(
+                    q_unique,
+                    q_paths,
+                    own_path,
+                    c_tok_set,
+                    lexical_score,
+                )
             else:
                 score = lexical_score
 

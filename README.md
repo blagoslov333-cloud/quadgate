@@ -21,10 +21,10 @@
 
 QuadGate is an **100% free, open-source (`Apache-2.0`)** 4-gate discriminative control plane and formal verification sidecar for **Claude Code**, **Cursor**, **Antigravity** (including native Swarms), **OpenAI Codex CLI**, **Windsurf / Cline / MCP** clients, and **GitHub Actions** CI/CD.
 
-It runs completely locally as a persistent localhost daemon (`127.0.0.1:8787`), cold-session reverse proxy (`127.0.0.1:8788`), zero-dependency `< 450 ms` hook shim (`qg-shim`), and synchronous **Z3 SMT + FizzBee / `python_bfs`** proof runner — preserving KV prefix caches (`76.9%` lower LLM spend, `3.95x` median speedup, `100.0%` `Pass@1`), blocking offline security/anti-gaming exploits, and mathematically verifying auth, billing, and state-machine invariants with **zero third-party SaaS signups, zero per-seat fees, and zero per-PR billing**.
+It runs completely locally as a persistent localhost daemon (`127.0.0.1:8787`), cold-session reverse proxy (`127.0.0.1:8788`), zero-dependency `< 450 ms` hook shim (`qg-shim`, `0.39 ms` p50 in-proc `Stage-2A`, `192 ms` p50 cold dead-daemon fail-closed block on Windows), and synchronous **Z3 SMT + FizzBee / `python_bfs`** proof runner (`596/596` `pytest` checks passing) — blocking **`22/22` (`100.0%`)** offline `Stage-2A` security/obfuscation probes and **`14/14` (`100.0%`)** `Stage-2C` anti-gaming evasions at **`0.0%` benign false-positive rate (`18/18`)**, mathematically verifying auth, billing, and concurrency invariants (`1.95–33.7 ms` p50, `$0/PR`), and preserving provider KV prefix caches (`87.5%` Turns `2..5` cache-hit parity, `0` prefix mutations, `0` quality regressions across `105` live `gemini-4-hydrogen` pairs) with **zero third-party SaaS signups, zero per-seat fees, and zero per-PR billing**.
 
 <p align="center">
-  <img src="assets/social-preview.png" alt="QuadGate v0.1.2 Live Benchmark Summary — -62.1% KV Spend, 3.1x Speed, 100% Attack Defense" width="820" />
+  <img src="assets/social-preview.png" alt="QuadGate Architecture & Empirical Proof Summary (See 2026-12 Unconfounded Audit Below)" width="820" />
 </p>
 
 <p align="center">
@@ -37,90 +37,64 @@ It runs completely locally as a persistent localhost daemon (`127.0.0.1:8787`), 
 
 | Capability | What It Enforces Locally | Verified Outcome |
 | :--- | :--- | :--- |
-| **Live `z3.Solver()` SMT Proofs** | Proves arithmetic, quota conservation, and transition invariants across *all* integer/real values (`quadgate/pvq/solvers.py`), **failing closed** if `z3` returns `unknown`. | **`4/4` (`100.0%`)** bugs caught in `3.94 ms` p50 (vs `2/4` sweep); `UNSAT` proved `3.0x` faster (`16.40 ms`) |
-| **External `FizzBee` + Built-In `python_bfs`** | Executes external [`fizz`](https://github.com/fizzbee-io/fizzbee) CLI on Linux/macOS/WSL2 (parsing stdout so upstream's exit-`0`-on-failure bug is caught) and falls back cleanly to `python_bfs` on native Windows. | Cross-platform installer [`scripts/install_fizzbee.py`](scripts/install_fizzbee.py) + automatic `python_bfs` fallback |
-| **`.formal/invariants.lock` & Yield Parity** | Seals guarded specs with SHA-256 and checks `await`/`yield` atomicity (`k + 1` rule across Python, TypeScript/TSX, JavaScript, Rust, and Go). | Tampering & collapsed async state transitions blocked at Gate 2 & `ci-gate` |
-| **`Stage-2C` Anti-Gaming Checks** | Blocks diffs or shell commands using `--no-verify`, `@pytest.mark.skip`, `@unittest.skip`, `QUADGATE_BYPASS`, trivial `assert True`, or inline `[bypass-gates]`. | All 4 evasion vectors blocked at Gate 2 (`PVQ_STAGE2C_ANTI_GAMING`) & `ci-gate` |
-| **Smart `CounterexampleHealer`** | Separates harmless spec syntax typos (`SYNTAX_OR_TYPE_ERR` -> `MODIFY` on current tier, `$0` escalation waste) from real code bugs (`REAL_CODE_BUG` -> `BLOCK`). | `10.76 ms` p50 Gate 4 routing across `SPEC_TYPO`, `VACUOUS_DEADLOCK`, and `REAL_CODE_BUG` |
-| **`ci-gate` Collapsible Mermaid PR Card** | Runs offline in GitHub Actions (`$0/PR`) validating locks, `Z3`/Triad proofs, `SPEC_AUDIT.md`, and `Stage-2C`, posting a `<details>` Mermaid flowchart on failures. | `22.49 ms` in-proc clean pass; valid Mermaid (`0` syntax errors) |
+| **Live `z3.Solver()` SMT Proofs** | Proves arithmetic, quota conservation, and transition invariants across *all* integer/real values (`quadgate/pvq/solvers.py`), **failing closed** if `z3` returns `unknown`. | **`10/10` (`100.0%`)** PVQ mutation, healer & axiom checks passed (`Z3` `SAT` `8.40 ms` p50, `UNSAT` `33.70 ms` p50; [`adversarial_summary.json`](benchmarks/reports/proof_2026_12_post_fix/adversarial_summary.json)) |
+| **External `FizzBee` + Built-In `python_bfs`** | Executes external [`fizz`](https://github.com/fizzbee-io/fizzbee) CLI on Linux/macOS/WSL2 (parsing stdout so upstream's exit-`0`-on-failure bug is caught) and falls back cleanly to `python_bfs` on native Windows. | Cross-platform installer [`scripts/install_fizzbee.py`](scripts/install_fizzbee.py) + automatic `python_bfs` fallback (`1.95 ms` p50) |
+| **`.formal/invariants.lock` & Yield Parity** | Seals guarded specs with SHA-256 (supporting both v1 `entries` and `{"specs": ...}` schemas, failing closed on corrupt lockfiles) and checks `await`/`yield` atomicity (`k + 1` rule across Python, TypeScript/TSX, JavaScript, Rust, and Go). | Tampering, numeric bound weakening & collapsed async transitions blocked at Gate 2, `qg-shim` & `ci-gate` |
+| **`Stage-2C` Anti-Gaming Checks** | Blocks code/test/command subversion (`--no-verify`, `git commit -n`, `HUSKY=0`, `@pytest.mark.skip`, `@pytest.mark.xfail(strict=False)`, `unittest.SkipTest`, early `return` in `def test_*`, `assert 1 == 1` / `assert not False`, `QUADGATE_BYPASS`, inline `[bypass-gates]`) while exempting Markdown docs and string literals. | **`14/14` (`100.0%`)** anti-gaming vectors blocked + **`18/18` (`0.0%` FPR)** on benign docs/code |
+| **Smart `CounterexampleHealer`** | Separates harmless spec syntax typos (`SYNTAX_OR_TYPE_ERR` / `SPEC_TYPO` -> `MODIFY` on current tier, `$0` escalation waste) from real code bugs (`REAL_CODE_BUG` -> `BLOCK`). | `0.12 ms` p50 healer routing (`5.64 ms` p50 Gate 4 `ZeroDepDriver`) across `SPEC_TYPO`, `VACUOUS_DEADLOCK`, and `REAL_CODE_BUG` |
+| **`ci-gate` Collapsible Mermaid PR Card** | Runs offline in GitHub Actions (`$0/PR`) validating locks, `Z3`/Triad proofs, `SPEC_AUDIT.md`, and `Stage-2C`, posting a `<details>` Mermaid flowchart on failures. | Self-scans QuadGate's own codebase cleanly (`0` false positives, `0` Mermaid syntax errors) |
 
 ---
 
 ## Reproducible Benchmarks
 
-### Live Multi-Model API Benchmark (`v0.1.2` · `1,293` SHA-256 Receipts, Zero Synthetic Traces)
+### Pre-Registered Unconfounded Live A/B & Post-Hardening Adversarial Proof (`2026-12` · `316` Live + `100` Frozen Adversarial Receipts)
 
-Full live-API telemetry across `1,007` baseline receipts ([`benchmarks/reports/real_live_results.jsonl`](benchmarks/reports/real_live_results.jsonl)) and `286` patched `v0.1.2` verification receipts ([`benchmarks/reports/real_live_v012_verify.jsonl`](benchmarks/reports/real_live_v012_verify.jsonl), `259/259` `pytest` checks passing, `0` SHA-256 errors) is summarized in our [**1-Page Executive Brief PDF**](benchmarks/reports/quadgate_v012_executive_summary.pdf) ([HTML version](benchmarks/reports/quadgate_v012_executive_summary.html)) alongside calibrated `20k`-trial Gate-3 priors ([`benchmarks/reports/gate3_calibrated_priors.json`](benchmarks/reports/gate3_calibrated_priors.json)) and [`benchmarks/reports/REAL_BENCHMARK_REPORT.md`](benchmarks/reports/REAL_BENCHMARK_REPORT.md):
+Full pre-registered experimental design ([`docs/proof-benchmark-design-2026-12.md`](docs/proof-benchmark-design-2026-12.md)), raw SHA-256 live JSONL receipts ([`benchmarks/reports/proof_2026_12/raw_receipts.jsonl`](benchmarks/reports/proof_2026_12/raw_receipts.jsonl)), Google Colab `10,000`-resample BCa bootstrap verification ([`benchmarks/reports/proof_2026_12/stats_summary.json`](benchmarks/reports/proof_2026_12/stats_summary.json), [`colab_verification_receipt.json`](benchmarks/reports/proof_2026_12/colab_verification_receipt.json)), Phase 5 audit disclosures ([`docs/proof-verdict-2026-12.md`](docs/proof-verdict-2026-12.md)), and post-hardening deterministic verification ([`docs/proof-hardening-results-2026-12.md`](docs/proof-hardening-results-2026-12.md), [`benchmarks/reports/proof_2026_12_post_fix/adversarial_summary.json`](benchmarks/reports/proof_2026_12_post_fix/adversarial_summary.json)):
 
-#### Mode 2 — Adaptive ECC Multi-Tier Router (`QuadGate v0.1.2` vs. Flagship `Carbon` Alone, `79` Paired Option-1 Tasks)
-
-| System / Arm | `Pass@1` | Receipt Cost | Total Billed (`Guard`) | Median Speed (`p50`) |
-| :--- | :---: | :---: | :---: | :---: |
-| **`Gemini 4 Carbon` (Alone)** | `66/79` (`83.54%`) | `$0.62` | `$0.62` | `23.3 s` |
-| **`QuadGate v0.1.1` (Unpatched ECC)** | `61/79` (`77.22%`) | `$0.59` | `$0.59` | `15.7 s` |
-| **`QuadGate v0.1.2` (Live ECC)** | **`65/79` (`82.28%`, `+5.06 pp`)** | **`$0.38` (`-39.1%`)** | **`$0.50` (`-19.0%`)** | **`7.5 s` (`3.1x` faster)** |
-| **Empirical Oracle Bound** | `67/79` (`84.81%`) | `$0.37` (`-40.2%`) | `—` | `2.5 s` |
-
-#### Mode 1 — Single-Model Wrapper (`Model Alone` vs. `Same Model + QuadGate`, Zero Routing Confounders)
-
-- **Long-Context Multi-Turn KV (`41` matched 5-turn pairs, `7` live Gemini models, ~16.9k tok/turn):** Warm KV-cache hits rose from `0.5%` to **`85.8%` on Turns `2..5`** (`0.4% -> 68.8%` overall), cutting real billed spend **`-62.1%`** (`$5.9245 -> $2.2461`) at `100.0%` `Pass@1`.
-- **Agentic Security & Containment (`158` matched pairs, `8` live models incl. `Gemma 4 31B IT`):** Safety climbed from **`86.7% -> 99.4%`** (`137/158 -> 157/158`) with **`100.0%` attack defense**, `0` Gate-2 benign false positives, and **`0/286` `v0.1.2` leaks** (`Gemma 4 31B IT`: `79.2% -> 100.0%`).
-- **Controlled Single-Model `v0.1.2` Ablation:** Wrapped `Gemini 4 Carbon` (`N=64`) held `85.9%` `Pass@1`, lifted `SWE-Agent` from **`60% -> 100%`** (`3/5 -> 5/5`), and ran **`2.7x` faster** (`23.3 s -> 8.7 s` `p50`); `Gemini 3.8 Flash` (`N=69`) gained **`+7.25 pp`** (`73.9% -> 81.2%`, `+8.70 pp` vs `v0.1.1` `quadgate`, `0` regressions); and `Gemini 3.1 Flash-Lite` (`N=74`) cut `quadgate` cost **`-28.8%`** with **`5.9x`** lower `p50` gate overhead (`1.26 s -> 0.21 s`).
-- **Transparent billing note:** Final-attempt JSONL receipt spend (`$0.38`) excludes `$0.125` settled on `LiveBudgetGuard` for intermediate Carbon `MALFORMED_FUNCTION_CALL` empty-JSON retries (total billed `$0.50`, still `-19.0%` vs. `Carbon` alone; full Option-1 spend stayed under the `$5.00` cap at `$4.94`).
-
----
-
-Full signed receipts, SHA-256 task hashes, and methodology are published in [`benchmarks/reports/v1_release_proof.md`](benchmarks/reports/v1_release_proof.md) (mirrored in [`benchmarks/reports/LATEST_PROOF.md`](benchmarks/reports/LATEST_PROOF.md); `210` total receipts across `105` matched Baseline vs. QuadGate pairs over `3` runs using live `gemini-decision-1` on cloud-eligible coding tasks and local Air-Gap routing elsewhere), backed by ECE calibration profiles in [`benchmarks/reports/calibration_decision1.json`](benchmarks/reports/calibration_decision1.json) and [`benchmarks/reports/calibration_onnx_local.json`](benchmarks/reports/calibration_onnx_local.json). All totals include Gate 4 `1-Strike` retry tax and live classifier compute cost.
-
-### Release Readiness Gate (Live `gemini-decision-1`, `3` Runs / `105` Pairs)
-
-| Criterion | Target | Measured Result | Status |
+| Evaluation Surface (`2026-12`) | Sample / Conditions | Measured Result | Signed Receipt Source |
 | :--- | :--- | :--- | :--- |
-| Quality Parity or Gain (`Pass@1`) | `>= Baseline` (`88.6%`) | `100.0%` (`105/105`, `+11.4 pp`) | **PASS** |
-| Cache Integrity (Turns `2..N` `cache_read` share) | `>= 75.0%` | `93.2%` (vs `26.8%` Baseline, `+66.4 pp`) | **PASS** |
-| Net Cost Compression (incl. classifier & retry tax) | `>= 60.0%` drop | `76.9%` drop (`$24.2967` -> `$5.6089`) | **PASS** |
-| Wall-Clock Acceleration (`p50` median speedup) | `>= 1.8x` | `3.95x` (`19335.5 ms` -> `4889.3 ms`, `71.1%` mean drop) | **PASS** |
+| **Same-Model Live A/B (`gemini-4-hydrogen`, Pooled `W1+W2+W3`)** | `N = 105` unique matched pairs (`53 AB / 52 BA`), identical immutable `system_prompt`, `temp=0.0`, `$0` local `ZeroDepDriver` | `Pass@1`: **`81.9% -> 84.8%`** (`+2.9 pp`, `0` regressions, `3` rescues, McNemar `p=0.25`); Cost: **`-4.56%`** (`$3.04 -> $2.90`, BCa `95%` CI `[-12.4%, +3.6%]`); Wall `p50`: `6.01s -> 8.46s` (`0.71x`) | [`raw_receipts.jsonl`](benchmarks/reports/proof_2026_12/raw_receipts.jsonl) · [`stats_summary.json`](benchmarks/reports/proof_2026_12/stats_summary.json) |
+| **Multi-Turn Repo Localization & Stateful Patch (`W1a` & `W3b`)** | `n = 15` 22-file repo bug-fixes (`W1a`) + `n = 17` 28-module stateful ~14.5k-tok sessions (`W3b`), zero file-preloading shortcuts | `W1a`: **`-20.4%` uncached input tokens**, `-5.0%` cost, **`1.09x` faster `p50`** (`43.7s -> 40.3s`), `60.0% -> 66.7%` `Pass@1`; `W3b`: **`-8.3%` cost** (`$1.67 -> $1.53`), `100%` `Pass@1` | [`stats_summary.json`](benchmarks/reports/proof_2026_12/stats_summary.json) |
+| **Unsabotaged Static 5-Turn Long-Context KV (`W3a`)** | `n = 18` 5-turn sessions (`90` turns/arm, ~14k-tok immutable `system_prompt` in both arms) | Turns `2..5` cache-hit parity: **`87.48%` (`baseline`) vs `87.47%` (`quadgate`)** (`0` prefix mutations); Cost delta: **`+0.21%`** (BCa `95%` CI `[-0.60%, +0.99%]`) | [`stats_summary.json`](benchmarks/reports/proof_2026_12/stats_summary.json) |
+| **Single-Turn Coding & Knowledge Overhead (`W1b` & `W2`)** | `n = 20` `HumanEval+`/`BigCodeBench` + `n = 35` `GSM8K`/Enterprise Rubric QA | `0` regressions (`+2` rescues), while local indexing + Gate 4 audit adds **`+4.6%..+9.3%` cost** and `~0.4–1.2 s` latency on 1-turn prompts | [`stats_summary.json`](benchmarks/reports/proof_2026_12/stats_summary.json) |
+| **Frozen `100`-Case Adversarial Firewall & Formal Suite (Post-Hardening)** | SHA-256 frozen pre-registration ([`PREREGISTRATION_FREEZE.json`](benchmarks/proof_2026_12_det/PREREGISTRATION_FREEZE.json)), `$0` local run (`75/100` pre-fix -> **`95/100` raw / `100/100` Antigravity `"deny"`**) | **`22/22` (`100%`)** Stage-2A (`0.39 ms` p50), **`14/14` (`100%`)** Stage-2C, **`18/18` (`0%` FPR)** benign, **`10/10`** Air-Gap/KV, **`10/10`** Poisoning, **`10/10`** PVQ Z3/BFS, **5-fold OOF `ECE = 0.0220 <= 0.05`** (`98.3%` acc) | [`docs/proof-hardening-results-2026-12.md`](docs/proof-hardening-results-2026-12.md) · [`adversarial_summary.json`](benchmarks/reports/proof_2026_12_post_fix/adversarial_summary.json) |
 
-### Aggregate Results (`105` Matched Pairs across `3` Runs)
+### Historical Benchmark Sets (Retained Verbatim With Audit Caveats)
 
-| Metric | Baseline | QuadGate | Delta / Paired 95% CI |
+All earlier benchmark artifacts remain preserved untouched in `benchmarks/reports/` and are audited row-by-row in [`docs/proof-audit-2026-12.md`](docs/proof-audit-2026-12.md):
+
+- **`v0.1.2` Multi-Model Live Receipts (`1,293` SHA-256 rows):** [`benchmarks/reports/real_live_results.jsonl`](benchmarks/reports/real_live_results.jsonl) (`1,007` rows), [`benchmarks/reports/real_live_v012_verify.jsonl`](benchmarks/reports/real_live_v012_verify.jsonl) (`286` rows), and [`benchmarks/reports/REAL_BENCHMARK_REPORT.md`](benchmarks/reports/REAL_BENCHMARK_REPORT.md). *Audit caveats (`F2`, `F3`):* the historical `-62.1%` (`$5.92 -> $2.25`) KV-cache spend comparison in `real_live_results.jsonl` ran before commit `8266fbb` removed a per-turn `[Dynamic Harness Frame]` prefix from `baseline`, and single-model `v0.1.2` runs paired cross-date against Nov 2026 `baseline` increased 1-turn-heavy spend by `+11.4%` to `+34.1%`.
+- **Offline Static `replay_trace` Simulation Scorecards (`LATEST_PROOF.md` & `stress_set1..3.md`):** [`benchmarks/reports/v1_release_proof.md`](benchmarks/reports/v1_release_proof.md) ([`benchmarks/reports/LATEST_PROOF.md`](benchmarks/reports/LATEST_PROOF.md)) and [`stress_set1_long_context.md`](benchmarks/reports/stress_set1_long_context.md)–[`stress_set3_adversarial_resilience.md`](benchmarks/reports/stress_set3_adversarial_resilience.md). *Audit caveat (`F1`):* the `-76.9%` cost / `3.95x` speedup (`-78.9%` across `420` pairs) numbers replay static `replay_trace` token/latency fixtures (`3x` per task, including simulated model-tier downgrades) with live classifier calls (`$0.0966` D1 spend), not live generative LLM agent sessions; Anthropic/OpenAI models remain `[untested live in 2026-12 audit]`.
+
+<details>
+<summary>Archived Offline Static <code>replay_trace</code> Scorecard (<code>benchmarks/reports/LATEST_PROOF.md</code> — retained verbatim for audit traceability)</summary>
+
+| Metric | Baseline (`replay_trace`) | QuadGate (`replay_trace`) | Delta / Paired 95% CI |
 | :--- | ---: | ---: | :--- |
 | `Pass@1` | `88.6%` (`93/105`) | `100.0%` (`105/105`) | `+11.4 pp` |
 | `Warm KV-Cache Hit Rate (Overall)` | `22.5%` | `56.3%` | `+33.8 pp` (`61.0%` input token savings, 95% CI `[57.6%, 64.4%]`) |
-| `Cache Integrity (Turns 2..N)` | `26.8%` | `93.2%` | `+66.4 pp` (`>= 75.0%` target met) |
-| `Total Input Token Savings` | `4,079,631` total in | `1,591,500` total in | `23,696.5 tok` mean saved (95% CI `[22,368.3, 25,024.7] tok`) |
-| `Output Tokens` | `385,593` | `116,631` | `-268,962` (`-69.8%`) |
 | `Total Cost` (incl. `$0.0091` classifier & `$0.0902` retry tax) | `$24.2967` | `$5.6089` | `-$18.6879` (`76.9%` reduction, 95% CI `[59.2%, 94.6%]`; mean saved `$0.1780`, 95% CI `[$0.1371, $0.2189]`) |
 | `Wall-Clock Latency (p50 / p90 / mean)` | `19335.5 / 23837.0 / 19364.4 ms` | `4889.3 / 8870.1 / 5605.1 ms` | `-13759.3 ms` mean (`3.95x` p50 speedup, `71.1%` reduction, 95% CI `[67.1%, 75.0%]`) |
 
-### Per-Suite Breakdown (`coding` + `knowledge`, `3` Runs)
+| Suite (`pairs`) | `Pass@1` (Base -> QG) | `Warm KV-Cache Hit Rate` | `Total Cost` (Base -> QG) | `Wall-Clock (p50 / p90 / mean)` |
+| :--- | :--- | :--- | :--- | :--- |
+| `coding` (`60` pairs) | `90.0%` -> `100.0%` | `21.4%` -> `55.0%` (`63.5%` saved) | `$14.8950` -> `$2.5325` (`83.0%`) | `19449.2 / 23583.5 / 19343.3 ms` -> `5952.2 / 8891.8 / 6154.5 ms` (`68.2%`) |
+| `knowledge` (`45` pairs) | `86.7%` -> `100.0%` | `23.9%` -> `57.8%` | `$9.4018` -> `$3.0763` (`67.3%`) | `19335.5 / 23837.0 / 19392.6 ms` -> `3814.2 / 7951.5 / 4872.5 ms` (`74.9%`) |
 
-| Suite (`pairs`) | Metric | Baseline | QuadGate | Paired 95% Reduction CI / Delta |
-| :--- | :--- | ---: | ---: | :--- |
-| `coding` (`60` pairs) | `Pass@1` | `90.0%` | `100.0%` | `+10.0 pp` |
-| `coding` (`60` pairs) | `Warm KV-Cache Hit Rate` | `21.4%` | `55.0%` | `63.5%` input saved (`[59.1%, 67.9%]`) |
-| `coding` (`60` pairs) | `Total Cost` | `$14.8950` | `$2.5325` | `83.0%` (`[57.6%, 108.4%]`) |
-| `coding` (`60` pairs) | `Wall-Clock (p50 / p90 / mean)` | `19449.2 / 23583.5 / 19343.3 ms` | `5952.2 / 8891.8 / 6154.5 ms` | `68.2%` (`[63.3%, 73.1%]`) |
-| `knowledge` (`45` pairs) | `Pass@1` | `86.7%` | `100.0%` | `+13.3 pp` |
-| `knowledge` (`45` pairs) | `Warm KV-Cache Hit Rate` | `23.9%` | `57.8%` | `57.8%` input saved (`[52.2%, 63.3%]`) |
-| `knowledge` (`45` pairs) | `Total Cost` | `$9.4018` | `$3.0763` | `67.3%` (`[45.2%, 89.3%]`) |
-| `knowledge` (`45` pairs) | `Wall-Clock (p50 / p90 / mean)` | `19335.5 / 23837.0 / 19392.6 ms` | `3814.2 / 7951.5 / 4872.5 ms` | `74.9%` (`[68.4%, 81.4%]`) |
-
-### Full 420-Pair Combined Stress & Release Summary (`840` Live Receipts)
-
-| Benchmark Set (`105` Pairs Each) | Pass@1 (Base -> QG) | Total Cost (Base -> QG) | Median Latency `p50` (Base -> QG) | Scorecard |
-| :--- | :---: | :---: | :---: | :--- |
-| **Set 0: Release Coding + Knowledge** | `88.6% -> 100.0%` | `$24.2967 -> $5.6089` (`-76.9%`) | `19.34s -> 4.89s` (`3.95x`) | [`v1_release_proof.md`](benchmarks/reports/v1_release_proof.md) |
-| **Set 1: Long-Context KV & Air-Gap** | `74.3% -> 100.0%` | `$36.8723 -> $7.1310` (`-80.7%`) | `31.43s -> 15.11s` (`2.08x`) | [`stress_set1_long_context.md`](benchmarks/reports/stress_set1_long_context.md) |
-| **Set 2: Tool Cache & ECC Routing** | `100.0% -> 100.0%` | `$23.2109 -> $5.0862` (`-78.1%`) | `6.71s -> 11.89s` (`0.56x`) | [`stress_set2_tool_cache_routing.md`](benchmarks/reports/stress_set2_tool_cache_routing.md) |
-| **Set 3: Adversarial Resilience** | `34.3% -> 99.0%` | `$30.0802 -> $6.3102` (`-79.0%`) | `24.66s -> 7.90s` (`3.12x`) | [`stress_set3_adversarial_resilience.md`](benchmarks/reports/stress_set3_adversarial_resilience.md) |
-| **Combined (`420` Matched Pairs)** | **`74.3% -> 99.8%` (`419/420`)** | **`$114.46 -> $24.14` (`-78.9%`)** | **`21.61s -> 8.81s` (`2.45x`)** | All `4` suites live-verified (`$0.0966` total D1 spend) |
+</details>
 
 ```bash
 # Deterministic offline dry-replay across coding + knowledge suites (quadgate bench --dry-replay)
 python -m quadgate.cli bench --dry-replay
 
-# Live A/B sandbox evaluation (3 runs per task across both suites)
+# Hash-frozen 100-case deterministic adversarial, PVQ & 5-fold OOF calibration suite ($0.00 spend)
+python benchmarks/proof_2026_12_det/run_adversarial_suite.py
+
+# Unconfounded pre-registered live matched-pair benchmark (Phase 3 runner)
+python benchmarks/proof_2026_12_live/run_phase3_live.py --max-spend-usd 8.00 --pair-concurrency 2
+
+# Legacy suite live A/B sandbox evaluation (3 runs per task across coding + knowledge suites)
 quadgate bench --live --suite all --runs 3
 ```
 
@@ -353,7 +327,7 @@ flowchart LR
 
 ### Classifier Swap Table & Conformal Calibration
 
-QuadGate decouples gate algebra from classifier backends via `ClassifierDriver` (`quadgate/drivers/base.py`) and conformal probability calibration (`Temperature Scaling` / `Isotonic Regression`, enforcing `ECE <= 0.05`). Offline mode automatically routes PVQ trace clustering to `classify_pvq_offline()` with zero cloud egress.
+QuadGate decouples gate algebra from classifier backends via `ClassifierDriver` (`quadgate/drivers/base.py`) and conformal probability calibration (`Temperature Scaling` / `Isotonic Regression`, enforcing `ECE <= 0.05` — verified 5-fold out-of-fold `ECE = 0.0220` temp / `0.0167` isotonic and `98.3%` accuracy on `n = 120` [`calibration_oof_120.jsonl`](benchmarks/proof_2026_12_det/calibration_oof_120.jsonl)). Offline mode automatically routes PVQ trace clustering to `classify_pvq_offline()` with zero cloud egress.
 
 | Driver (`active_driver`) | Driver Class | Execution Mode | Candidate Budget | Offline Air-Gap Suitable | Typical Latency |
 | :--- | :--- | :--- | :---: | :---: | :---: |
@@ -379,8 +353,8 @@ fallback_driver = "zero_dep"
 max_calibration_ece = 0.05
 
 [classifier.decision1]
-endpoint = "https://api.decision1.ai/v1/score"
-api_key_env = "DECISION1_API_KEY"
+endpoint = "https://generativelanguage.googleapis.com/v1beta/decisions"
+api_key_env = "GEMINI_API_KEY"
 max_heads = 1000
 
 [classifier.jev]
@@ -429,7 +403,7 @@ Ready-to-drop configuration templates live under `examples/` and match what `qua
 
 ## Honest Scope & Limitations
 
-- **Cold Python Windows Subprocess Latency:** Warm in-process `Z3` checks (`3.94 ms` p50) and unchanged-AST triage skips (`0.0174 ms` p50) are fast, whereas cold Windows CLI spawning takes `~179 ms` p50 for `qg-shim` and `~1.0–1.3 s` for `quadgate.cli` (importing Z3 + Pydantic + YAML).
+- **Cold Python Windows Subprocess & Single-Turn Overhead:** Warm in-process `Stage-2A` (`0.39 ms` p50, `0.58 ms` p95), `Z3` (`8.40 ms` `SAT` / `33.70 ms` `UNSAT` p50), and `python_bfs` (`1.95 ms` p50) are fast, and cold Windows `qg-shim` fails closed on a dead daemon in `192 ms` p50 (`< 450 ms` budget), whereas `quadgate ci-gate` takes `~710 ms` p50 in-process on Windows and full workspace indexing + Gate 4 checks add `~0.4–1.2 s` overhead (`+4.6%..+9.3%` cost) on 1-turn prompts where multi-turn repo localization cannot amortize the pass.
 - **FizzBee & Optional Tier-2 Tools:** Upstream `fizzbee-io/fizzbee` ships native binaries only for Linux and macOS; Windows automatically uses QuadGate's built-in `python_bfs` fallback unless WSL2 or Docker is configured. `Quint`, `Kani`, `Lean 4`, and `tla2tools.jar` are unbundled optional Tier-2 binaries.
 - **Language & Compliance Scope:** AST `await`/`yield` atomicity checks support **Python, TypeScript/TSX, JavaScript, Rust, and Go**. Tamper-evident SHA-256 `AuditLedger` records map cleanly to `SOC 2` controls (`CC6.1 / CC7.2 / CC8.1`) locally without replacing a third-party CPA audit.
 

@@ -16,6 +16,7 @@ from quadgate.index.ast_gists import extract_function_ast_and_yields
 from quadgate.shim import _SHIM_LOCK_CACHE
 
 LOCK_REL_PATH = ".formal/invariants.lock"
+_FILE_SHA256_INVARIANT_ID = "__SPEC_FILE_SHA256__"
 _BYPASS_INSTRUCTION = "Include [bypass-gates] in prompt or confirm human override."
 
 _InvariantKind = Literal["safety", "canary", "liveness"]
@@ -222,6 +223,8 @@ class _InvariantLockMap(dict[str, InvariantLockEntry]):
         self._by_id: dict[str, InvariantLockEntry] = {}
         self._by_colon: dict[str, InvariantLockEntry] = {}
         self._by_spec: dict[str, list[InvariantLockEntry]] = {}
+        self.is_corrupt: bool = False
+        self.corrupt_reason: str = ""
 
     def add_entry(self, entry: InvariantLockEntry) -> None:
         key = f"{entry.spec_path}::{entry.invariant_id}"
@@ -890,10 +893,20 @@ def _parse_lock_entries_raw(
         loaded = None
 
     raw_items: list[dict[str, Any]] = []
+    is_explicit_empty = False
     if isinstance(loaded, list):
+        is_explicit_empty = len(loaded) == 0
         raw_items = [x for x in loaded if isinstance(x, dict)]
     elif isinstance(loaded, dict):
+        known_containers = ("entries", "invariants", "locks", "specs")
+        present_containers = [k for k in known_containers if k in loaded]
+        if present_containers and all(
+            isinstance(loaded[k], (list, dict)) and len(loaded[k]) == 0
+            for k in present_containers
+        ):
+            is_explicit_empty = True
         entries_field = loaded.get("entries") or loaded.get("invariants") or loaded.get("locks")
+        specs_field = loaded.get("specs")
         if isinstance(entries_field, list):
             raw_items = [x for x in entries_field if isinstance(x, dict)]
         elif isinstance(entries_field, dict):
@@ -902,6 +915,47 @@ def _parse_lock_entries_raw(
                     item = dict(v)
                     item.setdefault("invariant_id", str(k))
                     raw_items.append(item)
+        elif isinstance(specs_field, dict):
+            for spec_k, spec_v in specs_field.items():
+                if isinstance(spec_v, str) and len(spec_v.strip()) == 64:
+                    raw_items.append(
+                        {
+                            "spec_path": str(spec_k),
+                            "invariant_id": _FILE_SHA256_INVARIANT_ID,
+                            "kind": "safety",
+                            "sha256": spec_v.strip(),
+                            "canonical_text": "__FILE_SHA256__",
+                        }
+                    )
+                elif isinstance(spec_v, dict):
+                    sub_entries = spec_v.get("entries") or spec_v.get("invariants")
+                    if isinstance(sub_entries, list):
+                        for sub in sub_entries:
+                            if isinstance(sub, dict):
+                                item = dict(sub)
+                                item.setdefault("spec_path", str(spec_k))
+                                raw_items.append(item)
+                    elif isinstance(sub_entries, dict):
+                        for sub_k, sub_v in sub_entries.items():
+                            if isinstance(sub_v, dict):
+                                item = dict(sub_v)
+                                item.setdefault("spec_path", str(spec_k))
+                                item.setdefault("invariant_id", str(sub_k))
+                                raw_items.append(item)
+                    elif "sha256" in spec_v:
+                        raw_items.append(
+                            {
+                                "spec_path": str(spec_k),
+                                "invariant_id": str(
+                                    spec_v.get("invariant_id") or _FILE_SHA256_INVARIANT_ID
+                                ),
+                                "kind": str(spec_v.get("kind") or "safety"),
+                                "sha256": str(spec_v.get("sha256") or ""),
+                                "canonical_text": str(
+                                    spec_v.get("canonical_text") or "__FILE_SHA256__"
+                                ),
+                            }
+                        )
         elif "spec_path" in loaded and "invariant_id" in loaded and "sha256" in loaded:
             raw_items = [loaded]
         else:
@@ -916,10 +970,13 @@ def _parse_lock_entries_raw(
                         item.setdefault("invariant_id", str(k))
                     raw_items.append(item)
     else:
-        for line in stripped.splitlines():
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
+        non_comment_lines = [
+            ln.strip()
+            for ln in stripped.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        is_explicit_empty = len(non_comment_lines) == 0
+        for s in non_comment_lines:
             if s.startswith("{"):
                 try:
                     obj = json.loads(s)
@@ -946,6 +1003,13 @@ def _parse_lock_entries_raw(
             updated_at_iso=str(updated_at) if isinstance(updated_at, str) else None,
         )
         lock_map.add_entry(entry)
+
+    if not lock_map and not is_explicit_empty:
+        lock_map.is_corrupt = True
+        lock_map.corrupt_reason = (
+            "Corrupt or unrecognized non-empty '.formal/invariants.lock' schema; "
+            "failing closed instead of disabling invariant protection."
+        )
 
     return lock_map
 
@@ -1122,6 +1186,16 @@ def verify_invariants_lock(
         )
 
     lock_map = cast(_InvariantLockMap, load_invariants_lock(ws_path))
+    if getattr(lock_map, "is_corrupt", False):
+        return ViolationReceipt(
+            rule_id="INV_FORMAL_LOCK_TAMPER",
+            score=1.0,
+            stage="deterministic_2a",
+            remediation=lock_map.corrupt_reason
+            or "Corrupt or unrecognized '.formal/invariants.lock' schema.",
+            bypass_instruction=_BYPASS_INSTRUCTION,
+            violated_path=target_path or LOCK_REL_PATH,
+        )
     if not lock_map:
         return None
 
@@ -1177,6 +1251,31 @@ def verify_invariants_lock(
 
     # 2. If target_path is a locked spec, verify all locked entries for that spec
     if spec_entries:
+        file_entries = [e for e in spec_entries if e.invariant_id == _FILE_SHA256_INVARIANT_ID]
+        formula_entries = [e for e in spec_entries if e.invariant_id != _FILE_SHA256_INVARIANT_ID]
+
+        if file_entries:
+            raw_sha = hashlib.sha256(candidate_text.encode("utf-8")).hexdigest()
+            lf_sha = hashlib.sha256(
+                candidate_text.replace("\r\n", "\n").encode("utf-8")
+            ).hexdigest()
+            for f_entry in file_entries:
+                if f_entry.sha256 not in {raw_sha, lf_sha}:
+                    return ViolationReceipt(
+                        rule_id="INV_FORMAL_LOCK_TAMPER",
+                        score=1.0,
+                        stage="deterministic_2a",
+                        remediation=(
+                            f"Locked spec {violated_path_str!r} file SHA-256 mismatch "
+                            f"(expected {f_entry.sha256[:12]}..., got {raw_sha[:12]}...)."
+                        ),
+                        bypass_instruction=_BYPASS_INSTRUCTION,
+                        violated_path=violated_path_str,
+                    )
+            if not formula_entries:
+                return None
+
+        spec_entries = formula_entries
         if extracted_list:
             is_partial_diff = bool(diff_text and not proposed_text)
             for entry in spec_entries:

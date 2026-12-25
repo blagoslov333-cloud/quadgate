@@ -171,8 +171,11 @@ def _extract_tool_call(
         raw_payload,
         "tool_args",
         "tool_input",
+        "toolArgs",
+        "toolInput",
         "args",
         "arguments",
+        "Arguments",
         "input",
     )
     return tool_name, _coerce_args_dict(raw_args), None

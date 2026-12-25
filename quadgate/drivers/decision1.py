@@ -676,7 +676,11 @@ class Decision1Driver(ClassifierDriver):
         if max_input_tokens < 1:
             raise ValueError(f"max_input_tokens must be >= 1; got {max_input_tokens}.")
         self.endpoint = endpoint
-        self.api_key = api_key if api_key is not None else os.environ.get("DECISION1_API_KEY")
+        self.api_key = (
+            api_key
+            if api_key is not None
+            else (os.environ.get("DECISION1_API_KEY") or os.environ.get("GEMINI_API_KEY"))
+        )
         self.max_heads = max_heads
         self.retry_429_max_wait_s = max(0.0, float(retry_429_max_wait_s))
         self.slot_bands = slot_bands
@@ -709,7 +713,11 @@ class Decision1Driver(ClassifierDriver):
         return self._http.client
 
     def _resolve_api_key(self) -> str:
-        token = self.api_key if self.api_key is not None else os.environ.get("DECISION1_API_KEY")
+        token = (
+            self.api_key
+            if self.api_key is not None
+            else (os.environ.get("DECISION1_API_KEY") or os.environ.get("GEMINI_API_KEY"))
+        )
         return (token or "").strip()
 
     def _is_gemini_decisions_mode(self) -> bool:

@@ -128,7 +128,7 @@ class HybridContextSlicer:
             y_cnt = json.loads(str(r[11])) if r[11] else {}
             y_sites = json.loads(str(r[12])) if r[12] else {}
             results.append(
-                IndexedGist(
+                IndexedGist.model_construct(
                     workspace_hash=str(r[0]),
                     rel_path=str(r[1]),
                     content_hash=str(r[2]),
@@ -155,23 +155,35 @@ class HybridContextSlicer:
         token_budget: int = 2000,
         max_candidates: int = 32,
         now_ns: int | None = None,
+        prefetched_fts: object | None = None,
+        skip_ws_airgap_walk: bool = False,
     ) -> ContextSliceBundle:
         """Pack ranked workspace context candidates into 3 progressive tiers under token budget."""
         t0 = time.perf_counter()
         effective_max = min(max(1, max_candidates), 32)
+        nbr_cap = min(32, effective_max + 4)
 
         # 1. Air-gap evaluation on query
-        cloud_egress_allowed = self.fts_store.check_air_gap(query, workspace_root=workspace_root)
+        cloud_egress_allowed = (
+            self.fts_store.check_air_gap(query, workspace_root=workspace_root)
+            if (workspace_root and not skip_ws_airgap_walk)
+            else True
+        )
         if is_sensitive_content(query, include_tags=True):
             cloud_egress_allowed = False
 
         # 2. Retrieve FTS BM25 candidate seeds
-        fts_res = self.fts_store.search_candidates(query, workspace_hash, limit=effective_max)
-        if not fts_res.cloud_egress_allowed:
+        fts_res = (
+            prefetched_fts
+            if prefetched_fts is not None
+            else self.fts_store.search_candidates(query, workspace_hash, limit=effective_max)
+        )
+        if not fts_res.cloud_egress_allowed:  # type: ignore[attr-defined]
             cloud_egress_allowed = False
 
-        gists_by_path: dict[str, IndexedGist] = {g.rel_path: g for g in fts_res.gists}
-        bm25_scores: dict[str, float] = dict(fts_res.scores)
+        seed_gists: list[IndexedGist] = list(fts_res.gists)[:effective_max]  # type: ignore[attr-defined]
+        gists_by_path: dict[str, IndexedGist] = {g.rel_path: g for g in seed_gists}
+        bm25_scores: dict[str, float] = dict(fts_res.scores)  # type: ignore[attr-defined]
 
         # Fallback to querying top gists if FTS returned fewer than effective_max
         if len(gists_by_path) < effective_max:
@@ -284,7 +296,7 @@ class HybridContextSlicer:
                         if (
                             nbr not in gists_by_path
                             and nbr not in seen_missing
-                            and projected_total < 32
+                            and projected_total < nbr_cap
                         ):
                             seen_missing.add(nbr)
                             missing_nbr_paths.append(nbr)
@@ -316,7 +328,7 @@ class HybridContextSlicer:
                         if (
                             nbr not in gists_by_path
                             and nbr not in seen_missing
-                            and projected_total < 32
+                            and projected_total < nbr_cap
                         ):
                             seen_missing.add(nbr)
                             missing_nbr_paths.append(nbr)
@@ -337,7 +349,7 @@ class HybridContextSlicer:
                 fetched_by_path = {str(r[1]): _row_to_gist(r) for r in nbr_rows}
                 for nbr in missing_nbr_paths:
                     nbr_gist = fetched_by_path.get(nbr)
-                    if nbr_gist is not None and nbr not in gists_by_path and len(gists_by_path) < 32:
+                    if nbr_gist is not None and nbr not in gists_by_path and len(gists_by_path) < nbr_cap:
                         gists_by_path[nbr] = nbr_gist
                         bm25_scores[nbr] = 0.0
 
@@ -441,7 +453,7 @@ class HybridContextSlicer:
         if untrusted_block:
             metadata["untrusted_data_block"] = untrusted_block
 
-        return ContextSliceBundle(
+        return ContextSliceBundle.model_construct(
             workspace_hash=workspace_hash,
             query=query,
             candidate_count=len(items),
@@ -514,7 +526,7 @@ class HybridContextSlicer:
                 if f.trust_tier in (TrustTier.TIER1_VERIFIED, TrustTier.TIER2_INTERNAL)
             ]
 
-            return ContextSliceItem(
+            return ContextSliceItem.model_construct(
                 rel_path=path,
                 tier=SliceTier.FULL,
                 score=round(score, 4),
@@ -523,13 +535,14 @@ class HybridContextSlicer:
                 edge_reasons=edge_reasons[:4],
                 facts=verified_facts,
                 snippet=snippet,
+                token_count=0,
                 is_private_tier1=is_priv,
                 function_hashes=gist.function_hashes,
                 yield_boundary_count=gist.yield_boundary_count,
             )
 
         if tier == SliceTier.COMPACT:
-            return ContextSliceItem(
+            return ContextSliceItem.model_construct(
                 rel_path=path,
                 tier=SliceTier.COMPACT,
                 score=round(score, 4),
@@ -538,11 +551,14 @@ class HybridContextSlicer:
                 edge_reasons=edge_reasons[:4],
                 facts=[],
                 snippet=None,
+                token_count=0,
                 is_private_tier1=is_priv,
+                function_hashes={},
+                yield_boundary_count={},
             )
 
         # Skeleton tier
-        return ContextSliceItem(
+        return ContextSliceItem.model_construct(
             rel_path=path,
             tier=SliceTier.SKELETON,
             score=round(score, 4),
@@ -551,7 +567,10 @@ class HybridContextSlicer:
             edge_reasons=[],
             facts=[],
             snippet=None,
+            token_count=0,
             is_private_tier1=is_priv,
+            function_hashes={},
+            yield_boundary_count={},
         )
 
 

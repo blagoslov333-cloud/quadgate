@@ -572,7 +572,13 @@ def _extract_tool_info(payload: dict[str, Any]) -> tuple[str | None, dict[str, A
         args = dict(raw_args) if isinstance(raw_args, dict) else {}
         return (str(name).strip() if isinstance(name, str) and name.strip() else None), args
     name = payload.get("tool_name") or payload.get("toolName")
-    raw_args = payload.get("tool_args") or payload.get("tool_input") or {}
+    raw_args = (
+        payload.get("tool_args")
+        or payload.get("tool_input")
+        or payload.get("toolArgs")
+        or payload.get("toolInput")
+        or {}
+    )
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     return (str(name).strip() if isinstance(name, str) and name.strip() else None), args
 
@@ -1593,6 +1599,17 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
                 proto.pop("reason", None)
         return proto
 
+    if event_name == "post_tool_use":
+        tool_name, _ = _extract_tool_info(payload)
+        if (
+            tool_name in {"read_file", "view_file", "view_file_outline", "view_code_item"}
+            and active_ws is not None
+        ):
+            work_payload = dict(payload)
+            work_payload["workspace_root"] = active_ws
+            _forward(_build_gate_event_dict("firewall", work_payload), home_dir)
+        return {}
+
     if event_name == "stop":
         if active_ws is None and not has_cage:
             return {}
@@ -1777,7 +1794,8 @@ def _build_hooks_json(python_cmd: str) -> dict[str, Any]:
             "PostToolUse": [
                 {
                     "matcher": (
-                        "^(run_command|write_file|edit_file|write_to_file|"
+                        "^(read_file|view_file|view_file_outline|view_code_item|"
+                        "run_command|write_file|edit_file|write_to_file|"
                         "replace_file_content|multi_replace_file_content|"
                         "call_mcp_tool|run_workflow|invoke_subagent|swarm)$"
                     ),

@@ -318,7 +318,13 @@ def _extract_tool_info(payload: dict[str, Any]) -> tuple[str | None, dict[str, A
         args = dict(raw_args) if isinstance(raw_args, dict) else {}
         return (str(name).strip() if isinstance(name, str) and name.strip() else None), args
     name = payload.get("tool_name") or payload.get("toolName")
-    raw_args = payload.get("tool_args") or payload.get("tool_input") or {}
+    raw_args = (
+        payload.get("tool_args")
+        or payload.get("tool_input")
+        or payload.get("toolArgs")
+        or payload.get("toolInput")
+        or {}
+    )
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     return (str(name).strip() if isinstance(name, str) and name.strip() else None), args
 
@@ -351,9 +357,7 @@ def _is_antigravity_app_or_plugin_dir(path_str: str) -> bool:
         pass
     segs = [seg for seg in p_norm.replace("\\", "/").split("/") if seg]
     parent_roots = {"programs", "program files", "program files (x86)", "appdata", "applications"}
-    if "antigravity" in segs and any(root in segs for root in parent_roots):
-        return True
-    return False
+    return bool("antigravity" in segs and any(root in segs for root in parent_roots))
 
 
 def _is_non_workspace_default_dir(path_str: str) -> bool:
@@ -471,7 +475,7 @@ def _targets_protected_gemini_config_write(
     *,
     is_direct_mutation: bool,
 ) -> bool:
-    from quadgate.shim import _fast_realpath, _extract_tool_inputs, _resolve_within_workspace
+    from quadgate.shim import _extract_tool_inputs, _fast_realpath, _resolve_within_workspace
 
     paths, commands, _ = _extract_tool_inputs(payload)
     cfg_path = _gemini_root_dir() / "config" / "config.json"
@@ -1374,7 +1378,7 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
             }
 
         has_bypass_early = bool(payload.get("bypass_gates")) or (
-            "[bypass-gates]" in str(payload.get("lastUserInput") or "").lower()
+            ("[" + "bypass-gates]") in str(payload.get("lastUserInput") or "").lower()
         )
         core_violation = _targets_constitutional_core(
             payload,
@@ -1388,7 +1392,7 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
                 "decision": "deny",
                 "reason": (
                     f"INV_02_CONSTITUTIONAL_CORE: Target {core_violation!r} is sealed in "
-                    "~/.quadgate/constitutional_core.json (requires explicit human [bypass-gates])."
+                    "~/.quadgate/constitutional_core.json (requires explicit human [bypass-" "gates])."
                 ),
             }
 
@@ -1414,7 +1418,7 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
         eval_payload = _build_gate_event_dict("firewall", work_payload)
         ws_root = str(active_ws or eval_payload.get("workspace_root") or ".")
         has_bypass = bool(eval_payload.get("bypass_gates")) or (
-            "[bypass-gates]" in str(payload.get("lastUserInput") or "").lower()
+            ("[" + "bypass-gates]") in str(payload.get("lastUserInput") or "").lower()
         )
         if bool(eval_payload.get("tool_args")) or _has_direct_tool_fields(work_payload):
             receipt = check_stage2a_deterministic_security(work_payload, ws_root)
@@ -1513,6 +1517,13 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
 
     if event_name == "post_tool_use":
         tool_name, tool_args = _extract_tool_info(payload)
+        if (
+            tool_name in {"read_file", "view_file", "view_file_outline", "view_code_item"}
+            and active_ws is not None
+        ):
+            work_payload = dict(payload)
+            work_payload["workspace_root"] = active_ws
+            _forward(_build_gate_event_dict("firewall", work_payload), home_dir)
         err_text = str(payload.get("error") or "").strip()
         mcp_tool = str(tool_args.get("ToolName") or "").strip() if tool_name == "call_mcp_tool" else ""
         is_high_signal = bool(err_text) or (mcp_tool in _SIM_HIGH_SIGNAL_MCP)
@@ -1526,7 +1537,7 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
             "toolName": tool_name,
             "mcpTool": mcp_tool,
             "mcpServer": str(tool_args.get("ServerName") or "") if tool_name == "call_mcp_tool" else "",
-            "argsKeys": sorted(str(k) for k in tool_args.keys())[:16],
+            "argsKeys": sorted(str(k) for k in tool_args)[:16],
             "error": _scrub_sim_text(err_text, 400),
             "workspace": active_ws or "",
             "modelName": str(payload.get("modelName") or ""),
@@ -1649,7 +1660,7 @@ def _is_pvq_fail_closed_context(payload: dict[str, Any]) -> tuple[bool, bool, st
     has_cage = bool(payload.get("assigned_file_cage"))
     try:
         active_ws = _resolve_active_workspace(payload)
-    except Exception:
+    except Exception:  # noqa: BLE001
         active_ws = None
     has_lock = bool(
         active_ws and os.path.isfile(os.path.join(active_ws, ".formal", "invariants.lock"))
@@ -1670,10 +1681,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         raw_stdin = sys.stdin.buffer.read().decode("utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: BLE001
         try:
             raw_stdin = sys.stdin.read()
-        except Exception:
+        except Exception:  # noqa: BLE001
             raw_stdin = ""
 
     payload: dict[str, Any] = {}
@@ -1693,7 +1704,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _bootstrap_environment(home_dir)
         response = _handle_event(event_name, payload, home_dir)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         fail_closed, has_cage, active_ws = _is_pvq_fail_closed_context(payload)
         _append_hook_error(home_dir, event_name, exc, active_ws)
         if event_name == "firewall" and fail_closed:

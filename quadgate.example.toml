@@ -12,8 +12,8 @@ fallback_driver = "zero_dep"
 max_calibration_ece = 0.05
 
 [classifier.decision1]
-endpoint = "https://api.decision1.ai/v1/score"
-api_key_env = "DECISION1_API_KEY"
+endpoint = "https://generativelanguage.googleapis.com/v1beta/decisions"
+api_key_env = "GEMINI_API_KEY"
 max_heads = 1000
 
 [classifier.jev]

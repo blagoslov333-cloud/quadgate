@@ -294,6 +294,8 @@ class CalibrationEngine:
             )
             if raw_ece <= min(0.04, self.max_allowed_ece):
                 best_t = 1.0
+            elif len(cleaned_labels) < 30:
+                best_t = min(4.0, max(0.35, best_t))
 
         profile = CalibrationProfile(
             driver_id=driver_id,

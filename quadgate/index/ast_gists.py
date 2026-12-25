@@ -63,6 +63,18 @@ _EXCLUDED_DIRS: frozenset[str] = frozenset(
         ".vscode",
         "playwright-report",
         "storybook-static",
+        "AppData",
+        "Application Data",
+        "Local Settings",
+        "Cloud SDK",
+        "google-cloud-sdk",
+        ".gcloud",
+        ".local",
+        ".npm",
+        ".rustup",
+        ".dotnet",
+        "Program Files",
+        "Program Files (x86)",
     }
 )
 
@@ -99,6 +111,8 @@ _PRIVATE_TAGS: tuple[str, ...] = (
     "[private]",
     "[confidential]",
     "[airgap]",
+    "[tier-1]",
+    "[tier1]",
     "[tier1-private]",
 )
 
@@ -2964,10 +2978,27 @@ class AstGistIndexer:
         self.last_changed_gists = changed
         return list(ordered)
 
+    @staticmethod
+    def _is_unsafe_broad_root(ws_real: str) -> bool:
+        norm_ws = os.path.normcase(ws_real).rstrip("\\/")
+        if not norm_ws or os.path.dirname(ws_real) == ws_real:
+            return True
+        try:
+            home_real = os.path.normcase(os.path.realpath(str(Path.home()))).rstrip("\\/")
+            if home_real and norm_ws == home_real:
+                return True
+        except OSError:
+            pass
+        return False
+
     def index_workspace(self, incremental: bool = True) -> list[IndexedGist]:
         """Scan workspace files using mtime + content-hash delta skipping."""
         with self._index_lock:
-            if not self.workspace_root.exists() or self.max_files <= 0:
+            if (
+                not self.workspace_root.exists()
+                or self.max_files <= 0
+                or self._is_unsafe_broad_root(self._workspace_real)
+            ):
                 self.last_removed_paths = sorted(self._gists_by_path.keys())
                 self.last_changed_gists = []
                 self._dir_mtimes.clear()

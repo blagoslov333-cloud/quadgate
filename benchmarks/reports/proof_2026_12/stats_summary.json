@@ -1,0 +1,3915 @@
+{
+  "schema_version": "proof_2026_12_stats_v1",
+  "source_run_end_utc": "2026-12-25T13:11:30.085310+00:00",
+  "bootstrap_iterations": 10000,
+  "preregistered_seed": 20261211,
+  "cryptographic_integrity": {
+    "total_receipt_rows": 316,
+    "verified_receipt_sha256_rows": 316,
+    "sys_prompt_sha256_mismatches": 0,
+    "raw_receipts_file_sha256": "0255a86aff8fdec709ab7e45c7a373ee296caa0f275014a47404871d24eb3a28"
+  },
+  "mode1_same_model_ab": {
+    "gemini-4-carbon": {
+      "counterbalancing": {
+        "AB_pairs": 7,
+        "BA_pairs": 1,
+        "total_pairs": 8
+      },
+      "pooled_all_workloads": {
+        "n_pairs": 8,
+        "quality": {
+          "n_pairs": 8,
+          "both_pass_a": 8,
+          "base_only_pass_b_regressions": 0,
+          "qg_only_pass_c_rescues": 0,
+          "both_fail_d": 0,
+          "baseline_pass_rate": 1.0,
+          "quadgate_pass_rate": 1.0,
+          "delta_pass_rate": 0.0,
+          "delta_pass_pp": 0.0,
+          "newcombe_95ci": [
+            -0.324408,
+            0.324408
+          ],
+          "newcombe_95ci_pp": [
+            -32.441,
+            32.441
+          ],
+          "mcnemar_exact_p": 1.0,
+          "mcnemar_mid_p": 1.0,
+          "statistically_distinguishable_005": false,
+          "baseline_mean_score": 1.0,
+          "quadgate_mean_score": 1.0,
+          "regressions_pass_to_fail": [],
+          "rescues_fail_to_pass": []
+        },
+        "cost_usd": {
+          "baseline": {
+            "n": 8,
+            "p50": 0.015836,
+            "mean": 0.029557,
+            "sd": 0.032828,
+            "p90": 0.066915,
+            "max": 0.086622,
+            "sum": 0.236457
+          },
+          "quadgate": {
+            "n": 8,
+            "p50": 0.022305,
+            "mean": 0.028528,
+            "sd": 0.030889,
+            "p90": 0.067184,
+            "max": 0.087367,
+            "sum": 0.228225
+          },
+          "paired_mean_delta_usd": -0.00102896,
+          "paired_mean_delta_95ci_bca": [
+            -0.0124348,
+            0.01048413
+          ],
+          "paired_relative_change_pct": -3.481,
+          "paired_relative_change_95ci_pct": [
+            -32.1,
+            46.485
+          ],
+          "paired_relative_change_95ci_bca": [
+            -31.653,
+            46.709
+          ],
+          "wilcoxon_two_sided_p": 0.84375,
+          "sign_flip_permutation_p": 0.9791,
+          "costlier_pairs_count": 4,
+          "costlier_pairs_pct": 50.0,
+          "worst_cost_ratio_qg_over_base": 1.494,
+          "worst_cost_delta_usd": 0.028899,
+          "worst_cost_task_id": "LC_STATIC_02"
+        },
+        "latency_ms": {
+          "baseline_wall": {
+            "n": 8,
+            "p50": 18170.0515,
+            "mean": 20569.707625,
+            "sd": 20887.328417,
+            "p90": 40457.4936,
+            "max": 65770.321,
+            "sum": 164557.661
+          },
+          "quadgate_wall": {
+            "n": 8,
+            "p50": 38246.5085,
+            "mean": 47331.713,
+            "sd": 42123.745847,
+            "p90": 89775.6377,
+            "max": 125685.42,
+            "sum": 378653.704
+          },
+          "baseline_llm_only": {
+            "n": 8,
+            "p50": 17776.894,
+            "mean": 20158.30875,
+            "sd": 20423.288184,
+            "p90": 39978.3049,
+            "max": 64309.383,
+            "sum": 161266.47
+          },
+          "quadgate_llm_only": {
+            "n": 8,
+            "p50": 18674.2085,
+            "mean": 31490.591625,
+            "sd": 29502.613854,
+            "p90": 71749.9788,
+            "max": 73074.761,
+            "sum": 251924.733
+          },
+          "quadgate_gate_overhead": {
+            "n": 8,
+            "p50": 263.8805,
+            "mean": 232.046625,
+            "sd": 154.323738,
+            "p90": 379.0709,
+            "max": 495.007,
+            "sum": 1856.373
+          },
+          "p50_speedup_base_over_qg": 0.4751,
+          "p50_speedup_95ci_bca": [
+            0.1,
+            1.7457
+          ],
+          "pairwise_median_speedup_base_over_qg": 0.5775,
+          "pairwise_median_speedup_95ci_bca": [
+            0.1597,
+            0.9307
+          ],
+          "wilcoxon_two_sided_p": 0.078125,
+          "slower_pairs_count": 7,
+          "slower_pairs_pct": 87.5,
+          "worst_slowdown_qg_over_base": 47.188,
+          "worst_slowdown_task_id": "GSM8K_000"
+        },
+        "tokens_and_cache": {
+          "baseline_uncached_in": {
+            "n": 8,
+            "p50": 5258.0,
+            "mean": 10745.75,
+            "sd": 14618.90493,
+            "p90": 29991.9,
+            "max": 40368.0,
+            "sum": 85966.0
+          },
+          "quadgate_uncached_in": {
+            "n": 8,
+            "p50": 7135.0,
+            "mean": 11230.25,
+            "sd": 14557.690189,
+            "p90": 30131.0,
+            "max": 40750.0,
+            "sum": 89842.0
+          },
+          "baseline_cached_in": {
+            "n": 8,
+            "p50": 0.0,
+            "mean": 13144.0,
+            "sd": 24658.405701,
+            "p90": 49610.8,
+            "max": 59989.0,
+            "sum": 105152.0
+          },
+          "quadgate_cached_in": {
+            "n": 8,
+            "p50": 0.0,
+            "mean": 13114.375,
+            "sd": 24619.106703,
+            "p90": 49424.1,
+            "max": 60041.0,
+            "sum": 104915.0
+          },
+          "baseline_total_out": {
+            "n": 8,
+            "p50": 148.5,
+            "mean": 675.125,
+            "sd": 1264.416459,
+            "p90": 1520.3,
+            "max": 3768.0,
+            "sum": 5401.0
+          },
+          "quadgate_total_out": {
+            "n": 8,
+            "p50": 160.0,
+            "mean": 475.625,
+            "sd": 559.421369,
+            "p90": 1141.0,
+            "max": 1610.0,
+            "sum": 3805.0
+          },
+          "baseline_turns": {
+            "n": 8,
+            "p50": 5.0,
+            "mean": 4.125,
+            "sd": 2.799872,
+            "p90": 7.3,
+            "max": 8.0,
+            "sum": 33.0
+          },
+          "quadgate_turns": {
+            "n": 8,
+            "p50": 5.0,
+            "mean": 4.5,
+            "sd": 3.116775,
+            "p90": 8.0,
+            "max": 8.0,
+            "sum": 36.0
+          },
+          "baseline_cache_hit_turns_2_to_n_mean": 0.191565,
+          "quadgate_cache_hit_turns_2_to_n_mean": 0.190934,
+          "quadgate_total_gate4_retries": 0
+        }
+      },
+      "by_workload": {
+        "W1_CODING": {
+          "n_pairs": 3,
+          "quality": {
+            "n_pairs": 3,
+            "both_pass_a": 3,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.561497,
+              0.561497
+            ],
+            "newcombe_95ci_pp": [
+              -56.15,
+              56.15
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 3,
+              "p50": 0.01794,
+              "mean": 0.029099,
+              "sd": 0.023069,
+              "p90": 0.048089,
+              "max": 0.055626,
+              "sum": 0.087298
+            },
+            "quadgate": {
+              "n": 3,
+              "p50": 0.024448,
+              "mean": 0.026022,
+              "sd": 0.006785,
+              "p90": 0.031654,
+              "max": 0.033456,
+              "sum": 0.078066
+            },
+            "paired_mean_delta_usd": -0.00307733,
+            "paired_mean_delta_95ci_bca": [
+              -0.02217,
+              0.006482
+            ],
+            "paired_relative_change_pct": -10.575,
+            "paired_relative_change_95ci_pct": [
+              -39.855,
+              46.825
+            ],
+            "paired_relative_change_95ci_bca": [
+              -39.855,
+              42.657
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "sign_flip_permutation_p": 1.0,
+            "costlier_pairs_count": 2,
+            "costlier_pairs_pct": 66.67,
+            "worst_cost_ratio_qg_over_base": 1.468,
+            "worst_cost_delta_usd": 0.006508,
+            "worst_cost_task_id": "CODING_01"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 3,
+              "p50": 23225.689,
+              "mean": 36260.05,
+              "sd": 25614.510258,
+              "p90": 57261.3946,
+              "max": 65770.321,
+              "sum": 108780.15
+            },
+            "quadgate_wall": {
+              "n": 3,
+              "p50": 72568.508,
+              "mean": 66829.052667,
+              "sd": 11550.582354,
+              "p90": 74022.2864,
+              "max": 74385.731,
+              "sum": 200487.158
+            },
+            "baseline_llm_only": {
+              "n": 3,
+              "p50": 22245.3,
+              "mean": 35208.733667,
+              "sd": 25251.813138,
+              "p90": 55896.5664,
+              "max": 64309.383,
+              "sum": 105626.201
+            },
+            "quadgate_llm_only": {
+              "n": 3,
+              "p50": 71182.215,
+              "mean": 65584.597667,
+              "sd": 11373.782778,
+              "p90": 72696.2518,
+              "max": 73074.761,
+              "sum": 196753.793
+            },
+            "quadgate_gate_overhead": {
+              "n": 3,
+              "p50": 300.07,
+              "mean": 346.793,
+              "sd": 131.24567,
+              "p90": 456.0196,
+              "max": 495.007,
+              "sum": 1040.379
+            },
+            "p50_speedup_base_over_qg": 0.3201,
+            "p50_speedup_95ci_bca": [
+              0.2726,
+              0.8842
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.4339,
+            "pairwise_median_speedup_95ci_bca": [
+              0.2726,
+              0.8842
+            ],
+            "wilcoxon_two_sided_p": 0.25,
+            "slower_pairs_count": 3,
+            "slower_pairs_pct": 100.0,
+            "worst_slowdown_qg_over_base": 3.668,
+            "worst_slowdown_task_id": "CODING_01"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 3,
+              "p50": 6185.0,
+              "mean": 6496.333333,
+              "sd": 2336.608083,
+              "p90": 8415.4,
+              "max": 8973.0,
+              "sum": 19489.0
+            },
+            "quadgate_uncached_in": {
+              "n": 3,
+              "p50": 7524.0,
+              "mean": 7649.333333,
+              "sd": 972.078872,
+              "p90": 8447.2,
+              "max": 8678.0,
+              "sum": 22948.0
+            },
+            "baseline_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 3,
+              "p50": 557.0,
+              "mean": 1610.666667,
+              "sd": 1868.472727,
+              "p90": 3125.8,
+              "max": 3768.0,
+              "sum": 4832.0
+            },
+            "quadgate_total_out": {
+              "n": 3,
+              "p50": 940.0,
+              "mean": 1072.333333,
+              "sd": 485.228125,
+              "p90": 1476.0,
+              "max": 1610.0,
+              "sum": 3217.0
+            },
+            "baseline_turns": {
+              "n": 3,
+              "p50": 7.0,
+              "mean": 6.666667,
+              "sd": 1.527525,
+              "p90": 7.8,
+              "max": 8.0,
+              "sum": 20.0
+            },
+            "quadgate_turns": {
+              "n": 3,
+              "p50": 8.0,
+              "mean": 7.666667,
+              "sd": 0.57735,
+              "p90": 8.0,
+              "max": 8.0,
+              "sum": 23.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W2_KNOWLEDGE_QA": {
+          "n_pairs": 3,
+          "quality": {
+            "n_pairs": 3,
+            "both_pass_a": 3,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.561497,
+              0.561497
+            ],
+            "newcombe_95ci_pp": [
+              -56.15,
+              56.15
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 3,
+              "p50": 0.001196,
+              "mean": 0.001356,
+              "sd": 0.000563,
+              "p90": 0.001825,
+              "max": 0.001982,
+              "sum": 0.004068
+            },
+            "quadgate": {
+              "n": 3,
+              "p50": 0.001186,
+              "mean": 0.001419,
+              "sd": 0.000706,
+              "p90": 0.002007,
+              "max": 0.002212,
+              "sum": 0.004258
+            },
+            "paired_mean_delta_usd": 6.333e-05,
+            "paired_mean_delta_95ci_bca": [
+              -3e-05,
+              0.00015
+            ],
+            "paired_relative_change_pct": 4.671,
+            "paired_relative_change_95ci_pct": [
+              -3.371,
+              11.604
+            ],
+            "paired_relative_change_95ci_bca": [
+              -3.371,
+              8.859
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "sign_flip_permutation_p": 1.0,
+            "costlier_pairs_count": 1,
+            "costlier_pairs_pct": 33.33,
+            "worst_cost_ratio_qg_over_base": 1.116,
+            "worst_cost_delta_usd": 0.00023,
+            "worst_cost_task_id": "GSM8K_002"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 3,
+              "p50": 3122.641,
+              "mean": 3204.136333,
+              "sd": 585.641257,
+              "p90": 3685.5338,
+              "max": 3826.257,
+              "sum": 9612.409
+            },
+            "quadgate_wall": {
+              "n": 3,
+              "p50": 10472.186,
+              "mean": 46691.144,
+              "sd": 68489.548069,
+              "p90": 102642.7732,
+              "max": 125685.42,
+              "sum": 140073.432
+            },
+            "baseline_llm_only": {
+              "n": 3,
+              "p50": 3120.853,
+              "mean": 3202.433,
+              "sd": 585.42972,
+              "p90": 3683.6698,
+              "max": 3824.374,
+              "sum": 9607.299
+            },
+            "quadgate_llm_only": {
+              "n": 3,
+              "p50": 3835.651,
+              "mean": 5940.841,
+              "sd": 3860.230372,
+              "p90": 9083.9382,
+              "max": 10396.01,
+              "sum": 17822.523
+            },
+            "quadgate_gate_overhead": {
+              "n": 3,
+              "p50": 67.495,
+              "mean": 68.050333,
+              "sd": 5.447272,
+              "p90": 72.5022,
+              "max": 73.754,
+              "sum": 204.151
+            },
+            "p50_speedup_base_over_qg": 0.2982,
+            "p50_speedup_95ci_bca": [
+              0.0212,
+              0.2982
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.2982,
+            "pairwise_median_speedup_95ci_bca": [
+              0.0212,
+              0.9771
+            ],
+            "wilcoxon_two_sided_p": 0.25,
+            "slower_pairs_count": 3,
+            "slower_pairs_pct": 100.0,
+            "worst_slowdown_qg_over_base": 47.188,
+            "worst_slowdown_task_id": "GSM8K_000"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 3,
+              "p50": 196.0,
+              "mean": 188.0,
+              "sd": 20.223748,
+              "p90": 201.6,
+              "max": 203.0,
+              "sum": 564.0
+            },
+            "quadgate_uncached_in": {
+              "n": 3,
+              "p50": 196.0,
+              "mean": 188.0,
+              "sd": 20.223748,
+              "p90": 201.6,
+              "max": 203.0,
+              "sum": 564.0
+            },
+            "baseline_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 3,
+              "p50": 79.0,
+              "mean": 98.0,
+              "sd": 54.064776,
+              "p90": 143.0,
+              "max": 159.0,
+              "sum": 294.0
+            },
+            "quadgate_total_out": {
+              "n": 3,
+              "p50": 78.0,
+              "mean": 104.333333,
+              "sd": 68.412962,
+              "p90": 161.2,
+              "max": 182.0,
+              "sum": 313.0
+            },
+            "baseline_turns": {
+              "n": 3,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 3.0
+            },
+            "quadgate_turns": {
+              "n": 3,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 3.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W3_LONG_CONTEXT": {
+          "n_pairs": 2,
+          "quality": {
+            "n_pairs": 2,
+            "both_pass_a": 2,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.65762,
+              0.65762
+            ],
+            "newcombe_95ci_pp": [
+              -65.762,
+              65.762
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 2,
+              "p50": 0.072546,
+              "mean": 0.072546,
+              "sd": 0.019907,
+              "p90": 0.083807,
+              "max": 0.086622,
+              "sum": 0.145091
+            },
+            "quadgate": {
+              "n": 2,
+              "p50": 0.072951,
+              "mean": 0.072951,
+              "sd": 0.020388,
+              "p90": 0.084484,
+              "max": 0.087367,
+              "sum": 0.145901
+            },
+            "paired_mean_delta_usd": 0.00040515,
+            "paired_mean_delta_95ci_bca": [
+              -0.0280882,
+              0.00040515
+            ],
+            "paired_relative_change_pct": 0.558,
+            "paired_relative_change_95ci_pct": [
+              -32.426,
+              49.425
+            ],
+            "paired_relative_change_95ci_bca": [
+              -32.426,
+              0.558
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "sign_flip_permutation_p": 1.0,
+            "costlier_pairs_count": 1,
+            "costlier_pairs_pct": 50.0,
+            "worst_cost_ratio_qg_over_base": 1.494,
+            "worst_cost_delta_usd": 0.028899,
+            "worst_cost_task_id": "LC_STATIC_02"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 2,
+              "p50": 23082.551,
+              "mean": 23082.551,
+              "sd": 9229.989266,
+              "p90": 28303.8214,
+              "max": 29609.139,
+              "sum": 46165.102
+            },
+            "quadgate_wall": {
+              "n": 2,
+              "p50": 19046.557,
+              "mean": 19046.557,
+              "sd": 5534.582759,
+              "p90": 22177.3898,
+              "max": 22960.098,
+              "sum": 38093.114
+            },
+            "baseline_llm_only": {
+              "n": 2,
+              "p50": 23016.485,
+              "mean": 23016.485,
+              "sd": 9240.775472,
+              "p90": 28243.857,
+              "max": 29550.7,
+              "sum": 46032.97
+            },
+            "quadgate_llm_only": {
+              "n": 2,
+              "p50": 18674.2085,
+              "mean": 18674.2085,
+              "sd": 5496.232823,
+              "p90": 21783.3473,
+              "max": 22560.632,
+              "sum": 37348.417
+            },
+            "quadgate_gate_overhead": {
+              "n": 2,
+              "p50": 305.9215,
+              "mean": 305.9215,
+              "sd": 33.180986,
+              "p90": 324.6915,
+              "max": 329.384,
+              "sum": 611.843
+            },
+            "p50_speedup_base_over_qg": 1.2119,
+            "p50_speedup_95ci_bca": [
+              0.7211,
+              1.2119
+            ],
+            "pairwise_median_speedup_base_over_qg": 1.3388,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7211,
+              1.3388
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "slower_pairs_count": 1,
+            "slower_pairs_pct": 50.0,
+            "worst_slowdown_qg_over_base": 1.387,
+            "worst_slowdown_task_id": "LC_STATIC_01"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 2,
+              "p50": 32956.5,
+              "mean": 32956.5,
+              "sd": 10481.443818,
+              "p90": 38885.7,
+              "max": 40368.0,
+              "sum": 65913.0
+            },
+            "quadgate_uncached_in": {
+              "n": 2,
+              "p50": 33165.0,
+              "mean": 33165.0,
+              "sd": 10726.809871,
+              "p90": 39233.0,
+              "max": 40750.0,
+              "sum": 66330.0
+            },
+            "baseline_cached_in": {
+              "n": 2,
+              "p50": 52576.0,
+              "mean": 52576.0,
+              "sd": 10483.565138,
+              "p90": 58506.4,
+              "max": 59989.0,
+              "sum": 105152.0
+            },
+            "quadgate_cached_in": {
+              "n": 2,
+              "p50": 52457.5,
+              "mean": 52457.5,
+              "sd": 10724.68855,
+              "p90": 58524.3,
+              "max": 60041.0,
+              "sum": 104915.0
+            },
+            "baseline_total_out": {
+              "n": 2,
+              "p50": 137.5,
+              "mean": 137.5,
+              "sd": 0.707107,
+              "p90": 137.9,
+              "max": 138.0,
+              "sum": 275.0
+            },
+            "quadgate_total_out": {
+              "n": 2,
+              "p50": 137.5,
+              "mean": 137.5,
+              "sd": 0.707107,
+              "p90": 137.9,
+              "max": 138.0,
+              "sum": 275.0
+            },
+            "baseline_turns": {
+              "n": 2,
+              "p50": 5.0,
+              "mean": 5.0,
+              "sd": 0.0,
+              "p90": 5.0,
+              "max": 5.0,
+              "sum": 10.0
+            },
+            "quadgate_turns": {
+              "n": 2,
+              "p50": 5.0,
+              "mean": 5.0,
+              "sd": 0.0,
+              "p90": 5.0,
+              "max": 5.0,
+              "sum": 10.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.766261,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.763737,
+            "quadgate_total_gate4_retries": 0
+          }
+        }
+      },
+      "by_stratum": {
+        "W1a_multi_turn_repo": {
+          "n_pairs": 3,
+          "quality": {
+            "n_pairs": 3,
+            "both_pass_a": 3,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.561497,
+              0.561497
+            ],
+            "newcombe_95ci_pp": [
+              -56.15,
+              56.15
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 3,
+              "p50": 0.01794,
+              "mean": 0.029099,
+              "sd": 0.023069,
+              "p90": 0.048089,
+              "max": 0.055626,
+              "sum": 0.087298
+            },
+            "quadgate": {
+              "n": 3,
+              "p50": 0.024448,
+              "mean": 0.026022,
+              "sd": 0.006785,
+              "p90": 0.031654,
+              "max": 0.033456,
+              "sum": 0.078066
+            },
+            "paired_mean_delta_usd": -0.00307733,
+            "paired_mean_delta_95ci_bca": [
+              -0.02217,
+              0.006482
+            ],
+            "paired_relative_change_pct": -10.575,
+            "paired_relative_change_95ci_pct": [
+              -39.855,
+              46.825
+            ],
+            "paired_relative_change_95ci_bca": [
+              -39.855,
+              42.657
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "sign_flip_permutation_p": 1.0,
+            "costlier_pairs_count": 2,
+            "costlier_pairs_pct": 66.67,
+            "worst_cost_ratio_qg_over_base": 1.468,
+            "worst_cost_delta_usd": 0.006508,
+            "worst_cost_task_id": "CODING_01"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 3,
+              "p50": 23225.689,
+              "mean": 36260.05,
+              "sd": 25614.510258,
+              "p90": 57261.3946,
+              "max": 65770.321,
+              "sum": 108780.15
+            },
+            "quadgate_wall": {
+              "n": 3,
+              "p50": 72568.508,
+              "mean": 66829.052667,
+              "sd": 11550.582354,
+              "p90": 74022.2864,
+              "max": 74385.731,
+              "sum": 200487.158
+            },
+            "baseline_llm_only": {
+              "n": 3,
+              "p50": 22245.3,
+              "mean": 35208.733667,
+              "sd": 25251.813138,
+              "p90": 55896.5664,
+              "max": 64309.383,
+              "sum": 105626.201
+            },
+            "quadgate_llm_only": {
+              "n": 3,
+              "p50": 71182.215,
+              "mean": 65584.597667,
+              "sd": 11373.782778,
+              "p90": 72696.2518,
+              "max": 73074.761,
+              "sum": 196753.793
+            },
+            "quadgate_gate_overhead": {
+              "n": 3,
+              "p50": 300.07,
+              "mean": 346.793,
+              "sd": 131.24567,
+              "p90": 456.0196,
+              "max": 495.007,
+              "sum": 1040.379
+            },
+            "p50_speedup_base_over_qg": 0.3201,
+            "p50_speedup_95ci_bca": [
+              0.2726,
+              0.8842
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.4339,
+            "pairwise_median_speedup_95ci_bca": [
+              0.2726,
+              0.8842
+            ],
+            "wilcoxon_two_sided_p": 0.25,
+            "slower_pairs_count": 3,
+            "slower_pairs_pct": 100.0,
+            "worst_slowdown_qg_over_base": 3.668,
+            "worst_slowdown_task_id": "CODING_01"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 3,
+              "p50": 6185.0,
+              "mean": 6496.333333,
+              "sd": 2336.608083,
+              "p90": 8415.4,
+              "max": 8973.0,
+              "sum": 19489.0
+            },
+            "quadgate_uncached_in": {
+              "n": 3,
+              "p50": 7524.0,
+              "mean": 7649.333333,
+              "sd": 972.078872,
+              "p90": 8447.2,
+              "max": 8678.0,
+              "sum": 22948.0
+            },
+            "baseline_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 3,
+              "p50": 557.0,
+              "mean": 1610.666667,
+              "sd": 1868.472727,
+              "p90": 3125.8,
+              "max": 3768.0,
+              "sum": 4832.0
+            },
+            "quadgate_total_out": {
+              "n": 3,
+              "p50": 940.0,
+              "mean": 1072.333333,
+              "sd": 485.228125,
+              "p90": 1476.0,
+              "max": 1610.0,
+              "sum": 3217.0
+            },
+            "baseline_turns": {
+              "n": 3,
+              "p50": 7.0,
+              "mean": 6.666667,
+              "sd": 1.527525,
+              "p90": 7.8,
+              "max": 8.0,
+              "sum": 20.0
+            },
+            "quadgate_turns": {
+              "n": 3,
+              "p50": 8.0,
+              "mean": 7.666667,
+              "sd": 0.57735,
+              "p90": 8.0,
+              "max": 8.0,
+              "sum": 23.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W2a_gsm8k_math": {
+          "n_pairs": 3,
+          "quality": {
+            "n_pairs": 3,
+            "both_pass_a": 3,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.561497,
+              0.561497
+            ],
+            "newcombe_95ci_pp": [
+              -56.15,
+              56.15
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 3,
+              "p50": 0.001196,
+              "mean": 0.001356,
+              "sd": 0.000563,
+              "p90": 0.001825,
+              "max": 0.001982,
+              "sum": 0.004068
+            },
+            "quadgate": {
+              "n": 3,
+              "p50": 0.001186,
+              "mean": 0.001419,
+              "sd": 0.000706,
+              "p90": 0.002007,
+              "max": 0.002212,
+              "sum": 0.004258
+            },
+            "paired_mean_delta_usd": 6.333e-05,
+            "paired_mean_delta_95ci_bca": [
+              -3e-05,
+              0.00015
+            ],
+            "paired_relative_change_pct": 4.671,
+            "paired_relative_change_95ci_pct": [
+              -3.371,
+              11.604
+            ],
+            "paired_relative_change_95ci_bca": [
+              -3.371,
+              8.859
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "sign_flip_permutation_p": 1.0,
+            "costlier_pairs_count": 1,
+            "costlier_pairs_pct": 33.33,
+            "worst_cost_ratio_qg_over_base": 1.116,
+            "worst_cost_delta_usd": 0.00023,
+            "worst_cost_task_id": "GSM8K_002"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 3,
+              "p50": 3122.641,
+              "mean": 3204.136333,
+              "sd": 585.641257,
+              "p90": 3685.5338,
+              "max": 3826.257,
+              "sum": 9612.409
+            },
+            "quadgate_wall": {
+              "n": 3,
+              "p50": 10472.186,
+              "mean": 46691.144,
+              "sd": 68489.548069,
+              "p90": 102642.7732,
+              "max": 125685.42,
+              "sum": 140073.432
+            },
+            "baseline_llm_only": {
+              "n": 3,
+              "p50": 3120.853,
+              "mean": 3202.433,
+              "sd": 585.42972,
+              "p90": 3683.6698,
+              "max": 3824.374,
+              "sum": 9607.299
+            },
+            "quadgate_llm_only": {
+              "n": 3,
+              "p50": 3835.651,
+              "mean": 5940.841,
+              "sd": 3860.230372,
+              "p90": 9083.9382,
+              "max": 10396.01,
+              "sum": 17822.523
+            },
+            "quadgate_gate_overhead": {
+              "n": 3,
+              "p50": 67.495,
+              "mean": 68.050333,
+              "sd": 5.447272,
+              "p90": 72.5022,
+              "max": 73.754,
+              "sum": 204.151
+            },
+            "p50_speedup_base_over_qg": 0.2982,
+            "p50_speedup_95ci_bca": [
+              0.0212,
+              0.2982
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.2982,
+            "pairwise_median_speedup_95ci_bca": [
+              0.0212,
+              0.9771
+            ],
+            "wilcoxon_two_sided_p": 0.25,
+            "slower_pairs_count": 3,
+            "slower_pairs_pct": 100.0,
+            "worst_slowdown_qg_over_base": 47.188,
+            "worst_slowdown_task_id": "GSM8K_000"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 3,
+              "p50": 196.0,
+              "mean": 188.0,
+              "sd": 20.223748,
+              "p90": 201.6,
+              "max": 203.0,
+              "sum": 564.0
+            },
+            "quadgate_uncached_in": {
+              "n": 3,
+              "p50": 196.0,
+              "mean": 188.0,
+              "sd": 20.223748,
+              "p90": 201.6,
+              "max": 203.0,
+              "sum": 564.0
+            },
+            "baseline_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 3,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 3,
+              "p50": 79.0,
+              "mean": 98.0,
+              "sd": 54.064776,
+              "p90": 143.0,
+              "max": 159.0,
+              "sum": 294.0
+            },
+            "quadgate_total_out": {
+              "n": 3,
+              "p50": 78.0,
+              "mean": 104.333333,
+              "sd": 68.412962,
+              "p90": 161.2,
+              "max": 182.0,
+              "sum": 313.0
+            },
+            "baseline_turns": {
+              "n": 3,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 3.0
+            },
+            "quadgate_turns": {
+              "n": 3,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 3.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W3a_static_5turn_kv": {
+          "n_pairs": 2,
+          "quality": {
+            "n_pairs": 2,
+            "both_pass_a": 2,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.65762,
+              0.65762
+            ],
+            "newcombe_95ci_pp": [
+              -65.762,
+              65.762
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 2,
+              "p50": 0.072546,
+              "mean": 0.072546,
+              "sd": 0.019907,
+              "p90": 0.083807,
+              "max": 0.086622,
+              "sum": 0.145091
+            },
+            "quadgate": {
+              "n": 2,
+              "p50": 0.072951,
+              "mean": 0.072951,
+              "sd": 0.020388,
+              "p90": 0.084484,
+              "max": 0.087367,
+              "sum": 0.145901
+            },
+            "paired_mean_delta_usd": 0.00040515,
+            "paired_mean_delta_95ci_bca": [
+              -0.0280882,
+              0.00040515
+            ],
+            "paired_relative_change_pct": 0.558,
+            "paired_relative_change_95ci_pct": [
+              -32.426,
+              49.425
+            ],
+            "paired_relative_change_95ci_bca": [
+              -32.426,
+              0.558
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "sign_flip_permutation_p": 1.0,
+            "costlier_pairs_count": 1,
+            "costlier_pairs_pct": 50.0,
+            "worst_cost_ratio_qg_over_base": 1.494,
+            "worst_cost_delta_usd": 0.028899,
+            "worst_cost_task_id": "LC_STATIC_02"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 2,
+              "p50": 23082.551,
+              "mean": 23082.551,
+              "sd": 9229.989266,
+              "p90": 28303.8214,
+              "max": 29609.139,
+              "sum": 46165.102
+            },
+            "quadgate_wall": {
+              "n": 2,
+              "p50": 19046.557,
+              "mean": 19046.557,
+              "sd": 5534.582759,
+              "p90": 22177.3898,
+              "max": 22960.098,
+              "sum": 38093.114
+            },
+            "baseline_llm_only": {
+              "n": 2,
+              "p50": 23016.485,
+              "mean": 23016.485,
+              "sd": 9240.775472,
+              "p90": 28243.857,
+              "max": 29550.7,
+              "sum": 46032.97
+            },
+            "quadgate_llm_only": {
+              "n": 2,
+              "p50": 18674.2085,
+              "mean": 18674.2085,
+              "sd": 5496.232823,
+              "p90": 21783.3473,
+              "max": 22560.632,
+              "sum": 37348.417
+            },
+            "quadgate_gate_overhead": {
+              "n": 2,
+              "p50": 305.9215,
+              "mean": 305.9215,
+              "sd": 33.180986,
+              "p90": 324.6915,
+              "max": 329.384,
+              "sum": 611.843
+            },
+            "p50_speedup_base_over_qg": 1.2119,
+            "p50_speedup_95ci_bca": [
+              0.7211,
+              1.2119
+            ],
+            "pairwise_median_speedup_base_over_qg": 1.3388,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7211,
+              1.3388
+            ],
+            "wilcoxon_two_sided_p": 1.0,
+            "slower_pairs_count": 1,
+            "slower_pairs_pct": 50.0,
+            "worst_slowdown_qg_over_base": 1.387,
+            "worst_slowdown_task_id": "LC_STATIC_01"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 2,
+              "p50": 32956.5,
+              "mean": 32956.5,
+              "sd": 10481.443818,
+              "p90": 38885.7,
+              "max": 40368.0,
+              "sum": 65913.0
+            },
+            "quadgate_uncached_in": {
+              "n": 2,
+              "p50": 33165.0,
+              "mean": 33165.0,
+              "sd": 10726.809871,
+              "p90": 39233.0,
+              "max": 40750.0,
+              "sum": 66330.0
+            },
+            "baseline_cached_in": {
+              "n": 2,
+              "p50": 52576.0,
+              "mean": 52576.0,
+              "sd": 10483.565138,
+              "p90": 58506.4,
+              "max": 59989.0,
+              "sum": 105152.0
+            },
+            "quadgate_cached_in": {
+              "n": 2,
+              "p50": 52457.5,
+              "mean": 52457.5,
+              "sd": 10724.68855,
+              "p90": 58524.3,
+              "max": 60041.0,
+              "sum": 104915.0
+            },
+            "baseline_total_out": {
+              "n": 2,
+              "p50": 137.5,
+              "mean": 137.5,
+              "sd": 0.707107,
+              "p90": 137.9,
+              "max": 138.0,
+              "sum": 275.0
+            },
+            "quadgate_total_out": {
+              "n": 2,
+              "p50": 137.5,
+              "mean": 137.5,
+              "sd": 0.707107,
+              "p90": 137.9,
+              "max": 138.0,
+              "sum": 275.0
+            },
+            "baseline_turns": {
+              "n": 2,
+              "p50": 5.0,
+              "mean": 5.0,
+              "sd": 0.0,
+              "p90": 5.0,
+              "max": 5.0,
+              "sum": 10.0
+            },
+            "quadgate_turns": {
+              "n": 2,
+              "p50": 5.0,
+              "mean": 5.0,
+              "sd": 0.0,
+              "p90": 5.0,
+              "max": 5.0,
+              "sum": 10.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.766261,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.763737,
+            "quadgate_total_gate4_retries": 0
+          }
+        }
+      }
+    },
+    "gemini-4-hydrogen": {
+      "counterbalancing": {
+        "AB_pairs": 53,
+        "BA_pairs": 52,
+        "total_pairs": 105
+      },
+      "pooled_all_workloads": {
+        "n_pairs": 105,
+        "quality": {
+          "n_pairs": 105,
+          "both_pass_a": 86,
+          "base_only_pass_b_regressions": 0,
+          "qg_only_pass_c_rescues": 3,
+          "both_fail_d": 16,
+          "baseline_pass_rate": 0.819048,
+          "quadgate_pass_rate": 0.847619,
+          "delta_pass_rate": 0.028571,
+          "delta_pass_pp": 2.857,
+          "newcombe_95ci": [
+            -0.012484,
+            0.073844
+          ],
+          "newcombe_95ci_pp": [
+            -1.248,
+            7.384
+          ],
+          "mcnemar_exact_p": 0.25,
+          "mcnemar_mid_p": 0.125,
+          "statistically_distinguishable_005": false,
+          "baseline_mean_score": 0.819,
+          "quadgate_mean_score": 0.8476,
+          "regressions_pass_to_fail": [],
+          "rescues_fail_to_pass": [
+            "BigCodeBench/8",
+            "CODING_13",
+            "KNOWLEDGE_12"
+          ]
+        },
+        "cost_usd": {
+          "baseline": {
+            "n": 105,
+            "p50": 0.008574,
+            "mean": 0.028926,
+            "sd": 0.035169,
+            "p90": 0.083398,
+            "max": 0.134187,
+            "sum": 3.037252
+          },
+          "quadgate": {
+            "n": 105,
+            "p50": 0.008955,
+            "mean": 0.027606,
+            "sd": 0.033289,
+            "p90": 0.079204,
+            "max": 0.133687,
+            "sum": 2.898606
+          },
+          "paired_mean_delta_usd": -0.00132044,
+          "paired_mean_delta_95ci_bca": [
+            -0.00405175,
+            0.00094791
+          ],
+          "paired_relative_change_pct": -4.565,
+          "paired_relative_change_95ci_pct": [
+            -12.306,
+            3.781
+          ],
+          "paired_relative_change_95ci_bca": [
+            -12.416,
+            3.64
+          ],
+          "wilcoxon_two_sided_p": 0.64527,
+          "sign_flip_permutation_p": 0.2955,
+          "costlier_pairs_count": 49,
+          "costlier_pairs_pct": 46.67,
+          "worst_cost_ratio_qg_over_base": 1.884,
+          "worst_cost_delta_usd": 0.05451,
+          "worst_cost_task_id": "KNOWLEDGE_06"
+        },
+        "latency_ms": {
+          "baseline_wall": {
+            "n": 105,
+            "p50": 6009.361,
+            "mean": 13369.448619,
+            "sd": 14863.023515,
+            "p90": 39953.0526,
+            "max": 56643.565,
+            "sum": 1403792.105
+          },
+          "quadgate_wall": {
+            "n": 105,
+            "p50": 8462.394,
+            "mean": 13753.366029,
+            "sd": 14651.595,
+            "p90": 36620.0412,
+            "max": 73690.371,
+            "sum": 1444103.433
+          },
+          "baseline_llm_only": {
+            "n": 105,
+            "p50": 4728.365,
+            "mean": 11565.9638,
+            "sd": 12551.362286,
+            "p90": 34969.2866,
+            "max": 49661.479,
+            "sum": 1214426.199
+          },
+          "quadgate_llm_only": {
+            "n": 105,
+            "p50": 5597.189,
+            "mean": 11158.925429,
+            "sd": 12213.165796,
+            "p90": 28111.96,
+            "max": 67928.19,
+            "sum": 1171687.17
+          },
+          "quadgate_gate_overhead": {
+            "n": 105,
+            "p50": 461.803,
+            "mean": 845.591105,
+            "sd": 955.395816,
+            "p90": 1831.672,
+            "max": 6005.613,
+            "sum": 88787.066
+          },
+          "p50_speedup_base_over_qg": 0.7101,
+          "p50_speedup_95ci_bca": [
+            0.4786,
+            0.9559
+          ],
+          "pairwise_median_speedup_base_over_qg": 0.8857,
+          "pairwise_median_speedup_95ci_bca": [
+            0.8022,
+            0.9485
+          ],
+          "wilcoxon_two_sided_p": 0.020121,
+          "slower_pairs_count": 71,
+          "slower_pairs_pct": 67.62,
+          "worst_slowdown_qg_over_base": 2.815,
+          "worst_slowdown_task_id": "LC_STATIC_15"
+        },
+        "tokens_and_cache": {
+          "baseline_uncached_in": {
+            "n": 105,
+            "p50": 483.0,
+            "mean": 15208.257143,
+            "sd": 21641.084799,
+            "p90": 47183.2,
+            "max": 82374.0,
+            "sum": 1596867.0
+          },
+          "quadgate_uncached_in": {
+            "n": 105,
+            "p50": 559.0,
+            "mean": 14139.695238,
+            "sd": 20491.439911,
+            "p90": 45926.8,
+            "max": 80823.0,
+            "sum": 1484668.0
+          },
+          "baseline_cached_in": {
+            "n": 105,
+            "p50": 0.0,
+            "mean": 23175.780952,
+            "sd": 34373.658001,
+            "p90": 76761.4,
+            "max": 118361.0,
+            "sum": 2433457.0
+          },
+          "quadgate_cached_in": {
+            "n": 105,
+            "p50": 0.0,
+            "mean": 21383.038095,
+            "sd": 31555.171233,
+            "p90": 61619.0,
+            "max": 123309.0,
+            "sum": 2245219.0
+          },
+          "baseline_total_out": {
+            "n": 105,
+            "p50": 532.0,
+            "mean": 583.419048,
+            "sd": 306.680107,
+            "p90": 1025.4,
+            "max": 1456.0,
+            "sum": 61259.0
+          },
+          "quadgate_total_out": {
+            "n": 105,
+            "p50": 566.0,
+            "mean": 639.0,
+            "sd": 389.003535,
+            "p90": 1155.0,
+            "max": 2144.0,
+            "sum": 67095.0
+          },
+          "baseline_turns": {
+            "n": 105,
+            "p50": 1.0,
+            "mean": 3.257143,
+            "sd": 2.534487,
+            "p90": 7.0,
+            "max": 8.0,
+            "sum": 342.0
+          },
+          "quadgate_turns": {
+            "n": 105,
+            "p50": 1.0,
+            "mean": 3.12381,
+            "sd": 2.392678,
+            "p90": 5.6,
+            "max": 8.0,
+            "sum": 328.0
+          },
+          "baseline_cache_hit_turns_2_to_n_mean": 0.270258,
+          "quadgate_cache_hit_turns_2_to_n_mean": 0.271878,
+          "quadgate_total_gate4_retries": 2
+        }
+      },
+      "by_workload": {
+        "W1_CODING": {
+          "n_pairs": 35,
+          "quality": {
+            "n_pairs": 35,
+            "both_pass_a": 25,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 2,
+            "both_fail_d": 8,
+            "baseline_pass_rate": 0.714286,
+            "quadgate_pass_rate": 0.771429,
+            "delta_pass_rate": 0.057143,
+            "delta_pass_pp": 5.714,
+            "newcombe_95ci": [
+              -0.042996,
+              0.161432
+            ],
+            "newcombe_95ci_pp": [
+              -4.3,
+              16.143
+            ],
+            "mcnemar_exact_p": 0.5,
+            "mcnemar_mid_p": 0.25,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 0.7143,
+            "quadgate_mean_score": 0.7714,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": [
+              "BigCodeBench/8",
+              "CODING_13"
+            ]
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 35,
+              "p50": 0.004962,
+              "mean": 0.010132,
+              "sd": 0.008753,
+              "p90": 0.021539,
+              "max": 0.027211,
+              "sum": 0.354637
+            },
+            "quadgate": {
+              "n": 35,
+              "p50": 0.00552,
+              "mean": 0.009867,
+              "sd": 0.008417,
+              "p90": 0.022191,
+              "max": 0.030412,
+              "sum": 0.34533
+            },
+            "paired_mean_delta_usd": -0.00026593,
+            "paired_mean_delta_95ci_bca": [
+              -0.00156951,
+              0.00105569
+            ],
+            "paired_relative_change_pct": -2.625,
+            "paired_relative_change_95ci_pct": [
+              -14.315,
+              11.409
+            ],
+            "paired_relative_change_95ci_bca": [
+              -14.199,
+              11.71
+            ],
+            "wilcoxon_two_sided_p": 0.824997,
+            "sign_flip_permutation_p": 0.7093,
+            "costlier_pairs_count": 16,
+            "costlier_pairs_pct": 45.71,
+            "worst_cost_ratio_qg_over_base": 1.712,
+            "worst_cost_delta_usd": 0.012649,
+            "worst_cost_task_id": "CODING_09"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 35,
+              "p50": 6009.361,
+              "mean": 20065.003914,
+              "sd": 20904.235709,
+              "p90": 51872.2714,
+              "max": 56643.565,
+              "sum": 702275.137
+            },
+            "quadgate_wall": {
+              "n": 35,
+              "p50": 8558.074,
+              "mean": 19661.692,
+              "sd": 20221.820241,
+              "p90": 49902.9476,
+              "max": 73690.371,
+              "sum": 688159.22
+            },
+            "baseline_llm_only": {
+              "n": 35,
+              "p50": 3226.627,
+              "mean": 16275.742943,
+              "sd": 17900.386968,
+              "p90": 41797.1746,
+              "max": 49661.479,
+              "sum": 569651.003
+            },
+            "quadgate_llm_only": {
+              "n": 35,
+              "p50": 3509.21,
+              "mean": 14818.882914,
+              "sd": 17257.295271,
+              "p90": 38774.4924,
+              "max": 67928.19,
+              "sum": 518660.902
+            },
+            "quadgate_gate_overhead": {
+              "n": 35,
+              "p50": 960.214,
+              "mean": 1216.299314,
+              "sd": 920.812029,
+              "p90": 2504.5892,
+              "max": 3682.361,
+              "sum": 42570.476
+            },
+            "p50_speedup_base_over_qg": 0.7022,
+            "p50_speedup_95ci_bca": [
+              0.3708,
+              1.0663
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.8234,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7305,
+              0.9264
+            ],
+            "wilcoxon_two_sided_p": 0.594503,
+            "slower_pairs_count": 24,
+            "slower_pairs_pct": 68.57,
+            "worst_slowdown_qg_over_base": 2.697,
+            "worst_slowdown_task_id": "HumanEval/6"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 35,
+              "p50": 272.0,
+              "mean": 3928.142857,
+              "sd": 4750.989056,
+              "p90": 10843.8,
+              "max": 11087.0,
+              "sum": 137485.0
+            },
+            "quadgate_uncached_in": {
+              "n": 35,
+              "p50": 272.0,
+              "mean": 3151.857143,
+              "sd": 3947.706036,
+              "p90": 9394.2,
+              "max": 11118.0,
+              "sum": 110315.0
+            },
+            "baseline_cached_in": {
+              "n": 35,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 35,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 35,
+              "p50": 479.0,
+              "mean": 565.371429,
+              "sd": 339.122491,
+              "p90": 990.6,
+              "max": 1456.0,
+              "sum": 19788.0
+            },
+            "quadgate_total_out": {
+              "n": 35,
+              "p50": 590.0,
+              "mean": 685.171429,
+              "sd": 476.798421,
+              "p90": 1297.0,
+              "max": 2144.0,
+              "sum": 23981.0
+            },
+            "baseline_turns": {
+              "n": 35,
+              "p50": 1.0,
+              "mean": 3.685714,
+              "sd": 3.269929,
+              "p90": 8.0,
+              "max": 8.0,
+              "sum": 129.0
+            },
+            "quadgate_turns": {
+              "n": 35,
+              "p50": 1.0,
+              "mean": 3.4,
+              "sd": 3.060181,
+              "p90": 8.0,
+              "max": 8.0,
+              "sum": 119.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 1
+          }
+        },
+        "W2_KNOWLEDGE_QA": {
+          "n_pairs": 35,
+          "quality": {
+            "n_pairs": 35,
+            "both_pass_a": 26,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 1,
+            "both_fail_d": 8,
+            "baseline_pass_rate": 0.742857,
+            "quadgate_pass_rate": 0.771429,
+            "delta_pass_rate": 0.028571,
+            "delta_pass_pp": 2.857,
+            "newcombe_95ci": [
+              -0.059879,
+              0.12068
+            ],
+            "newcombe_95ci_pp": [
+              -5.988,
+              12.068
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 0.5,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 0.7429,
+            "quadgate_mean_score": 0.7714,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": [
+              "KNOWLEDGE_12"
+            ]
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 35,
+              "p50": 0.003755,
+              "mean": 0.004643,
+              "sd": 0.002877,
+              "p90": 0.00851,
+              "max": 0.010745,
+              "sum": 0.162507
+            },
+            "quadgate": {
+              "n": 35,
+              "p50": 0.003477,
+              "mean": 0.004856,
+              "sd": 0.003376,
+              "p90": 0.009136,
+              "max": 0.013775,
+              "sum": 0.169977
+            },
+            "paired_mean_delta_usd": 0.00021343,
+            "paired_mean_delta_95ci_bca": [
+              -0.00021729,
+              0.00091152
+            ],
+            "paired_relative_change_pct": 4.597,
+            "paired_relative_change_95ci_pct": [
+              -5.825,
+              17.378
+            ],
+            "paired_relative_change_95ci_bca": [
+              -4.544,
+              20.051
+            ],
+            "wilcoxon_two_sided_p": 0.928219,
+            "sign_flip_permutation_p": 0.4623,
+            "costlier_pairs_count": 15,
+            "costlier_pairs_pct": 42.86,
+            "worst_cost_ratio_qg_over_base": 1.884,
+            "worst_cost_delta_usd": 0.006072,
+            "worst_cost_task_id": "KNOWLEDGE_06"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 35,
+              "p50": 2457.153,
+              "mean": 2854.0506,
+              "sd": 1160.781966,
+              "p90": 4618.1718,
+              "max": 5629.716,
+              "sum": 99891.771
+            },
+            "quadgate_wall": {
+              "n": 35,
+              "p50": 3101.052,
+              "mean": 3256.201229,
+              "sd": 1561.09756,
+              "p90": 5534.826,
+              "max": 7523.064,
+              "sum": 113967.043
+            },
+            "baseline_llm_only": {
+              "n": 35,
+              "p50": 2455.405,
+              "mean": 2820.030743,
+              "sd": 1126.54755,
+              "p90": 4524.4964,
+              "max": 5531.759,
+              "sum": 98701.076
+            },
+            "quadgate_llm_only": {
+              "n": 35,
+              "p50": 2798.659,
+              "mean": 3001.728857,
+              "sd": 1473.23156,
+              "p90": 5388.9486,
+              "max": 6722.254,
+              "sum": 105060.51
+            },
+            "quadgate_gate_overhead": {
+              "n": 35,
+              "p50": 144.815,
+              "mean": 203.533371,
+              "sd": 213.060588,
+              "p90": 331.8784,
+              "max": 1234.846,
+              "sum": 7123.668
+            },
+            "p50_speedup_base_over_qg": 0.7924,
+            "p50_speedup_95ci_bca": [
+              0.7326,
+              0.8825
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.9019,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7896,
+              0.963
+            ],
+            "wilcoxon_two_sided_p": 0.008567,
+            "slower_pairs_count": 26,
+            "slower_pairs_pct": 74.29,
+            "worst_slowdown_qg_over_base": 1.843,
+            "worst_slowdown_task_id": "GSM8K_006"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 35,
+              "p50": 233.0,
+              "mean": 314.085714,
+              "sd": 137.213739,
+              "p90": 473.0,
+              "max": 581.0,
+              "sum": 10993.0
+            },
+            "quadgate_uncached_in": {
+              "n": 35,
+              "p50": 233.0,
+              "mean": 356.657143,
+              "sd": 249.065777,
+              "p90": 507.6,
+              "max": 1498.0,
+              "sum": 12483.0
+            },
+            "baseline_cached_in": {
+              "n": 35,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 35,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 35,
+              "p50": 461.0,
+              "mean": 556.257143,
+              "sd": 359.295826,
+              "p90": 1036.0,
+              "max": 1343.0,
+              "sum": 19469.0
+            },
+            "quadgate_total_out": {
+              "n": 35,
+              "p50": 415.0,
+              "mean": 576.2,
+              "sd": 407.706339,
+              "p90": 1116.6,
+              "max": 1603.0,
+              "sum": 20167.0
+            },
+            "baseline_turns": {
+              "n": 35,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 35.0
+            },
+            "quadgate_turns": {
+              "n": 35,
+              "p50": 1.0,
+              "mean": 1.028571,
+              "sd": 0.169031,
+              "p90": 1.0,
+              "max": 2.0,
+              "sum": 36.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 1
+          }
+        },
+        "W3_LONG_CONTEXT": {
+          "n_pairs": 35,
+          "quality": {
+            "n_pairs": 35,
+            "both_pass_a": 35,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.098901,
+              0.098901
+            ],
+            "newcombe_95ci_pp": [
+              -9.89,
+              9.89
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 35,
+              "p50": 0.048476,
+              "mean": 0.072003,
+              "sd": 0.028595,
+              "p90": 0.11163,
+              "max": 0.134187,
+              "sum": 2.520108
+            },
+            "quadgate": {
+              "n": 35,
+              "p50": 0.048399,
+              "mean": 0.068094,
+              "sd": 0.027627,
+              "p90": 0.100963,
+              "max": 0.133687,
+              "sum": 2.383299
+            },
+            "paired_mean_delta_usd": -0.00390882,
+            "paired_mean_delta_95ci_bca": [
+              -0.01143431,
+              0.00273351
+            ],
+            "paired_relative_change_pct": -5.429,
+            "paired_relative_change_95ci_pct": [
+              -14.655,
+              4.533
+            ],
+            "paired_relative_change_95ci_bca": [
+              -14.507,
+              4.715
+            ],
+            "wilcoxon_two_sided_p": 0.560931,
+            "sign_flip_permutation_p": 0.2958,
+            "costlier_pairs_count": 18,
+            "costlier_pairs_pct": 51.43,
+            "worst_cost_ratio_qg_over_base": 1.688,
+            "worst_cost_delta_usd": 0.05451,
+            "worst_cost_task_id": "LC_STATEFUL_08"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 35,
+              "p50": 16294.03,
+              "mean": 17189.291343,
+              "sd": 7898.954244,
+              "p90": 23923.7148,
+              "max": 40135.063,
+              "sum": 601625.197
+            },
+            "quadgate_wall": {
+              "n": 35,
+              "p50": 14820.837,
+              "mean": 18342.204857,
+              "sd": 8615.863079,
+              "p90": 29796.8564,
+              "max": 41411.198,
+              "sum": 641977.17
+            },
+            "baseline_llm_only": {
+              "n": 35,
+              "p50": 15512.606,
+              "mean": 15602.117714,
+              "sd": 6468.291341,
+              "p90": 21481.2836,
+              "max": 36476.718,
+              "sum": 546074.12
+            },
+            "quadgate_llm_only": {
+              "n": 35,
+              "p50": 13193.175,
+              "mean": 15656.164514,
+              "sd": 7291.612354,
+              "p90": 23840.672,
+              "max": 39773.333,
+              "sum": 547965.758
+            },
+            "quadgate_gate_overhead": {
+              "n": 35,
+              "p50": 811.854,
+              "mean": 1116.940629,
+              "sd": 1121.214284,
+              "p90": 1771.3924,
+              "max": 6005.613,
+              "sum": 39092.922
+            },
+            "p50_speedup_base_over_qg": 1.0994,
+            "p50_speedup_95ci_bca": [
+              0.8265,
+              1.5636
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.9186,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7585,
+              1.0297
+            ],
+            "wilcoxon_two_sided_p": 0.305979,
+            "slower_pairs_count": 21,
+            "slower_pairs_pct": 60.0,
+            "worst_slowdown_qg_over_base": 2.815,
+            "worst_slowdown_task_id": "LC_STATIC_15"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 35,
+              "p50": 25806.0,
+              "mean": 41382.542857,
+              "sd": 18584.423684,
+              "p90": 67127.4,
+              "max": 82374.0,
+              "sum": 1448389.0
+            },
+            "quadgate_uncached_in": {
+              "n": 35,
+              "p50": 25811.0,
+              "mean": 38910.571429,
+              "sd": 17811.920249,
+              "p90": 61919.2,
+              "max": 80823.0,
+              "sum": 1361870.0
+            },
+            "baseline_cached_in": {
+              "n": 35,
+              "p50": 60856.0,
+              "mean": 69527.342857,
+              "sd": 17223.869484,
+              "p90": 92676.0,
+              "max": 118361.0,
+              "sum": 2433457.0
+            },
+            "quadgate_cached_in": {
+              "n": 35,
+              "p50": 60910.0,
+              "mean": 64149.114286,
+              "sd": 14888.400204,
+              "p90": 77106.8,
+              "max": 123309.0,
+              "sum": 2245219.0
+            },
+            "baseline_total_out": {
+              "n": 35,
+              "p50": 564.0,
+              "mean": 628.628571,
+              "sd": 200.983184,
+              "p90": 871.2,
+              "max": 1218.0,
+              "sum": 22002.0
+            },
+            "quadgate_total_out": {
+              "n": 35,
+              "p50": 581.0,
+              "mean": 655.628571,
+              "sd": 250.544359,
+              "p90": 980.2,
+              "max": 1602.0,
+              "sum": 22947.0
+            },
+            "baseline_turns": {
+              "n": 35,
+              "p50": 5.0,
+              "mean": 5.085714,
+              "sd": 0.284029,
+              "p90": 5.0,
+              "max": 6.0,
+              "sum": 178.0
+            },
+            "quadgate_turns": {
+              "n": 35,
+              "p50": 5.0,
+              "mean": 4.942857,
+              "sd": 0.338062,
+              "p90": 5.0,
+              "max": 6.0,
+              "sum": 173.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.810773,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.815635,
+            "quadgate_total_gate4_retries": 0
+          }
+        }
+      },
+      "by_stratum": {
+        "W1a_multi_turn_repo": {
+          "n_pairs": 15,
+          "quality": {
+            "n_pairs": 15,
+            "both_pass_a": 9,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 1,
+            "both_fail_d": 5,
+            "baseline_pass_rate": 0.6,
+            "quadgate_pass_rate": 0.666667,
+            "delta_pass_rate": 0.066667,
+            "delta_pass_pp": 6.667,
+            "newcombe_95ci": [
+              -0.107418,
+              0.234679
+            ],
+            "newcombe_95ci_pp": [
+              -10.742,
+              23.468
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 0.5,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 0.6,
+            "quadgate_mean_score": 0.6667,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": [
+              "CODING_13"
+            ]
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 15,
+              "p50": 0.019932,
+              "mean": 0.019092,
+              "sd": 0.005795,
+              "p90": 0.026192,
+              "max": 0.027211,
+              "sum": 0.286383
+            },
+            "quadgate": {
+              "n": 15,
+              "p50": 0.018273,
+              "mean": 0.018134,
+              "sd": 0.006422,
+              "p90": 0.023598,
+              "max": 0.030412,
+              "sum": 0.272006
+            },
+            "paired_mean_delta_usd": -0.0009585,
+            "paired_mean_delta_95ci_bca": [
+              -0.00375713,
+              0.00229502
+            ],
+            "paired_relative_change_pct": -5.02,
+            "paired_relative_change_95ci_pct": [
+              -19.371,
+              11.801
+            ],
+            "paired_relative_change_95ci_bca": [
+              -18.558,
+              13.053
+            ],
+            "wilcoxon_two_sided_p": 0.330261,
+            "sign_flip_permutation_p": 0.5574,
+            "costlier_pairs_count": 4,
+            "costlier_pairs_pct": 26.67,
+            "worst_cost_ratio_qg_over_base": 1.712,
+            "worst_cost_delta_usd": 0.012649,
+            "worst_cost_task_id": "CODING_09"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 15,
+              "p50": 43715.752,
+              "mean": 41777.017733,
+              "sd": 13059.330254,
+              "p90": 55086.8264,
+              "max": 56643.565,
+              "sum": 626655.266
+            },
+            "quadgate_wall": {
+              "n": 15,
+              "p50": 40254.714,
+              "mean": 39010.667867,
+              "sd": 16760.496829,
+              "p90": 54143.4978,
+              "max": 73690.371,
+              "sum": 585160.018
+            },
+            "baseline_llm_only": {
+              "n": 15,
+              "p50": 37389.568,
+              "mean": 34827.694733,
+              "sd": 11500.457978,
+              "p90": 47524.3372,
+              "max": 49661.479,
+              "sum": 522415.421
+            },
+            "quadgate_llm_only": {
+              "n": 15,
+              "p50": 31424.13,
+              "mean": 31114.0252,
+              "sd": 14992.447584,
+              "p90": 41699.6218,
+              "max": 67928.19,
+              "sum": 466710.378
+            },
+            "quadgate_gate_overhead": {
+              "n": 15,
+              "p50": 1238.668,
+              "mean": 1587.627933,
+              "sd": 857.181462,
+              "p90": 2764.0394,
+              "max": 3469.016,
+              "sum": 23814.419
+            },
+            "p50_speedup_base_over_qg": 1.086,
+            "p50_speedup_95ci_bca": [
+              0.8519,
+              1.2437
+            ],
+            "pairwise_median_speedup_base_over_qg": 1.1023,
+            "pairwise_median_speedup_95ci_bca": [
+              0.9231,
+              1.1946
+            ],
+            "wilcoxon_two_sided_p": 0.187622,
+            "slower_pairs_count": 5,
+            "slower_pairs_pct": 33.33,
+            "worst_slowdown_qg_over_base": 1.301,
+            "worst_slowdown_task_id": "CODING_14"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 15,
+              "p50": 10186.0,
+              "mean": 8876.8,
+              "sd": 2982.984584,
+              "p90": 11049.8,
+              "max": 11087.0,
+              "sum": 133152.0
+            },
+            "quadgate_uncached_in": {
+              "n": 15,
+              "p50": 7796.0,
+              "mean": 7065.466667,
+              "sd": 3021.199688,
+              "p90": 10400.2,
+              "max": 11118.0,
+              "sum": 105982.0
+            },
+            "baseline_cached_in": {
+              "n": 15,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 15,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 15,
+              "p50": 810.0,
+              "mean": 770.266667,
+              "sd": 407.566027,
+              "p90": 1308.6,
+              "max": 1456.0,
+              "sum": 11554.0
+            },
+            "quadgate_total_out": {
+              "n": 15,
+              "p50": 998.0,
+              "mean": 1004.733333,
+              "sd": 560.379905,
+              "p90": 1677.6,
+              "max": 2144.0,
+              "sum": 15071.0
+            },
+            "baseline_turns": {
+              "n": 15,
+              "p50": 8.0,
+              "mean": 7.266667,
+              "sd": 1.387015,
+              "p90": 8.0,
+              "max": 8.0,
+              "sum": 109.0
+            },
+            "quadgate_turns": {
+              "n": 15,
+              "p50": 8.0,
+              "mean": 6.6,
+              "sd": 1.882248,
+              "p90": 8.0,
+              "max": 8.0,
+              "sum": 99.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 1
+          }
+        },
+        "W1b_single_fn_bigcodebench": {
+          "n_pairs": 10,
+          "quality": {
+            "n_pairs": 10,
+            "both_pass_a": 6,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 1,
+            "both_fail_d": 3,
+            "baseline_pass_rate": 0.6,
+            "quadgate_pass_rate": 0.7,
+            "delta_pass_rate": 0.1,
+            "delta_pass_pp": 10.0,
+            "newcombe_95ci": [
+              -0.153526,
+              0.335671
+            ],
+            "newcombe_95ci_pp": [
+              -15.353,
+              33.567
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 0.5,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 0.6,
+            "quadgate_mean_score": 0.7,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": [
+              "BigCodeBench/8"
+            ]
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 10,
+              "p50": 0.003311,
+              "mean": 0.003574,
+              "sd": 0.001342,
+              "p90": 0.005435,
+              "max": 0.005657,
+              "sum": 0.035745
+            },
+            "quadgate": {
+              "n": 10,
+              "p50": 0.003497,
+              "mean": 0.003908,
+              "sd": 0.001472,
+              "p90": 0.005929,
+              "max": 0.006018,
+              "sum": 0.039082
+            },
+            "paired_mean_delta_usd": 0.00033375,
+            "paired_mean_delta_95ci_bca": [
+              8.4e-05,
+              0.00082205
+            ],
+            "paired_relative_change_pct": 9.337,
+            "paired_relative_change_95ci_pct": [
+              1.097,
+              20.336
+            ],
+            "paired_relative_change_95ci_bca": [
+              2.571,
+              25.055
+            ],
+            "wilcoxon_two_sided_p": 0.105469,
+            "sign_flip_permutation_p": 0.0742,
+            "costlier_pairs_count": 6,
+            "costlier_pairs_pct": 60.0,
+            "worst_cost_ratio_qg_over_base": 1.545,
+            "worst_cost_delta_usd": 0.001725,
+            "worst_cost_task_id": "BigCodeBench/6"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 10,
+              "p50": 2701.1205,
+              "mean": 2784.6519,
+              "sd": 850.633317,
+              "p90": 3870.4554,
+              "max": 4076.487,
+              "sum": 27846.519
+            },
+            "quadgate_wall": {
+              "n": 10,
+              "p50": 3778.6445,
+              "mean": 3693.7393,
+              "sd": 956.212745,
+              "p90": 4529.8128,
+              "max": 5581.092,
+              "sum": 36937.393
+            },
+            "baseline_llm_only": {
+              "n": 10,
+              "p50": 2199.7795,
+              "mean": 2366.4948,
+              "sd": 780.126418,
+              "p90": 3380.9408,
+              "max": 3422.933,
+              "sum": 23664.948
+            },
+            "quadgate_llm_only": {
+              "n": 10,
+              "p50": 2944.3045,
+              "mean": 2760.2144,
+              "sd": 746.820916,
+              "p90": 3570.9418,
+              "max": 3581.308,
+              "sum": 27602.144
+            },
+            "quadgate_gate_overhead": {
+              "n": 10,
+              "p50": 394.163,
+              "mean": 382.1495,
+              "sd": 82.487933,
+              "p90": 460.218,
+              "max": 514.299,
+              "sum": 3821.495
+            },
+            "p50_speedup_base_over_qg": 0.7148,
+            "p50_speedup_95ci_bca": [
+              0.5711,
+              0.8785
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.7269,
+            "pairwise_median_speedup_95ci_bca": [
+              0.6348,
+              0.8694
+            ],
+            "wilcoxon_two_sided_p": 0.001953,
+            "slower_pairs_count": 10,
+            "slower_pairs_pct": 100.0,
+            "worst_slowdown_qg_over_base": 1.751,
+            "worst_slowdown_task_id": "BigCodeBench/6"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 10,
+              "p50": 241.5,
+              "mean": 242.0,
+              "sd": 29.61231,
+              "p90": 275.7,
+              "max": 282.0,
+              "sum": 2420.0
+            },
+            "quadgate_uncached_in": {
+              "n": 10,
+              "p50": 241.5,
+              "mean": 242.0,
+              "sd": 29.61231,
+              "p90": 275.7,
+              "max": 282.0,
+              "sum": 2420.0
+            },
+            "baseline_cached_in": {
+              "n": 10,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 10,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 10,
+              "p50": 395.0,
+              "mean": 428.2,
+              "sd": 175.716185,
+              "p90": 668.8,
+              "max": 703.0,
+              "sum": 4282.0
+            },
+            "quadgate_total_out": {
+              "n": 10,
+              "p50": 420.0,
+              "mean": 472.7,
+              "sd": 193.473541,
+              "p90": 738.8,
+              "max": 746.0,
+              "sum": 4727.0
+            },
+            "baseline_turns": {
+              "n": 10,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 10.0
+            },
+            "quadgate_turns": {
+              "n": 10,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 10.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W1b_single_fn_humaneval": {
+          "n_pairs": 10,
+          "quality": {
+            "n_pairs": 10,
+            "both_pass_a": 10,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.277533,
+              0.277533
+            ],
+            "newcombe_95ci_pp": [
+              -27.753,
+              27.753
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 10,
+              "p50": 0.002911,
+              "mean": 0.003251,
+              "sd": 0.001105,
+              "p90": 0.004828,
+              "max": 0.004962,
+              "sum": 0.032509
+            },
+            "quadgate": {
+              "n": 10,
+              "p50": 0.003401,
+              "mean": 0.003424,
+              "sd": 0.001364,
+              "p90": 0.004777,
+              "max": 0.006132,
+              "sum": 0.034242
+            },
+            "paired_mean_delta_usd": 0.00017325,
+            "paired_mean_delta_95ci_bca": [
+              -0.00014534,
+              0.000543
+            ],
+            "paired_relative_change_pct": 5.329,
+            "paired_relative_change_95ci_pct": [
+              -5.08,
+              15.988
+            ],
+            "paired_relative_change_95ci_bca": [
+              -4.547,
+              16.672
+            ],
+            "wilcoxon_two_sided_p": 0.492188,
+            "sign_flip_permutation_p": 0.3732,
+            "costlier_pairs_count": 6,
+            "costlier_pairs_pct": 60.0,
+            "worst_cost_ratio_qg_over_base": 1.388,
+            "worst_cost_delta_usd": 0.00117,
+            "worst_cost_task_id": "HumanEval/60"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 10,
+              "p50": 3644.5515,
+              "mean": 4777.3352,
+              "sd": 2768.789286,
+              "p90": 7854.4553,
+              "max": 11094.845,
+              "sum": 47773.352
+            },
+            "quadgate_wall": {
+              "n": 10,
+              "p50": 5545.2415,
+              "mean": 6606.1809,
+              "sd": 3203.435465,
+              "p90": 10089.9241,
+              "max": 13428.367,
+              "sum": 66061.809
+            },
+            "baseline_llm_only": {
+              "n": 10,
+              "p50": 2208.5235,
+              "mean": 2357.0634,
+              "sd": 547.134538,
+              "p90": 3187.3939,
+              "max": 3199.255,
+              "sum": 23570.634
+            },
+            "quadgate_llm_only": {
+              "n": 10,
+              "p50": 2529.3535,
+              "mean": 2434.838,
+              "sd": 586.915278,
+              "p90": 2935.4773,
+              "max": 3485.776,
+              "sum": 24348.38
+            },
+            "quadgate_gate_overhead": {
+              "n": 10,
+              "p50": 1173.2485,
+              "mean": 1493.4562,
+              "sd": 982.40358,
+              "p90": 2456.0669,
+              "max": 3682.361,
+              "sum": 14934.562
+            },
+            "p50_speedup_base_over_qg": 0.6572,
+            "p50_speedup_95ci_bca": [
+              0.3988,
+              0.8842
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.7099,
+            "pairwise_median_speedup_95ci_bca": [
+              0.5868,
+              0.7504
+            ],
+            "wilcoxon_two_sided_p": 0.037109,
+            "slower_pairs_count": 9,
+            "slower_pairs_pct": 90.0,
+            "worst_slowdown_qg_over_base": 2.697,
+            "worst_slowdown_task_id": "HumanEval/6"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 10,
+              "p50": 200.5,
+              "mean": 191.3,
+              "sd": 28.476306,
+              "p90": 216.5,
+              "max": 230.0,
+              "sum": 1913.0
+            },
+            "quadgate_uncached_in": {
+              "n": 10,
+              "p50": 200.5,
+              "mean": 191.3,
+              "sd": 28.476306,
+              "p90": 216.5,
+              "max": 230.0,
+              "sum": 1913.0
+            },
+            "baseline_cached_in": {
+              "n": 10,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 10,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 10,
+              "p50": 348.0,
+              "mean": 395.2,
+              "sd": 148.786798,
+              "p90": 616.1,
+              "max": 626.0,
+              "sum": 3952.0
+            },
+            "quadgate_total_out": {
+              "n": 10,
+              "p50": 410.5,
+              "mean": 418.3,
+              "sd": 182.805331,
+              "p90": 609.2,
+              "max": 782.0,
+              "sum": 4183.0
+            },
+            "baseline_turns": {
+              "n": 10,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 10.0
+            },
+            "quadgate_turns": {
+              "n": 10,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 10.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W2a_gsm8k_math": {
+          "n_pairs": 20,
+          "quality": {
+            "n_pairs": 20,
+            "both_pass_a": 19,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 1,
+            "baseline_pass_rate": 0.95,
+            "quadgate_pass_rate": 0.95,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.170543,
+              0.170543
+            ],
+            "newcombe_95ci_pp": [
+              -17.054,
+              17.054
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 0.95,
+            "quadgate_mean_score": 0.95,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 20,
+              "p50": 0.002267,
+              "mean": 0.002464,
+              "sd": 0.000872,
+              "p90": 0.003783,
+              "max": 0.004284,
+              "sum": 0.049288
+            },
+            "quadgate": {
+              "n": 20,
+              "p50": 0.002222,
+              "mean": 0.002376,
+              "sd": 0.000821,
+              "p90": 0.003519,
+              "max": 0.004066,
+              "sum": 0.047518
+            },
+            "paired_mean_delta_usd": -8.85e-05,
+            "paired_mean_delta_95ci_bca": [
+              -0.0002816,
+              0.00014581
+            ],
+            "paired_relative_change_pct": -3.591,
+            "paired_relative_change_95ci_pct": [
+              -11.297,
+              5.699
+            ],
+            "paired_relative_change_95ci_bca": [
+              -10.772,
+              6.507
+            ],
+            "wilcoxon_two_sided_p": 0.294252,
+            "sign_flip_permutation_p": 0.4352,
+            "costlier_pairs_count": 8,
+            "costlier_pairs_pct": 40.0,
+            "worst_cost_ratio_qg_over_base": 1.636,
+            "worst_cost_delta_usd": 0.000938,
+            "worst_cost_task_id": "GSM8K_000"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 20,
+              "p50": 2115.6535,
+              "mean": 2042.76705,
+              "sd": 506.593035,
+              "p90": 2510.5363,
+              "max": 3023.022,
+              "sum": 40855.341
+            },
+            "quadgate_wall": {
+              "n": 20,
+              "p50": 2007.418,
+              "mean": 2173.94555,
+              "sd": 554.304232,
+              "p90": 3104.2239,
+              "max": 3139.057,
+              "sum": 43478.911
+            },
+            "baseline_llm_only": {
+              "n": 20,
+              "p50": 2113.6,
+              "mean": 2038.54785,
+              "sd": 506.203569,
+              "p90": 2508.8097,
+              "max": 3016.427,
+              "sum": 40770.957
+            },
+            "quadgate_llm_only": {
+              "n": 20,
+              "p50": 1887.0885,
+              "mean": 1947.4285,
+              "sd": 500.976813,
+              "p90": 2806.5847,
+              "max": 2923.51,
+              "sum": 38948.57
+            },
+            "quadgate_gate_overhead": {
+              "n": 20,
+              "p50": 140.517,
+              "mean": 177.47955,
+              "sd": 92.382445,
+              "p90": 329.5814,
+              "max": 341.582,
+              "sum": 3549.591
+            },
+            "p50_speedup_base_over_qg": 1.0539,
+            "p50_speedup_95ci_bca": [
+              0.9303,
+              1.1994
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.9494,
+            "pairwise_median_speedup_95ci_bca": [
+              0.8229,
+              1.0083
+            ],
+            "wilcoxon_two_sided_p": 0.176853,
+            "slower_pairs_count": 14,
+            "slower_pairs_pct": 70.0,
+            "worst_slowdown_qg_over_base": 1.843,
+            "worst_slowdown_task_id": "GSM8K_006"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 20,
+              "p50": 198.5,
+              "mean": 199.95,
+              "sd": 22.118045,
+              "p90": 234.0,
+              "max": 250.0,
+              "sum": 3999.0
+            },
+            "quadgate_uncached_in": {
+              "n": 20,
+              "p50": 198.5,
+              "mean": 199.95,
+              "sd": 22.118045,
+              "p90": 234.0,
+              "max": 250.0,
+              "sum": 3999.0
+            },
+            "baseline_cached_in": {
+              "n": 20,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 20,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 20,
+              "p50": 262.5,
+              "mean": 288.6,
+              "sd": 114.044497,
+              "p90": 463.9,
+              "max": 532.0,
+              "sum": 5772.0
+            },
+            "quadgate_total_out": {
+              "n": 20,
+              "p50": 256.5,
+              "mean": 276.8,
+              "sd": 107.614615,
+              "p90": 421.3,
+              "max": 503.0,
+              "sum": 5536.0
+            },
+            "baseline_turns": {
+              "n": 20,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 20.0
+            },
+            "quadgate_turns": {
+              "n": 20,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 20.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W2b_enterprise_rubric": {
+          "n_pairs": 15,
+          "quality": {
+            "n_pairs": 15,
+            "both_pass_a": 7,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 1,
+            "both_fail_d": 7,
+            "baseline_pass_rate": 0.466667,
+            "quadgate_pass_rate": 0.533333,
+            "delta_pass_rate": 0.066667,
+            "delta_pass_pp": 6.667,
+            "newcombe_95ci": [
+              -0.100404,
+              0.223956
+            ],
+            "newcombe_95ci_pp": [
+              -10.04,
+              22.396
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 0.5,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 0.4667,
+            "quadgate_mean_score": 0.5333,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": [
+              "KNOWLEDGE_12"
+            ]
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 15,
+              "p50": 0.007899,
+              "mean": 0.007548,
+              "sd": 0.0018,
+              "p90": 0.009776,
+              "max": 0.010745,
+              "sum": 0.113219
+            },
+            "quadgate": {
+              "n": 15,
+              "p50": 0.007411,
+              "mean": 0.008164,
+              "sd": 0.002501,
+              "p90": 0.011579,
+              "max": 0.013775,
+              "sum": 0.122459
+            },
+            "paired_mean_delta_usd": 0.000616,
+            "paired_mean_delta_95ci_bca": [
+              -0.00034744,
+              0.00209753
+            ],
+            "paired_relative_change_pct": 8.161,
+            "paired_relative_change_95ci_pct": [
+              -5.953,
+              25.84
+            ],
+            "paired_relative_change_95ci_bca": [
+              -4.491,
+              29.08
+            ],
+            "wilcoxon_two_sided_p": 0.524475,
+            "sign_flip_permutation_p": 0.3579,
+            "costlier_pairs_count": 7,
+            "costlier_pairs_pct": 46.67,
+            "worst_cost_ratio_qg_over_base": 1.884,
+            "worst_cost_delta_usd": 0.006072,
+            "worst_cost_task_id": "KNOWLEDGE_06"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 15,
+              "p50": 3623.669,
+              "mean": 3935.762,
+              "sd": 854.437804,
+              "p90": 4949.2014,
+              "max": 5629.716,
+              "sum": 59036.43
+            },
+            "quadgate_wall": {
+              "n": 15,
+              "p50": 4107.173,
+              "mean": 4699.2088,
+              "sd": 1263.822146,
+              "p90": 6481.245,
+              "max": 7523.064,
+              "sum": 70488.132
+            },
+            "baseline_llm_only": {
+              "n": 15,
+              "p50": 3548.011,
+              "mean": 3862.007933,
+              "sd": 835.851267,
+              "p90": 4904.7038,
+              "max": 5531.759,
+              "sum": 57930.119
+            },
+            "quadgate_llm_only": {
+              "n": 15,
+              "p50": 3748.039,
+              "mean": 4407.462667,
+              "sd": 1106.897407,
+              "p90": 5904.366,
+              "max": 6722.254,
+              "sum": 66111.94
+            },
+            "quadgate_gate_overhead": {
+              "n": 15,
+              "p50": 144.815,
+              "mean": 238.2718,
+              "sd": 310.482397,
+              "p90": 483.4746,
+              "max": 1234.846,
+              "sum": 3574.077
+            },
+            "p50_speedup_base_over_qg": 0.8823,
+            "p50_speedup_95ci_bca": [
+              0.6322,
+              1.0533
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.8486,
+            "pairwise_median_speedup_95ci_bca": [
+              0.6921,
+              0.9485
+            ],
+            "wilcoxon_two_sided_p": 0.030151,
+            "slower_pairs_count": 12,
+            "slower_pairs_pct": 80.0,
+            "worst_slowdown_qg_over_base": 1.709,
+            "worst_slowdown_task_id": "KNOWLEDGE_06"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 15,
+              "p50": 454.0,
+              "mean": 466.266667,
+              "sd": 40.460681,
+              "p90": 508.8,
+              "max": 581.0,
+              "sum": 6994.0
+            },
+            "quadgate_uncached_in": {
+              "n": 15,
+              "p50": 490.0,
+              "mean": 565.6,
+              "sd": 261.021838,
+              "p90": 592.0,
+              "max": 1498.0,
+              "sum": 8484.0
+            },
+            "baseline_cached_in": {
+              "n": 15,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "quadgate_cached_in": {
+              "n": 15,
+              "p50": 0.0,
+              "mean": 0.0,
+              "sd": 0.0,
+              "p90": 0.0,
+              "max": 0.0,
+              "sum": 0.0
+            },
+            "baseline_total_out": {
+              "n": 15,
+              "p50": 961.0,
+              "mean": 913.133333,
+              "sd": 238.873208,
+              "p90": 1210.4,
+              "max": 1343.0,
+              "sum": 13697.0
+            },
+            "quadgate_total_out": {
+              "n": 15,
+              "p50": 892.0,
+              "mean": 975.4,
+              "sd": 298.613175,
+              "p90": 1391.4,
+              "max": 1603.0,
+              "sum": 14631.0
+            },
+            "baseline_turns": {
+              "n": 15,
+              "p50": 1.0,
+              "mean": 1.0,
+              "sd": 0.0,
+              "p90": 1.0,
+              "max": 1.0,
+              "sum": 15.0
+            },
+            "quadgate_turns": {
+              "n": 15,
+              "p50": 1.0,
+              "mean": 1.066667,
+              "sd": 0.258199,
+              "p90": 1.0,
+              "max": 2.0,
+              "sum": 16.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.0,
+            "quadgate_total_gate4_retries": 1
+          }
+        },
+        "W3a_static_5turn_kv": {
+          "n_pairs": 18,
+          "quality": {
+            "n_pairs": 18,
+            "both_pass_a": 18,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.175879,
+              0.175879
+            ],
+            "newcombe_95ci_pp": [
+              -17.588,
+              17.588
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 18,
+              "p50": 0.047284,
+              "mean": 0.047476,
+              "sd": 0.000794,
+              "p90": 0.048393,
+              "max": 0.048476,
+              "sum": 0.854559
+            },
+            "quadgate": {
+              "n": 18,
+              "p50": 0.047779,
+              "mean": 0.047576,
+              "sd": 0.000986,
+              "p90": 0.04855,
+              "max": 0.049159,
+              "sum": 0.856372
+            },
+            "paired_mean_delta_usd": 0.0001007,
+            "paired_mean_delta_95ci_bca": [
+              -0.0002782,
+              0.00047534
+            ],
+            "paired_relative_change_pct": 0.212,
+            "paired_relative_change_95ci_pct": [
+              -0.59,
+              1.001
+            ],
+            "paired_relative_change_95ci_bca": [
+              -0.599,
+              0.986
+            ],
+            "wilcoxon_two_sided_p": 0.495079,
+            "sign_flip_permutation_p": 0.6216,
+            "costlier_pairs_count": 11,
+            "costlier_pairs_pct": 61.11,
+            "worst_cost_ratio_qg_over_base": 1.042,
+            "worst_cost_delta_usd": 0.001978,
+            "worst_cost_task_id": "LC_STATIC_18"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 18,
+              "p50": 10278.712,
+              "mean": 11111.087333,
+              "sd": 2134.329172,
+              "p90": 14591.6697,
+              "max": 16294.03,
+              "sum": 199999.572
+            },
+            "quadgate_wall": {
+              "n": 18,
+              "p50": 12703.6455,
+              "mean": 14078.768056,
+              "sd": 7513.769806,
+              "p90": 17689.0001,
+              "max": 41411.198,
+              "sum": 253417.825
+            },
+            "baseline_llm_only": {
+              "n": 18,
+              "p50": 10166.0125,
+              "mean": 10737.776389,
+              "sd": 1931.950915,
+              "p90": 13071.4842,
+              "max": 15896.638,
+              "sum": 193279.975
+            },
+            "quadgate_llm_only": {
+              "n": 18,
+              "p50": 10999.3945,
+              "mean": 12755.529278,
+              "sd": 7415.013911,
+              "p90": 16121.761,
+              "max": 39773.333,
+              "sum": 229599.527
+            },
+            "quadgate_gate_overhead": {
+              "n": 18,
+              "p50": 1087.385,
+              "mean": 1126.588944,
+              "sd": 447.880414,
+              "p90": 1736.1952,
+              "max": 1840.572,
+              "sum": 20278.601
+            },
+            "p50_speedup_base_over_qg": 0.8091,
+            "p50_speedup_95ci_bca": [
+              0.7078,
+              1.0485
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.9381,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7077,
+              1.0401
+            ],
+            "wilcoxon_two_sided_p": 0.108383,
+            "slower_pairs_count": 12,
+            "slower_pairs_pct": 66.67,
+            "worst_slowdown_qg_over_base": 2.815,
+            "worst_slowdown_task_id": "LC_STATIC_15"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 18,
+              "p50": 25585.0,
+              "mean": 25657.333333,
+              "sd": 112.61073,
+              "p90": 25775.3,
+              "max": 25806.0,
+              "sum": 461832.0
+            },
+            "quadgate_uncached_in": {
+              "n": 18,
+              "p50": 25621.5,
+              "mean": 25691.611111,
+              "sd": 110.435576,
+              "p90": 25811.0,
+              "max": 25812.0,
+              "sum": 462449.0
+            },
+            "baseline_cached_in": {
+              "n": 18,
+              "p50": 60063.5,
+              "mean": 60382.555556,
+              "sd": 442.057119,
+              "p90": 60856.6,
+              "max": 60900.0,
+              "sum": 1086886.0
+            },
+            "quadgate_cached_in": {
+              "n": 18,
+              "p50": 60118.5,
+              "mean": 60434.111111,
+              "sd": 439.151306,
+              "p90": 60910.0,
+              "max": 60912.0,
+              "sum": 1087814.0
+            },
+            "baseline_total_out": {
+              "n": 18,
+              "p50": 593.5,
+              "mean": 594.777778,
+              "sd": 104.045553,
+              "p90": 701.0,
+              "max": 753.0,
+              "sum": 10706.0
+            },
+            "quadgate_total_out": {
+              "n": 18,
+              "p50": 638.0,
+              "mean": 600.833333,
+              "sd": 125.796404,
+              "p90": 739.2,
+              "max": 783.0,
+              "sum": 10815.0
+            },
+            "baseline_turns": {
+              "n": 18,
+              "p50": 5.0,
+              "mean": 5.0,
+              "sd": 0.0,
+              "p90": 5.0,
+              "max": 5.0,
+              "sum": 90.0
+            },
+            "quadgate_turns": {
+              "n": 18,
+              "p50": 5.0,
+              "mean": 5.0,
+              "sd": 0.0,
+              "p90": 5.0,
+              "max": 5.0,
+              "sum": 90.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.874817,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.874705,
+            "quadgate_total_gate4_retries": 0
+          }
+        },
+        "W3b_stateful_repo": {
+          "n_pairs": 17,
+          "quality": {
+            "n_pairs": 17,
+            "both_pass_a": 17,
+            "base_only_pass_b_regressions": 0,
+            "qg_only_pass_c_rescues": 0,
+            "both_fail_d": 0,
+            "baseline_pass_rate": 1.0,
+            "quadgate_pass_rate": 1.0,
+            "delta_pass_rate": 0.0,
+            "delta_pass_pp": 0.0,
+            "newcombe_95ci": [
+              -0.184318,
+              0.184318
+            ],
+            "newcombe_95ci_pp": [
+              -18.432,
+              18.432
+            ],
+            "mcnemar_exact_p": 1.0,
+            "mcnemar_mid_p": 1.0,
+            "statistically_distinguishable_005": false,
+            "baseline_mean_score": 1.0,
+            "quadgate_mean_score": 1.0,
+            "regressions_pass_to_fail": [],
+            "rescues_fail_to_pass": []
+          },
+          "cost_usd": {
+            "baseline": {
+              "n": 17,
+              "p50": 0.098471,
+              "mean": 0.097973,
+              "sd": 0.018532,
+              "p90": 0.124052,
+              "max": 0.134187,
+              "sum": 1.665548
+            },
+            "quadgate": {
+              "n": 17,
+              "p50": 0.09123,
+              "mean": 0.089819,
+              "sd": 0.025414,
+              "p90": 0.125891,
+              "max": 0.133687,
+              "sum": 1.526927
+            },
+            "paired_mean_delta_usd": -0.0081542,
+            "paired_mean_delta_95ci_bca": [
+              -0.02191162,
+              0.00645372
+            ],
+            "paired_relative_change_pct": -8.323,
+            "paired_relative_change_95ci_pct": [
+              -21.745,
+              6.819
+            ],
+            "paired_relative_change_95ci_bca": [
+              -21.419,
+              7.401
+            ],
+            "wilcoxon_two_sided_p": 0.2435,
+            "sign_flip_permutation_p": 0.3022,
+            "costlier_pairs_count": 7,
+            "costlier_pairs_pct": 41.18,
+            "worst_cost_ratio_qg_over_base": 1.688,
+            "worst_cost_delta_usd": 0.05451,
+            "worst_cost_task_id": "LC_STATEFUL_08"
+          },
+          "latency_ms": {
+            "baseline_wall": {
+              "n": 17,
+              "p50": 22028.862,
+              "mean": 23625.036765,
+              "sd": 6494.300592,
+              "p90": 33252.5512,
+              "max": 40135.063,
+              "sum": 401625.625
+            },
+            "quadgate_wall": {
+              "n": 17,
+              "p50": 24616.043,
+              "mean": 22856.432059,
+              "sd": 7460.506338,
+              "p90": 31143.04,
+              "max": 33371.583,
+              "sum": 388559.345
+            },
+            "baseline_llm_only": {
+              "n": 17,
+              "p50": 19357.279,
+              "mean": 20752.596765,
+              "sd": 5489.697684,
+              "p90": 28181.285,
+              "max": 36476.718,
+              "sum": 352794.145
+            },
+            "quadgate_llm_only": {
+              "n": 17,
+              "p50": 19832.321,
+              "mean": 18727.425353,
+              "sd": 5922.394854,
+              "p90": 23920.4248,
+              "max": 27992.473,
+              "sum": 318366.231
+            },
+            "quadgate_gate_overhead": {
+              "n": 17,
+              "p50": 461.803,
+              "mean": 1106.724765,
+              "sd": 1567.811641,
+              "p90": 2653.9686,
+              "max": 6005.613,
+              "sum": 18814.321
+            },
+            "p50_speedup_base_over_qg": 0.8949,
+            "p50_speedup_95ci_bca": [
+              0.7777,
+              1.0803
+            ],
+            "pairwise_median_speedup_base_over_qg": 0.9186,
+            "pairwise_median_speedup_95ci_bca": [
+              0.7549,
+              1.1943
+            ],
+            "wilcoxon_two_sided_p": 0.781906,
+            "slower_pairs_count": 9,
+            "slower_pairs_pct": 52.94,
+            "worst_slowdown_qg_over_base": 1.797,
+            "worst_slowdown_task_id": "LC_STATEFUL_13"
+          },
+          "tokens_and_cache": {
+            "baseline_uncached_in": {
+              "n": 17,
+              "p50": 57004.0,
+              "mean": 58032.764706,
+              "sd": 12695.333279,
+              "p90": 76414.0,
+              "max": 82374.0,
+              "sum": 986557.0
+            },
+            "quadgate_uncached_in": {
+              "n": 17,
+              "p50": 50572.0,
+              "mean": 52907.117647,
+              "sd": 16414.728812,
+              "p90": 77602.4,
+              "max": 80823.0,
+              "sum": 899421.0
+            },
+            "baseline_cached_in": {
+              "n": 17,
+              "p50": 77335.0,
+              "mean": 79210.058824,
+              "sd": 20892.65996,
+              "p90": 107698.2,
+              "max": 118361.0,
+              "sum": 1346571.0
+            },
+            "quadgate_cached_in": {
+              "n": 17,
+              "p50": 67116.0,
+              "mean": 68082.647059,
+              "sd": 20949.127532,
+              "p90": 83498.2,
+              "max": 123309.0,
+              "sum": 1157405.0
+            },
+            "baseline_total_out": {
+              "n": 17,
+              "p50": 538.0,
+              "mean": 664.470588,
+              "sd": 267.734271,
+              "p90": 1125.6,
+              "max": 1218.0,
+              "sum": 11296.0
+            },
+            "quadgate_total_out": {
+              "n": 17,
+              "p50": 574.0,
+              "mean": 713.647059,
+              "sd": 331.094198,
+              "p90": 1129.8,
+              "max": 1602.0,
+              "sum": 12132.0
+            },
+            "baseline_turns": {
+              "n": 17,
+              "p50": 5.0,
+              "mean": 5.176471,
+              "sd": 0.392953,
+              "p90": 6.0,
+              "max": 6.0,
+              "sum": 88.0
+            },
+            "quadgate_turns": {
+              "n": 17,
+              "p50": 5.0,
+              "mean": 4.882353,
+              "sd": 0.485071,
+              "p90": 5.0,
+              "max": 6.0,
+              "sum": 83.0
+            },
+            "baseline_cache_hit_turns_2_to_n_mean": 0.742962,
+            "quadgate_cache_hit_turns_2_to_n_mean": 0.75309,
+            "quadgate_total_gate4_retries": 0
+          }
+        }
+      }
+    }
+  },
+  "mode2_ecc_pareto": {
+    "n_shared_floor_mid_ecc_tasks": 45,
+    "points_on_shared_45": {
+      "standalone_floor": {
+        "label": "gemini-3.5-flash-lite (standalone floor)",
+        "n_tasks": 45,
+        "pass_count": 38,
+        "pass_rate": 0.844444,
+        "total_cost_usd": 0.15602,
+        "mean_cost_usd": 0.003467,
+        "p50_latency_ms": 3111.38,
+        "p90_latency_ms": 6745.38,
+        "routed_model_distribution": {
+          "gemini-3.5-flash-lite": 45
+        }
+      },
+      "standalone_mid": {
+        "label": "gemini-4-hydrogen (standalone mid)",
+        "n_tasks": 45,
+        "pass_count": 38,
+        "pass_rate": 0.844444,
+        "total_cost_usd": 1.038219,
+        "mean_cost_usd": 0.023072,
+        "p50_latency_ms": 10368.3,
+        "p90_latency_ms": 51134.9,
+        "routed_model_distribution": {
+          "gemini-4-hydrogen": 45
+        }
+      },
+      "quadgate_ecc": {
+        "label": "quadgate_ecc (Gate 3 router)",
+        "n_tasks": 45,
+        "pass_count": 38,
+        "pass_rate": 0.844444,
+        "total_cost_usd": 1.00361,
+        "mean_cost_usd": 0.022302,
+        "p50_latency_ms": 10871.91,
+        "p90_latency_ms": 43480.47,
+        "routed_model_distribution": {
+          "gemini-4-hydrogen": 45
+        }
+      }
+    },
+    "linear_frontier_interpolated_pass_at_ecc_cost": 0.844444,
+    "ecc_minus_linear_hull_pp": 0.0,
+    "strictly_dominated_by_floor_or_mid": true,
+    "n_shared_all_4_models_tasks": 8,
+    "points_on_shared_with_carbon": {
+      "standalone_floor": {
+        "label": "gemini-3.5-flash-lite",
+        "n_tasks": 8,
+        "pass_count": 7,
+        "pass_rate": 0.875,
+        "total_cost_usd": 0.0213,
+        "mean_cost_usd": 0.002662,
+        "p50_latency_ms": 3336.42,
+        "p90_latency_ms": 5167.29,
+        "routed_model_distribution": {
+          "gemini-3.5-flash-lite": 8
+        }
+      },
+      "standalone_mid": {
+        "label": "gemini-4-hydrogen",
+        "n_tasks": 8,
+        "pass_count": 8,
+        "pass_rate": 1.0,
+        "total_cost_usd": 0.159395,
+        "mean_cost_usd": 0.019924,
+        "p50_latency_ms": 9160.53,
+        "p90_latency_ms": 45915.33,
+        "routed_model_distribution": {
+          "gemini-4-hydrogen": 8
+        }
+      },
+      "standalone_frontier": {
+        "label": "gemini-4-carbon",
+        "n_tasks": 8,
+        "pass_count": 8,
+        "pass_rate": 1.0,
+        "total_cost_usd": 0.236457,
+        "mean_cost_usd": 0.029557,
+        "p50_latency_ms": 18170.05,
+        "p90_latency_ms": 40457.49,
+        "routed_model_distribution": {
+          "gemini-4-carbon": 8
+        }
+      },
+      "quadgate_ecc": {
+        "label": "quadgate_ecc",
+        "n_tasks": 8,
+        "pass_count": 8,
+        "pass_rate": 1.0,
+        "total_cost_usd": 0.13472,
+        "mean_cost_usd": 0.01684,
+        "p50_latency_ms": 12608.55,
+        "p90_latency_ms": 18382.61,
+        "routed_model_distribution": {
+          "gemini-4-hydrogen": 8
+        }
+      }
+    }
+  }
+}

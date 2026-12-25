@@ -1,0 +1,115 @@
+{
+  "source_run_end_utc": "2026-12-25T13:11:30.085310+00:00",
+  "oof_5fold_calibration": {
+    "dataset_file": "calibration_oof_120.jsonl",
+    "dataset_sha256": "a41722e595f091ac8df729a9cc473c1e74332d9777a57746bfbf195454fba707",
+    "n_samples": 120,
+    "raw_ece": 0.209948,
+    "oof_5fold_temp_ece": 0.072073,
+    "oof_5fold_temp_ece_95ci": [
+      0.040138,
+      0.16635
+    ],
+    "fold_temperatures": [
+      3.14,
+      3.0,
+      3.3,
+      3.26,
+      3.5
+    ],
+    "oof_5fold_isotonic_ece": 0.089967,
+    "oof_5fold_isotonic_ece_95ci": [
+      0.062669,
+      0.185984
+    ],
+    "oof_isotonic_accuracy": 0.625,
+    "meets_ece_le_005_gate": false
+  },
+  "pvq_concurrency_parameter_sweep": {
+    "configurations_tested": 36,
+    "all_match_k_plus_1_atomicity_theorem": true,
+    "total_reachable_states_explored": 2102,
+    "sample_cases": [
+      {
+        "n_workers": 2,
+        "yield_boundaries": 0,
+        "lock_guarded": false,
+        "init_balance": 100,
+        "states_explored": 5,
+        "min_reachable_balance": 0,
+        "safety_violated": false,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 0,
+        "lock_guarded": false,
+        "init_balance": 150,
+        "states_explored": 5,
+        "min_reachable_balance": 50,
+        "safety_violated": false,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 0,
+        "lock_guarded": true,
+        "init_balance": 100,
+        "states_explored": 5,
+        "min_reachable_balance": 0,
+        "safety_violated": false,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 0,
+        "lock_guarded": true,
+        "init_balance": 150,
+        "states_explored": 5,
+        "min_reachable_balance": 50,
+        "safety_violated": false,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 1,
+        "lock_guarded": false,
+        "init_balance": 100,
+        "states_explored": 13,
+        "min_reachable_balance": -100,
+        "safety_violated": true,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 1,
+        "lock_guarded": false,
+        "init_balance": 150,
+        "states_explored": 13,
+        "min_reachable_balance": -50,
+        "safety_violated": true,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 1,
+        "lock_guarded": true,
+        "init_balance": 100,
+        "states_explored": 9,
+        "min_reachable_balance": 0,
+        "safety_violated": false,
+        "matches_pvq_k_plus_1_theorem": true
+      },
+      {
+        "n_workers": 2,
+        "yield_boundaries": 1,
+        "lock_guarded": true,
+        "init_balance": 150,
+        "states_explored": 9,
+        "min_reachable_balance": 50,
+        "safety_violated": false,
+        "matches_pvq_k_plus_1_theorem": true
+      }
+    ]
+  }
+}

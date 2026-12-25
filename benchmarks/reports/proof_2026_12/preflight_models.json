@@ -1,0 +1,67 @@
+{
+  "preflight_timestamp_utc": "2026-12-25T12:33:52.247314+00:00",
+  "endpoint_base": "https://generativelanguage.googleapis.com/v1beta",
+  "models": {
+    "gemini-3.5-flash-lite": {
+      "pricing_per_1m_usd": {
+        "input": 0.25,
+        "cache_read": 0.025,
+        "output": 1.5
+      },
+      "http_status": 200,
+      "public_accessible": true,
+      "model_version": "gemini-3.5-flash-lite",
+      "service_tier": "standard",
+      "thinking_config_applied": {
+        "thinkingBudget": 512
+      },
+      "probe_latency_ms": 650.88,
+      "probe_cost_usd": 3e-06
+    },
+    "gemini-4-hydrogen": {
+      "pricing_per_1m_usd": {
+        "input": 1.5,
+        "cache_read": 0.075,
+        "output": 7.5
+      },
+      "http_status": 200,
+      "public_accessible": true,
+      "model_version": "gemini-4-hydrogen",
+      "service_tier": "standard",
+      "thinking_config_applied": {
+        "thinkingBudget": 512
+      },
+      "probe_latency_ms": 1199.95,
+      "probe_cost_usd": 0.000156
+    },
+    "gemini-4-carbon": {
+      "pricing_per_1m_usd": {
+        "input": 2.0,
+        "cache_read": 0.1,
+        "output": 10.0
+      },
+      "http_status": 200,
+      "public_accessible": true,
+      "model_version": "gemini-4-carbon",
+      "service_tier": "standard",
+      "thinking_config_applied": {
+        "thinkingBudget": 512
+      },
+      "probe_latency_ms": 2241.27,
+      "probe_cost_usd": 9.8e-05
+    },
+    "gemini-decision-1": {
+      "http_status": 200,
+      "public_accessible": true,
+      "endpoint": "https://generativelanguage.googleapis.com/v1beta/decisions",
+      "probe_latency_ms": 364.81,
+      "probe_cost_usd": 9.3e-06,
+      "response_keys": [
+        "answers",
+        "usage"
+      ],
+      "note": "v1beta/decisions accessible; primary Mode 1 arms use $0 local ZeroDepDriver to isolate core GateEngine."
+    }
+  },
+  "preflight_total_cost_usd": 0.0002663
+}

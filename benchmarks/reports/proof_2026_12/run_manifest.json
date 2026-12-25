@@ -1,0 +1,19 @@
+{
+  "design_commit_sha": "8c10b7d34a9ce04313c9d47d9eace42b40854b3f",
+  "git_head_sha": "01469083ff578b7610bc1ff5fce3d8f237c2e552",
+  "quadgate_code_diff_lines": 0,
+  "timestamp_start_utc": "2026-12-25T12:33:52.246317+00:00",
+  "timestamp_end_utc": "2026-12-25T13:11:30.085310+00:00",
+  "wall_clock_seconds": 2257.84,
+  "budget_cap_usd": 7.75,
+  "preflight_spend_usd": 0.0002663,
+  "receipts_billed_spend_usd": 7.56017027,
+  "discarded_partial_pair_spend_usd": 1e-08,
+  "budget_guard_total_settled_usd": 7.56043658,
+  "halted_by_budget_cap": true,
+  "total_receipt_rows": 316,
+  "valid_receipt_sha256_rows": 316,
+  "raw_receipts_file_sha256": "0255a86aff8fdec709ab7e45c7a373ee296caa0f275014a47404871d24eb3a28",
+  "total_turn_event_rows": 2054,
+  "turn_events_file_sha256": "d1a1d0eed0d7434546388819338dc2ec5fa7f354dba13374842b0a4c8c041f96"
+}

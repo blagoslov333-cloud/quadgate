@@ -335,12 +335,15 @@ _CLAUSE_META_WORDS: frozenset[str] = frozenset(
         "draft",
         "each",
         "edit",
+        "else",
         "ensure",
         "ensuring",
         "every",
+        "execute",
         "file",
         "files",
         "fix",
+        "if",
         "implement",
         "include",
         "legal",
@@ -349,6 +352,7 @@ _CLAUSE_META_WORDS: frozenset[str] = frozenset(
         "modify",
         "must",
         "only",
+        "otherwise",
         "patch",
         "per",
         "please",
@@ -408,13 +412,18 @@ def _stem_token(token: str) -> str:
         min_rem = 4 if repl == "" and suffix.startswith("at") else 3
         if token.endswith(suffix) and len(token) - len(suffix) + len(repl) >= min_rem:
             res = token[: -len(suffix)] + repl
+            if suffix == "ing" and len(res) >= 4 and res[-1] == res[-2] and res[-1] in "bdgmnpt":
+                res = res[:-1]
             return "verif" if res in ("verify", "verifi") else res
     if token.endswith("tions") and n >= 7:
         return token[:-4]
     if token.endswith("tion") and n >= 6:
         return token[:-3]
     if token.endswith("ed") and n - 2 >= 4:
-        return token[:-2]
+        res = token[:-2]
+        if len(res) >= 4 and res[-1] == res[-2] and res[-1] in "bdgmnpt":
+            res = res[:-1]
+        return res
     if token.endswith("es") and n - 2 >= 4 and not token.endswith("ss"):
         return token[:-2]
     if token.endswith("er") and n - 2 >= 4:
@@ -435,6 +444,67 @@ def _stem_token(token: str) -> str:
 _CLAUSE_META_STEMS: frozenset[str] = _CLAUSE_META_WORDS | frozenset(
     _stem_token(w) for w in _CLAUSE_META_WORDS
 )
+
+_ABS_CLAUSE_PATH_RE = re.compile(
+    r"""(?:[A-Za-z]:[/\\]|~[/\\]|/(?:Users|home|opt|usr|var|etc|tmp|mnt|srv|Library|Applications)[/\\])[^\s"'`,;()\[\]{}]+"""
+)
+_CLAUSE_RUNNER_EXES: frozenset[str] = frozenset(
+    {
+        "python",
+        "python3",
+        "python.exe",
+        "python3.exe",
+        "py.exe",
+        "node",
+        "node.exe",
+        "pwsh",
+        "pwsh.exe",
+        "powershell",
+        "powershell.exe",
+        "bash",
+        "bash.exe",
+        "sh",
+        "cmd",
+        "cmd.exe",
+        "uv",
+        "uv.exe",
+    }
+)
+
+
+def _normalize_clause_paths(clause_text: str) -> str:
+    """Replace absolute/`~/` paths with basenames and drop redundant runner exe paths."""
+    matches = list(_ABS_CLAUSE_PATH_RE.finditer(clause_text))
+    if not matches:
+        return clause_text
+
+    def _split_trailing(raw: str) -> tuple[str, str]:
+        stripped = raw.rstrip(".,:;")
+        return stripped, raw[len(stripped) :]
+
+    non_runner_count = 0
+    for m in matches:
+        core, _ = _split_trailing(m.group(0))
+        base = core.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+        if base and base not in _CLAUSE_RUNNER_EXES:
+            non_runner_count += 1
+
+    if non_runner_count == 0:
+        for fm in _PATH_OR_FILE_RE.finditer(clause_text):
+            fbase = fm.group(0).replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if fbase and fbase not in _CLAUSE_RUNNER_EXES:
+                non_runner_count += 1
+
+    def _repl(m: re.Match[str]) -> str:
+        core, suffix = _split_trailing(m.group(0))
+        base = core.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        if not base:
+            return m.group(0)
+        if base.lower() in _CLAUSE_RUNNER_EXES and non_runner_count > 0:
+            return suffix
+        return f"{base}{suffix}"
+
+    return _ABS_CLAUSE_PATH_RE.sub(_repl, clause_text)
 
 
 def _is_recognized_file_ref(raw_path: str) -> bool:
@@ -845,7 +915,8 @@ def _score_clause_addressed(
     """Score whether a requirement clause is addressed by the provided evidence artifact."""
     if not e_tok_set and not e_all_idents:
         return 0.0
-    c_tokens, c_idents, _, _, c_stems, c_wikis = _extract_lexical_features(clause_text)
+    normalized_clause = _normalize_clause_paths(clause_text)
+    c_tokens, c_idents, _, _, c_stems, c_wikis = _extract_lexical_features(normalized_clause)
 
     content_tokens = [tok for tok in c_tokens if tok not in _CLAUSE_META_STEMS]
     key_tokens = content_tokens if content_tokens else c_tokens

@@ -20,6 +20,7 @@ import time
 import tokenize
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -68,6 +69,8 @@ from quadgate.index.sqlite_fts import (
 )
 from quadgate.index.state_graph import StateGraphStore
 from quadgate.kernel.calibration import CalibrationEngine
+from quadgate.kernel.model_catalog import get_live_model_catalog
+from quadgate.pvq.ast_cache import PvqTwoLayerCache
 from quadgate.pvq.locks import (
     check_atomicity_yield_parity,
     load_invariants_lock,
@@ -282,6 +285,7 @@ _CLAUSE_FILLER_VERBS = frozenset(
         "edit",
         "ensure",
         "ensuring",
+        "execute",
         "fix",
         "implement",
         "include",
@@ -320,6 +324,123 @@ _CLAUSE_INTRO_META_TOKENS = frozenset(
         "vault",
     }
 )
+_CLAUSE_CONDITIONAL_META_TOKENS = frozenset({"if", "else", "otherwise"})
+_ABS_CLAUSE_PATH_RE = re.compile(
+    r"""(?:[A-Za-z]:[/\\]|~[/\\]|/(?:Users|home|opt|usr|var|etc|tmp|mnt|srv|Library|Applications)[/\\])[^\s"'`,;()\[\]{}]+"""
+)
+_CLAUSE_RUNNER_EXES = frozenset(
+    {
+        "python",
+        "python3",
+        "python.exe",
+        "python3.exe",
+        "py.exe",
+        "node",
+        "node.exe",
+        "pwsh",
+        "pwsh.exe",
+        "powershell",
+        "powershell.exe",
+        "bash",
+        "bash.exe",
+        "sh",
+        "cmd",
+        "cmd.exe",
+        "uv",
+        "uv.exe",
+    }
+)
+_PROHIBITION_CLAUSE_RE = re.compile(
+    r"^\s*(?:do\s+not|don'?t|never|avoid|must\s+not|should\s+not|"
+    r"не\s+[\u0400-\u04FFa-zA-Z]|никога\s+не\b|избягвай\b)\b",
+    re.IGNORECASE,
+)
+_CYRILLIC_CHAR_RE = re.compile(r"[\u0400-\u04FF]")
+_UNICODE_WORD_RE = re.compile(r"[A-Za-z\u0400-\u04FF0-9_]+")
+_TALKER_USER_UTTERANCE_RE = re.compile(
+    r'^\s*(?:\[[^\]]+\]\s*)?user:\s*"(.*)"\s*$',
+    re.MULTILINE,
+)
+_BG_IMPERATIVE_VERBS = (
+    r"добави|създай|напиши|обнови|редактирай|промени|оправи|поправи|коригирай|"
+    r"премахни|изтрий|рефакторирай|реализирай|имплементирай|пусн[иа]|изпълни|"
+    r"провери|валидирай|тествай|документирай|конфигурирай|мигрирай"
+)
+_BG_CONJUNCTION_SPLIT_RE = re.compile(
+    rf"(?:\s*,\s*|\s+)(?:и(?:\s+след\s+това|\s+после|\s+също)?|а\s+после|след\s+това)\s+"
+    rf"(?=(?:моля\s+)?(?:{_BG_IMPERATIVE_VERBS})\b)",
+    re.IGNORECASE,
+)
+_BG_COMMA_VERB_SPLIT_RE = re.compile(
+    rf",\s+(?=(?:{_BG_IMPERATIVE_VERBS})\b)",
+    re.IGNORECASE,
+)
+_BG_TEST_DELIVERABLE_RE = re.compile(
+    r"\b(?:тест|тестове|тестовете|тествай|юнит|unit\s+тест\w*)\b",
+    re.IGNORECASE,
+)
+_BG_DOC_DELIVERABLE_RE = re.compile(
+    r"\b(?:документац\w*|документирай|чейнджлог\w*|рийдми|changelog|readme)\b",
+    re.IGNORECASE,
+)
+_BG_MIGRATION_DELIVERABLE_RE = re.compile(
+    r"\b(?:миграц\w*)\b",
+    re.IGNORECASE,
+)
+_PENDING_ASYNC_TOOL_EVIDENCE_RE = re.compile(
+    r"Executed\s+tools\s*:[^\n]*\b(?:schedule|invoke_subagent|async_queue|run_workflow)\b",
+    re.IGNORECASE,
+)
+_EXTERNAL_BLOCK_MARKER_RE = re.compile(
+    r"(?:\b(?:WAITING_HITL|QUOTA_CONFIRMATION_REQUIRED|QUOTA_COOLDOWN|"
+    r"HUMAN_APPROVAL_REQUIRED|PAYMENT_REQUIRED|CAPTCHA|reCAPTCHA|hCaptcha)\b|"
+    r"Cloudflare\s+Turnstile|verify\s+you\s+are\s+human)",
+    re.IGNORECASE,
+)
+_EXIT0_SILENT_STOP_PROMPT_RE = re.compile(
+    r"\bif\s+(?:the\s+)?(?:exit[\s_]?code(?:_hint)?|return[\s_]?code|status[\s_]?code)\s*"
+    r"(?:is|==|=|:)\s*`?0`?\s*,\s*(?:then\s+)?"
+    r"(?:stop(?:\s+(?:silently|cleanly|immediately))?|halt|exit|do\s+nothing|skip)\b",
+    re.IGNORECASE,
+)
+_EXIT0_EVIDENCE_RE = re.compile(
+    r"(?:(?:exit(?:ed)?(?:\s+with)?[\s_]*(?:code|status)?(?:_hint)?|return[\s_]*code)\s*"
+    r"(?:is|==|=|:|was)?\s*`?0`?(?!\d)|\bsilent_ok\b)",
+    re.IGNORECASE,
+)
+
+
+class StopOracleState(StrEnum):
+    """Tri-State Gate 4 Stop Audit directive classification."""
+
+    SATISFIED = "SATISFIED"
+    FAILED_ACTIONABLE = "FAILED_ACTIONABLE"
+    PENDING_OR_EXTERNAL_BLOCK = "PENDING_OR_EXTERNAL_BLOCK"
+_CONDITIONAL_CLAUSE_RE = re.compile(
+    r"^\s*(?:if\b|else\b|otherwise\b|in\s+case\b|on\s+(?:error|failure|success)\b)",
+    re.IGNORECASE,
+)
+_RUNTIME_BRANCH_CUE_RE = re.compile(
+    r"\b(?:exit[\s_]?code(?:_hint)?|return[\s_]?code|status[\s_]?code|"
+    r"stop\s+(?:silently|cleanly|immediately)|halt\b|abort\b|do\s+nothing|"
+    r"otherwise\b|else\b|tamper_alert|integrity\s+error|any\s+(?:integrity\s+)?error\s+occurs|"
+    r"if\s+(?:it\s+)?(?:fails?|succeeds?|passes?))\b",
+    re.IGNORECASE,
+)
+_ERROR_ONLY_GUARD_RE = re.compile(
+    r"^\s*(?:if\s+(?:any\s+)?(?:integrity\s+|fatal\s+|runtime\s+)?(?:error|failure|exception|tamper\w*)\b|"
+    r"on\s+(?:error|failure)\b|in\s+case\s+of\s+(?:an?\s+)?(?:error|failure)\b)",
+    re.IGNORECASE,
+)
+_SILENT_STOP_BRANCH_RE = re.compile(
+    r"^\s*if\s+(?P<cond>[^,;]{3,160}?)\s*,\s*(?:then\s+)?"
+    r"(?:stop(?:\s+(?:silently|cleanly|immediately))?|"
+    r"halt(?:\s+(?:silently|immediately))?|"
+    r"exit(?:\s+(?:silently|cleanly))?|"
+    r"do\s+nothing|skip(?:\s+the\s+rest)?|no\s+(?:further\s+)?action)\s*$",
+    re.IGNORECASE,
+)
+_CODE_DIFF_HINT_RE = re.compile(r"(?m)^(?:--- |\+\+\+ |@@ |def |class |function |export )")
 _KNOWN_CLAUSE_FILE_EXTS = frozenset(
     {
         "py",
@@ -498,6 +619,95 @@ def load_calibrated_priors(path: str | Path) -> dict[str, Any]:
             f"Calibrated priors file {resolved} must deserialize to a mapping."
         )
     return loaded
+
+
+_DREAM_POLICY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def _dream_policy_file() -> Path:
+    override = os.environ.get("QUADGATE_DREAM_POLICY_PATH", "").strip()
+    if override:
+        return Path(override)
+    return Path.home() / ".gemini" / "antigravity" / "plugin_data" / "sim" / "active_policy.json"
+
+
+def _resolve_dream_rsi_policy(
+    session_id: str,
+) -> tuple[dict[str, Any] | None, str, dict[str, Any] | None]:
+    """Fail-open, mtime-cached Dream-RSI active/canary policy resolver (<0.05ms)."""
+    path = _dream_policy_file()
+    key = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        return None, "disabled", None
+
+    cached = _DREAM_POLICY_CACHE.get(key)
+    if cached is not None and cached[0] == st.st_mtime:
+        state = cached[1]
+    else:
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None, "disabled", None
+        if not isinstance(state, dict):
+            return None, "disabled", None
+        _DREAM_POLICY_CACHE[key] = (st.st_mtime, state)
+
+    status = str(state.get("status") or "baseline_only")
+    baseline = state.get("baseline") if isinstance(state.get("baseline"), dict) else None
+    if status == "canary" and isinstance(state.get("candidate"), dict):
+        pct = max(0, min(50, int(state.get("canary_pct", 5))))
+        digest = hashlib.sha256(str(session_id or "").encode("utf-8")).hexdigest()
+        bucket = int(digest[:8], 16) % 100
+        if bucket < pct:
+            return state["candidate"], "candidate", baseline
+        return baseline, "baseline_shadow", state["candidate"]
+    if status == "promoted" and baseline is not None:
+        return baseline, "promoted", None
+    return None, "disabled", None
+
+
+def _apply_dream_tier_floor(
+    tier: ModelTier,
+    r_hist: float,
+    policy: dict[str, Any] | None,
+) -> ModelTier:
+    if not isinstance(policy, dict):
+        return tier
+    try:
+        thresh = max(0.05, min(0.95, float(policy.get("gate3_r_hist_promote", 0.35))))
+    except (TypeError, ValueError):
+        return tier
+    if r_hist >= min(0.95, thresh + 0.20):
+        return ModelTier.FRONTIER
+    if r_hist >= thresh and tier == ModelTier.FLOOR:
+        return ModelTier.MID
+    return tier
+
+
+def _log_dream_shadow_divergence(
+    session_id: str,
+    policy_id: str,
+    baseline_decision: dict[str, Any],
+    candidate_decision: dict[str, Any],
+) -> None:
+    if baseline_decision == candidate_decision:
+        return
+    try:
+        log_path = _dream_policy_file().parent / "canary_shadow.jsonl"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "conversation_id": session_id,
+            "policy_id": policy_id,
+            "baseline": baseline_decision,
+            "candidate": candidate_decision,
+        }
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def _compile_glob(pattern: str) -> re.Pattern[str]:
@@ -1085,12 +1295,36 @@ def _tokenize_clause_words(text: str) -> tuple[list[str], set[str]]:
     return tokens, stems
 
 
+def _unwrap_voice_or_talker_prompt(raw_prompt: str | None) -> str:
+    """Strip `<talker_agent_context>` history & `<voice_instructions>` down to the active user utterance."""
+    if not raw_prompt:
+        return ""
+    text = raw_prompt.strip()
+    if "<talker_agent_context>" in text or "<voice_instructions>" in text:
+        utterances = [
+            m.group(1).strip()
+            for m in _TALKER_USER_UTTERANCE_RE.finditer(text)
+            if m.group(1).strip()
+        ]
+        if utterances:
+            return utterances[-1]
+        cleaned = re.sub(r"<voice_instructions>[\s\S]*?</voice_instructions>", "", text)
+        cleaned = re.sub(
+            r"</?(?:talker_agent_context|USER_REQUEST|ADDITIONAL_METADATA)>",
+            "",
+            cleaned,
+        )
+        return cleaned.strip()
+    return text
+
+
 def _extract_atomic_clauses(prompt_text: str) -> list[str]:
-    if not prompt_text or not prompt_text.strip():
+    unwrapped = _unwrap_voice_or_talker_prompt(prompt_text)
+    if not unwrapped or not unwrapped.strip():
         return []
 
     clauses: list[str] = []
-    for raw_line in prompt_text.splitlines():
+    for raw_line in unwrapped.splitlines():
         line = raw_line.strip()
         if not line:
             continue
@@ -1102,33 +1336,192 @@ def _extract_atomic_clauses(prompt_text: str) -> list[str]:
             if not semi:
                 continue
             # Split multi-sentence lines cleanly while preserving file names like auth.py
-            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", semi)
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z\u0410-\u042F])", semi)
             for sent in sentences:
                 sent_clean = sent.strip()
                 if not sent_clean:
                     continue
-                # Split comma-separated imperative lists (", update X", ", and add Y")
-                parts = _CLAUSE_CONJUNCTION_SPLIT_RE.split(sent_clean)
+                # Split English and Bulgarian conjunction/comma imperative lists
+                parts: list[str] = []
+                for en_part in _CLAUSE_CONJUNCTION_SPLIT_RE.split(sent_clean):
+                    parts.extend(_BG_CONJUNCTION_SPLIT_RE.split(en_part))
                 for part in parts:
-                    sub_parts = re.split(
+                    en_subs = re.split(
                         r",\s+(?=(?:add|build|check|configure|create|delete|document|edit|"
                         r"ensure|fix|implement|include|migrate|modify|patch|refactor|"
                         r"remove|rename|rewrite|run|test|update|validate|verify|write)\b)",
                         part,
                         flags=re.IGNORECASE,
                     )
+                    sub_parts: list[str] = []
+                    for es in en_subs:
+                        sub_parts.extend(_BG_COMMA_VERB_SPLIT_RE.split(es))
                     for sp in sub_parts:
                         cleaned = sp.strip().strip(".").strip()
-                        cleaned = re.sub(r"^(?:and|then|also)\s+", "", cleaned, flags=re.IGNORECASE)
+                        cleaned = re.sub(
+                            r"^(?:and|then|also|и|след\s+това|после|също)\s+",
+                            "",
+                            cleaned,
+                            flags=re.IGNORECASE,
+                        )
                         if len(cleaned) >= 4:
                             clauses.append(cleaned)
     return list(dict.fromkeys(clauses))[:16]
 
 
+def _normalize_clause_paths_for_scoring(clause: str) -> str:
+    """Replace absolute/`~/` paths with basenames and drop redundant runner exe paths."""
+    matches = list(_ABS_CLAUSE_PATH_RE.finditer(clause))
+    if not matches:
+        return clause
+
+    def _split_trailing(raw: str) -> tuple[str, str]:
+        stripped = raw.rstrip(".,:;")
+        return stripped, raw[len(stripped) :]
+
+    non_runner_count = 0
+    for m in matches:
+        core, _ = _split_trailing(m.group(0))
+        base = core.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+        if base and base not in _CLAUSE_RUNNER_EXES:
+            non_runner_count += 1
+
+    if non_runner_count == 0:
+        for fm in _PATH_MENTION_RE.finditer(clause):
+            fbase = fm.group(0).replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if fbase and fbase not in _CLAUSE_RUNNER_EXES:
+                non_runner_count += 1
+
+    def _repl(m: re.Match[str]) -> str:
+        core, suffix = _split_trailing(m.group(0))
+        base = core.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        if not base:
+            return m.group(0)
+        if base.lower() in _CLAUSE_RUNNER_EXES and non_runner_count > 0:
+            return suffix
+        return f"{base}{suffix}"
+
+    return _ABS_CLAUSE_PATH_RE.sub(_repl, clause)
+
+
+def _score_cyrillic_clause_coverage(
+    normalized_clause: str,
+    evidence_text: str,
+    c_tokens: list[str],
+    c_stems: set[str],
+    e_token_set: set[str],
+    e_stems: set[str],
+) -> float:
+    """Evaluate cross-script Cyrillic/Bulgarian clause satisfaction against code/tool evidence."""
+    # 1. Explicit file stem targets (e.g. `auth.py`, `gateway.py`, `CHANGELOG.md`) must appear in evidence.
+    if c_stems and not c_stems.issubset(e_stems):
+        stem_recall = len(c_stems & e_stems) / len(c_stems)
+        return 0.25 * stem_recall
+
+    # 2. Explicit Bulgarian engineering deliverable categories (unit tests, docs/changelog, migrations).
+    if _BG_TEST_DELIVERABLE_RE.search(normalized_clause):
+        has_test_evidence = (
+            bool(e_token_set & {"test", "tests", "pytest", "unittest", "vitest", "jest"})
+            or any("test" in s or "spec" in s for s in e_stems)
+        )
+        if not has_test_evidence:
+            return 0.20
+
+    if _BG_DOC_DELIVERABLE_RE.search(normalized_clause):
+        ev_low = evidence_text.lower()
+        has_doc_evidence = (
+            bool((e_token_set | e_stems) & {"changelog", "readme", "docs", "doc", "markdown", "md"})
+            or ".md" in ev_low
+        )
+        if not has_doc_evidence:
+            return 0.20
+
+    if _BG_MIGRATION_DELIVERABLE_RE.search(normalized_clause):
+        has_mig_evidence = bool(
+            (e_token_set | e_stems) & {"migration", "migrations", "alembic", "sql", "schema"}
+        )
+        if not has_mig_evidence:
+            return 0.20
+
+    # 3. Any explicit non-trivial ASCII code identifiers mentioned inside the Bulgarian clause.
+    ignored_ascii = _KNOWN_CLAUSE_FILE_EXTS | {"unit", "api", "cli", "app", "code"}
+    explicit_ascii = [
+        tok for tok in c_tokens if tok not in ignored_ascii and not tok.isdigit() and len(tok) >= 3
+    ]
+    if explicit_ascii:
+        e_prefixes5 = {et[:5] for et in e_token_set if len(et) >= 5}
+        ascii_hits = sum(
+            1
+            for tok in explicit_ascii
+            if tok in e_token_set
+            or tok in e_stems
+            or (len(tok) >= 5 and tok[:5] in e_prefixes5)
+        )
+        if ascii_hits == 0:
+            return 0.30
+
+    return 0.95
+
+
+def classify_stop_oracle_state(event: GateEvent) -> StopOracleState:
+    """Classify a Gate 4 StopEvent into SATISFIED, PENDING_OR_EXTERNAL_BLOCK, or FAILED_ACTIONABLE."""
+    meta = event.metadata or {}
+    if meta.get("fullyIdle") is False or meta.get("fully_idle") is False:
+        return StopOracleState.PENDING_OR_EXTERNAL_BLOCK
+
+    diff_ev = event.diff_text or ""
+    tool_low = (event.tool_name or "").strip().lower()
+    raw_work_tools = meta.get("work_tools") or meta.get("workTools") or []
+    work_tool_set = (
+        {str(t).strip().lower() for t in raw_work_tools if isinstance(t, str)}
+        if isinstance(raw_work_tools, list)
+        else set()
+    )
+    async_parking_tools = {"schedule", "invoke_subagent", "async_queue", "run_workflow"}
+    if (
+        tool_low in async_parking_tools
+        or bool(work_tool_set & async_parking_tools)
+        or (not event.touched_files and bool(_PENDING_ASYNC_TOOL_EVIDENCE_RE.search(diff_ev)))
+        or bool(_EXTERNAL_BLOCK_MARKER_RE.search(diff_ev))
+        or str(meta.get("stop_state") or "").upper() in {
+            "WAITING_HITL",
+            "CAPTCHA",
+            "QUOTA_CONFIRMATION_REQUIRED",
+            "PENDING_OR_EXTERNAL_BLOCK",
+        }
+    ):
+        return StopOracleState.PENDING_OR_EXTERNAL_BLOCK
+
+    raw_prompt = _STAGE2C_BYPASS_TAG_RE.sub("", event.prompt_text or "").strip()
+    unwrapped = _unwrap_voice_or_talker_prompt(raw_prompt)
+    if not unwrapped:
+        return StopOracleState.SATISFIED
+
+    # Exit-code-gated sidecar instructions (`If exit code is 0, stop silently`) when exit code 0 occurred
+    if _EXIT0_SILENT_STOP_PROMPT_RE.search(unwrapped) and (
+        meta.get("exit_code") == 0 or bool(_EXIT0_EVIDENCE_RE.search(diff_ev))
+    ):
+        return StopOracleState.SATISFIED
+
+    # Short conversational / voice utterances (`<= 4` words) when no explicit file targets were missed
+    words = _UNICODE_WORD_RE.findall(unwrapped)
+    if len(words) <= 4:
+        _, p_stems = _tokenize_clause_words(unwrapped)
+        if not p_stems:
+            return StopOracleState.SATISFIED
+        ev_combined = "\n".join([diff_ev, *event.touched_files])
+        _, ev_stems = _tokenize_clause_words(ev_combined)
+        if p_stems.issubset(ev_stems):
+            return StopOracleState.SATISFIED
+
+    return StopOracleState.FAILED_ACTIONABLE
+
+
 def _score_zero_dep_clause_coverage(clause: str, evidence_text: str) -> float:
     if not evidence_text.strip():
         return 0.0
-    c_tokens, c_stems = _tokenize_clause_words(clause)
+    normalized_clause = _normalize_clause_paths_for_scoring(clause)
+    c_tokens, c_stems = _tokenize_clause_words(normalized_clause)
     e_tokens, e_stems = _tokenize_clause_words(evidence_text)
     e_token_set = set(e_tokens)
     if e_token_set & {"def", "fn", "func"}:
@@ -1141,6 +1534,17 @@ def _score_zero_dep_clause_coverage(clause: str, evidence_text: str) -> float:
         e_token_set.update({"redact", "redacted", "redacting", "redaction"})
     if e_stems:
         e_token_set.update({"file", "module"})
+
+    if _CYRILLIC_CHAR_RE.search(normalized_clause):
+        return _score_cyrillic_clause_coverage(
+            normalized_clause,
+            evidence_text,
+            c_tokens,
+            c_stems,
+            e_token_set,
+            e_stems,
+        )
+
     e_prefixes5 = {et[:5] for et in e_token_set if len(et) >= 5}
 
     key_tokens = (
@@ -1165,7 +1569,9 @@ def _score_zero_dep_clause_coverage(clause: str, evidence_text: str) -> float:
         if filtered:
             key_tokens = filtered
     else:
-        filtered_non_meta = [t for t in key_tokens if t != "period"]
+        filtered_non_meta = [
+            t for t in key_tokens if t != "period" and t not in _CLAUSE_CONDITIONAL_META_TOKENS
+        ]
         if filtered_non_meta:
             key_tokens = filtered_non_meta
 
@@ -1194,6 +1600,49 @@ def _score_zero_dep_clause_coverage(clause: str, evidence_text: str) -> float:
         return min(1.0, tok_recall * 0.90 + 0.20 * stem_recall)
 
     return min(1.0, tok_recall)
+
+
+def _score_silent_stop_conditional_clause(clause: str, evidence_text: str) -> float | None:
+    """Return condition coverage when `clause` is a stop/no-op branch whose condition is met."""
+    match = _SILENT_STOP_BRANCH_RE.match(clause.strip())
+    if not match:
+        return None
+    cond_cov = _score_zero_dep_clause_coverage(match.group("cond"), evidence_text)
+    if cond_cov >= 0.85:
+        return cond_cov
+    return None
+
+
+def _partition_directive_clauses(
+    clauses: list[str],
+    *,
+    has_code_mutations: bool,
+) -> tuple[list[str], list[int], list[int], bool, bool]:
+    """Filter prohibition guardrails and detect mutually-exclusive runtime branch sets."""
+    active_clauses = [c for c in clauses if not _PROHIBITION_CLAUSE_RE.match(c)]
+    if not active_clauses:
+        return [], [], [], False, False
+
+    cond_indices: list[int] = []
+    uncond_indices: list[int] = []
+    for idx, c in enumerate(active_clauses):
+        if _CONDITIONAL_CLAUSE_RE.match(c):
+            cond_indices.append(idx)
+        else:
+            uncond_indices.append(idx)
+
+    has_runtime_cues = any(
+        _RUNTIME_BRANCH_CUE_RE.search(active_clauses[i]) for i in cond_indices
+    )
+    is_branch_group = len(cond_indices) >= 2 and (has_runtime_cues or not has_code_mutations)
+    is_optional_error_guard = (
+        not is_branch_group
+        and not has_code_mutations
+        and len(uncond_indices) >= 1
+        and len(cond_indices) == 1
+        and bool(_ERROR_ONLY_GUARD_RE.match(active_clauses[cond_indices[0]]))
+    )
+    return active_clauses, uncond_indices, cond_indices, is_branch_group, is_optional_error_guard
 
 
 def _sigmoid(x: float) -> float:
@@ -1500,6 +1949,7 @@ class GateEngine:
         self.last_pvq_healing_telemetry: dict[str, Any] | None = None
         self.last_tier2_job_ids: list[str] = []
         self._last_gate4_pvq_lock_tamper: bool = False
+        self._pvq_cache = PvqTwoLayerCache()
 
     def _workspace_has_private_files(self, workspace_root: str) -> bool:
         if not workspace_root:
@@ -3236,27 +3686,8 @@ class GateEngine:
         return self.tiers.frontier
 
     @staticmethod
-    def _swarm_model_for_tier(tier: ModelTier, requested_model: object = None) -> str:
-        frontier_explicit = {
-            "gemini-4-argon-high",
-            "gemini-4-argon-medium",
-            "gemini-4-carbon-high",
-            "gemini-4-carbon-medium",
-            "gemini-4-hydrogen-high",
-            "gemini-4-hydrogen-medium",
-            "gemini-4-hydrogen-xhigh",
-            "claude-opus-5-5-high",
-            "claude-opus-5-5-medium",
-            "gemini-pro-orchestrator",
-            "gemini-pro-orchestrator-argon",
-        }
-        if tier == ModelTier.FLOOR:
-            return os.environ.get("QUADGATE_SWARM_FLOOR_MODEL", "gemini-3.8-flash-low")
-        if tier == ModelTier.MID:
-            return os.environ.get("QUADGATE_SWARM_MID_MODEL", "gemini-3.8-flash-high")
-        if isinstance(requested_model, str) and requested_model.strip() in frontier_explicit:
-            return requested_model.strip()
-        return os.environ.get("QUADGATE_SWARM_FRONTIER_MODEL", "gemini-4-argon-high")
+    def _swarm_model_for_tier(tier: ModelTier, requested_model: object = None) -> str | None:
+        return get_live_model_catalog().resolve_swarm_gate3(tier, requested_model)
 
     async def evaluate_gate3_subagent(self, event: GateEvent) -> GateVerdict:
         """Select lowest-cost model tier satisfying graph-weighted ECC equation."""
@@ -3443,13 +3874,58 @@ class GateEngine:
                 selected_ecc = ecc_k
                 break
 
+        dream_policy, dream_arm, dream_peer = _resolve_dream_rsi_policy(event.session_id)
+        dream_note = ""
+        if dream_policy is not None and dream_arm in {"candidate", "promoted", "baseline_shadow"}:
+            base_tier_before_dream = selected_tier
+            if dream_arm in {"candidate", "promoted"}:
+                selected_tier = _apply_dream_tier_floor(selected_tier, r_hist, dream_policy)
+                dream_note = f", dream={dream_policy.get('policy_id', 'active')}:{dream_arm}"
+                if dream_arm == "candidate" and dream_peer is not None:
+                    base_peer_tier = _apply_dream_tier_floor(base_tier_before_dream, r_hist, dream_peer)
+                    _log_dream_shadow_divergence(
+                        event.session_id,
+                        str(dream_policy.get("policy_id") or "candidate"),
+                        {"tier": base_peer_tier.value},
+                        {"tier": selected_tier.value},
+                    )
+            elif dream_arm == "baseline_shadow" and dream_peer is not None:
+                cand_shadow_tier = _apply_dream_tier_floor(base_tier_before_dream, r_hist, dream_peer)
+                _log_dream_shadow_divergence(
+                    event.session_id,
+                    str(dream_peer.get("policy_id") or "candidate"),
+                    {"tier": selected_tier.value},
+                    {"tier": cand_shadow_tier.value},
+                )
+
         updated_tool_args = dict(event.tool_args)
+        if (
+            event.tool_name == "swarm"
+            and dream_policy is not None
+            and dream_arm in {"candidate", "promoted"}
+            and isinstance(updated_tool_args.get("n"), int)
+        ):
+            try:
+                max_w = max(1, min(3, int(dream_policy.get("max_workers", 3))))
+                updated_tool_args["n"] = min(updated_tool_args["n"], max_w)
+            except (TypeError, ValueError):
+                pass
+        selected_model: str | None
         if event.tool_name == "swarm":
+            raw_req_model = event.tool_args.get("model")
+            req_role = get_live_model_catalog().parse_virtual_role(raw_req_model)
+            if req_role in {"planner", "critic"}:
+                selected_tier = ModelTier.FRONTIER
+            elif req_role == "executor" and selected_tier == ModelTier.FLOOR:
+                selected_tier = ModelTier.MID
             selected_model = self._swarm_model_for_tier(
                 selected_tier,
-                event.tool_args.get("model"),
+                raw_req_model,
             )
-            updated_tool_args["model"] = selected_model
+            if selected_model is not None:
+                updated_tool_args["model"] = selected_model
+            else:
+                updated_tool_args.pop("model", None)
             if "Model" not in event.tool_args:
                 updated_tool_args.pop("Model", None)
         else:
@@ -3469,7 +3945,7 @@ class GateEngine:
             reason=(
                 f"Gate3 ECC selected tier={selected_tier.value} model={selected_model} "
                 f"(B={blast_radius:.2f}, R_hist={r_hist:.2f}, P_eff={selected_p_eff:.3f}, "
-                f"ECC={selected_ecc:.3f} vs frontier={ecc_frontier:.3f}, max_I={max_inv:.3f})"
+                f"ECC={selected_ecc:.3f} vs frontier={ecc_frontier:.3f}, max_I={max_inv:.3f}{dream_note})"
             ),
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )
@@ -3507,6 +3983,20 @@ class GateEngine:
                 try:
                     await asyncio.to_thread(py_compile.compile, str(candidate), doraise=True)
                 except (py_compile.PyCompileError, SyntaxError, OSError) as exc:
+                    # Antigravity run_workflow scripts legitimately use top-level await.
+                    if "'await' outside function" in str(exc) and "workflows" in candidate.parts:
+                        try:
+                            src_txt = candidate.read_text(encoding="utf-8", errors="replace")
+                            if any(tok in src_txt for tok in ("parallel(", "agent(", "phase(")):
+                                compile(
+                                    src_txt,
+                                    str(candidate),
+                                    "exec",
+                                    flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
+                                )
+                                continue
+                        except (SyntaxError, OSError):
+                            pass
                     return f"Truth oracle failed for {raw!r}: {exc}", [raw], False
                 continue
 
@@ -4706,10 +5196,12 @@ class GateEngine:
             except Exception:  # noqa: BLE001
                 parsed = raw_spec  # type: ignore[assignment]
 
-            receipt = runner.run(
+            receipt = self._pvq_cache.solve_tier1_cached(
+                runner,
                 parsed,
                 workspace_root=event.workspace_root,
                 workspace_hash=ws_hash,
+                spec_id_hint=spec_id_hint,
             )
             receipts.append(receipt)
             if receipt.triad is not None:
@@ -5192,19 +5684,48 @@ class GateEngine:
                 t0=t0,
             )
 
-        cleaned_prompt_for_clauses = _STAGE2C_BYPASS_TAG_RE.sub("", event.prompt_text or "").strip()
+        cleaned_prompt_for_clauses = _unwrap_voice_or_talker_prompt(
+            _STAGE2C_BYPASS_TAG_RE.sub("", event.prompt_text or "").strip()
+        )
+        oracle_pre_state = classify_stop_oracle_state(event)
+        if oracle_pre_state in {
+            StopOracleState.PENDING_OR_EXTERNAL_BLOCK,
+            StopOracleState.SATISFIED,
+        }:
+            if not deterministic_domination_allows(pvq_passed, 1.0):
+                return await self._handle_gate4_failure_verdict(
+                    event,
+                    pvq_error or "PVQ Triad formal verification failed.",
+                    failed_files=pvq_failed_files or None,
+                    t0=t0,
+                )
+            allow_reason = pvq_reason or oracle_pre_state.value
+            return await self._finalize_gate4_allow(
+                event,
+                pvq_receipts,
+                pvq_reason=allow_reason,
+                cloud_egress_allowed=True,
+                t0=t0,
+            )
+
         _, _, has_unified_diff = _extract_diff_added_and_removed(event.diff_text or "")
         is_readonly_summary_turn = (
             not event.touched_files
             and not _extract_target_paths(event)
             and not has_unified_diff
-            and bool((event.diff_text or "").strip())
-            and (
-                (event.diff_text or "").lstrip().startswith("Executed tools:")
-                or bool(_READONLY_INFO_PROMPT_RE.match(cleaned_prompt_for_clauses))
-            )
+            and bool(_READONLY_INFO_PROMPT_RE.match(cleaned_prompt_for_clauses))
         )
-        clauses = [] if is_readonly_summary_turn else _extract_atomic_clauses(cleaned_prompt_for_clauses)
+        raw_clauses = (
+            []
+            if is_readonly_summary_turn
+            else _extract_atomic_clauses(cleaned_prompt_for_clauses)
+        )
+        has_code_mutations = bool(event.touched_files) or bool(
+            event.diff_text and _CODE_DIFF_HINT_RE.search(event.diff_text)
+        )
+        clauses, uncond_indices, cond_indices, is_branch_group, is_optional_error_guard = (
+            _partition_directive_clauses(raw_clauses, has_code_mutations=has_code_mutations)
+        )
         if not clauses:
             if not deterministic_domination_allows(pvq_passed, 1.0):
                 return await self._handle_gate4_failure_verdict(
@@ -5261,35 +5782,89 @@ class GateEngine:
                 cloud_egress_allowed=cloud_egress_allowed,
             )
 
+            is_zero_dep_scoring = (
+                type(active_driver) is ZeroDepDriver
+                or self._last_classify_used_fallback
+                or (
+                    isinstance(active_driver, LocalOnnxDriver)
+                    and active_driver.fallback_to_zero_dep
+                    and active_driver._session is None
+                )
+            )
+            cond_index_set = set(cond_indices)
             clause_scores: list[float] = []
             for idx, clause in enumerate(clauses):
                 dp = driver_probs.get(f"clause:{idx}", 0.0)
                 cov = _score_zero_dep_clause_coverage(clause, evidence_text)
-                if type(active_driver) is ZeroDepDriver or self._last_classify_used_fallback:
+                if is_zero_dep_scoring:
                     if cov >= 0.85:
-                        clause_scores.append(min(1.0, max(dp, 0.30 * dp + 0.70 * cov)))
+                        score = min(1.0, max(dp, 0.30 * dp + 0.70 * cov))
                     else:
-                        clause_scores.append(min(1.0, 0.30 * dp + 0.70 * cov))
+                        score = min(1.0, 0.30 * dp + 0.70 * cov)
                 elif cov >= 0.90:
-                    clause_scores.append(min(1.0, max(dp, 0.30 * dp + 0.70 * cov)))
+                    score = min(1.0, max(dp, 0.30 * dp + 0.70 * cov))
                 else:
-                    clause_scores.append(dp)
+                    score = dp
+                if idx in cond_index_set:
+                    silent_score = _score_silent_stop_conditional_clause(clause, evidence_text)
+                    if silent_score is not None:
+                        score = max(score, silent_score)
+                clause_scores.append(score)
 
-            p_completeness = sum(clause_scores) / len(clause_scores)
-            unaddressed_clauses = [
-                clauses[idx]
-                for idx, score in enumerate(clause_scores)
-                if score < 0.60
-            ]
-            if (
-                p_completeness < self.thresholds.gate4_completeness_min
-                and not unaddressed_clauses
-            ):
+            if is_branch_group:
+                effective_scores = [clause_scores[i] for i in uncond_indices]
+                branch_best = max(clause_scores[i] for i in cond_indices)
+                effective_scores.append(branch_best)
+                p_completeness = sum(effective_scores) / len(effective_scores)
+                unaddressed_clauses = [
+                    clauses[i] for i in uncond_indices if clause_scores[i] < 0.60
+                ]
+                if branch_best < 0.60:
+                    unaddressed_clauses.extend(clauses[i] for i in cond_indices)
+                if (
+                    p_completeness < self.thresholds.gate4_completeness_min
+                    and not unaddressed_clauses
+                ):
+                    unaddressed_clauses = [
+                        clauses[i]
+                        for i in uncond_indices
+                        if clause_scores[i] < self.thresholds.gate4_completeness_min
+                    ]
+                    if branch_best < self.thresholds.gate4_completeness_min:
+                        unaddressed_clauses.extend(clauses[i] for i in cond_indices)
+                    if not unaddressed_clauses:
+                        unaddressed_clauses = list(clauses)
+            elif is_optional_error_guard:
+                eval_indices = uncond_indices
+                p_completeness = sum(clause_scores[i] for i in eval_indices) / len(eval_indices)
+                unaddressed_clauses = [
+                    clauses[i] for i in eval_indices if clause_scores[i] < 0.60
+                ]
+                if (
+                    p_completeness < self.thresholds.gate4_completeness_min
+                    and not unaddressed_clauses
+                ):
+                    unaddressed_clauses = [
+                        clauses[i]
+                        for i in eval_indices
+                        if clause_scores[i] < self.thresholds.gate4_completeness_min
+                    ] or [clauses[i] for i in eval_indices]
+            else:
+                p_completeness = sum(clause_scores) / len(clause_scores)
                 unaddressed_clauses = [
                     clauses[idx]
                     for idx, score in enumerate(clause_scores)
-                    if score < self.thresholds.gate4_completeness_min
-                ] or list(clauses)
+                    if score < 0.60
+                ]
+                if (
+                    p_completeness < self.thresholds.gate4_completeness_min
+                    and not unaddressed_clauses
+                ):
+                    unaddressed_clauses = [
+                        clauses[idx]
+                        for idx, score in enumerate(clause_scores)
+                        if score < self.thresholds.gate4_completeness_min
+                    ] or list(clauses)
 
         # Enforce Deterministic Domination Axiom: P(Accept | Deterministic Oracle Fails) == 0
         if (
@@ -5346,8 +5921,10 @@ class GateEngine:
 
 __all__ = [
     "GateEngine",
+    "StopOracleState",
     "ThresholdConfig",
     "TierModelConfig",
+    "classify_stop_oracle_state",
     "load_calibrated_priors",
     "load_cartridge",
 ]

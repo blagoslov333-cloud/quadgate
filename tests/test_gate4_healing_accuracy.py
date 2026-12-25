@@ -412,3 +412,193 @@ async def test_gate4_local_tsc_binary_bypasses_npx_overhead(
     assert captured_argv[0][0] == str(local_tsc)
     assert "--noEmit" in captured_argv[0][1:]
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("label", "evidence", "expected_action"),
+    [
+        (
+            "exit_0_concise_silent_ok",
+            "Executed tools: run_command\n\n`weekly_digest.py` exited with code `0` (`silent_ok`). No pending L2->L3 approvals or tamper alerts; stopping.",
+            VerdictAction.ALLOW,
+        ),
+        (
+            "exit_10_digest_presented",
+            "Executed tools: run_command\n\n`weekly_digest.py` exited with code `10`. Read `WEEKLY_RSI_DIGEST.md` and presented the 5-minute L2->L3 approval digest.",
+            VerdictAction.ALLOW,
+        ),
+        (
+            "exit_10_missing_digest_read",
+            "Executed tools: run_command\n\n`weekly_digest.py` exited with code `10`.",
+            VerdictAction.AUGMENT,
+        ),
+        (
+            "skipped_weekly_digest_script",
+            "Executed tools: run_command\n\nChecked directory listing and finished.",
+            VerdictAction.AUGMENT,
+        ),
+    ],
+)
+async def test_gate4_weekly_digest_conditional_branches_and_absolute_paths(
+    tmp_path: Path,
+    label: str,
+    evidence: str,
+    expected_action: VerdictAction,
+) -> None:
+    """Gate 4 treats mutually-exclusive exit-code branches as disjunctions without path dilution."""
+    from quadgate.drivers.onnx_local import LocalOnnxDriver
+
+    prompt = (
+        "Run C:/Users/blagoslov333/AppData/Local/Programs/Python/Python312/python.exe "
+        "C:/Users/blagoslov333/.gemini/config/plugins/sim/core/weekly_digest.py. "
+        "If exit code is 0, stop silently. "
+        "If exit code is 10, read C:/Users/blagoslov333/.gemini/antigravity/plugin_data/sim/digests/WEEKLY_RSI_DIGEST.md "
+        "and present the 5-minute L2->L3 approval digest. "
+        "If exit code is 42, surface TAMPER_ALERT.md immediately and halt all promotions."
+    )
+    drv = LocalOnnxDriver(
+        model_path=str(tmp_path / "missing_model.onnx"),
+        fallback_to_zero_dep=True,
+    )
+    engine = GateEngine(cartridge=load_cartridge("software_engineering"), driver=drv)
+    verdict = await engine.evaluate_gate4_stop(
+        GateEvent(
+            gate=GateType.STOP_AUDIT,
+            session_id=f"sess-weekly-{label}",
+            workspace_root=str(tmp_path),
+            current_tier=ModelTier.FRONTIER,
+            strike_count=0,
+            continuation_active=False,
+            prompt_text=prompt,
+            diff_text=evidence,
+        )
+    )
+    assert verdict.action == expected_action, f"{label}: unexpected {verdict}"
+
+
+@pytest.mark.asyncio
+async def test_gate4_rsi_dreamer_prohibitions_and_conditional_branches_allow_silent_ok(
+    tmp_path: Path,
+) -> None:
+    """Gate 4 ignores standalone prohibitions and allows silent stop when exit_code_hint is 0."""
+    from quadgate.drivers.onnx_local import LocalOnnxDriver
+
+    prompt = (
+        "Execute run_workflow on C:/Users/blagoslov333/.gemini/config/plugins/sim/workflows/dream_rsi_cycle.py. "
+        "Do not modify ~/.gemini/config/config.json or any live plugin files directly. "
+        "If exit_code_hint is 0, stop silently. "
+        "If exit_code_hint is 10, confirm the staged candidate JSON under plugin_data/sim/staging/candidates/ and stop cleanly. "
+        "If any integrity error occurs, record a halt notice and stop immediately."
+    )
+    evidence = (
+        "Executed tools: run_workflow\n\n"
+        "Ran `dream_rsi_cycle.py` workflow; `exit_code_hint: 0` (`silent_ok`)."
+    )
+    drv = LocalOnnxDriver(
+        model_path=str(tmp_path / "missing_model.onnx"),
+        fallback_to_zero_dep=True,
+    )
+    engine = GateEngine(cartridge=load_cartridge("software_engineering"), driver=drv)
+    verdict = await engine.evaluate_gate4_stop(
+        GateEvent(
+            gate=GateType.STOP_AUDIT,
+            session_id="sess-dreamer-ok",
+            workspace_root=str(tmp_path),
+            current_tier=ModelTier.FRONTIER,
+            strike_count=0,
+            continuation_active=False,
+            prompt_text=prompt,
+            diff_text=evidence,
+        )
+    )
+    assert verdict.action == VerdictAction.ALLOW
+
+
+@pytest.mark.asyncio
+async def test_gate4_coding_spec_multiple_if_clauses_still_require_all_branches(
+    tmp_path: Path,
+) -> None:
+    """Coding specs with touched files must NOT collapse multiple If-feature requirements into a disjunction."""
+    billing = tmp_path / "billing.py"
+    new_code = "def charge(amount: int) -> str:\n    if amount < 0:\n        raise ValueError('neg')\n    return 'ok'\n"
+    billing.write_text(new_code, encoding="utf-8")
+
+    prompt = (
+        "Update charge in billing.py. "
+        "If amount < 0, raise ValueError in billing.py. "
+        "If currency is EUR, convert using fx_rates.py and emit audit_log in ledger.py."
+    )
+    engine = GateEngine(cartridge=load_cartridge("software_engineering"))
+    verdict = await engine.evaluate_gate4_stop(
+        GateEvent(
+            gate=GateType.STOP_AUDIT,
+            session_id="sess-coding-if",
+            workspace_root=str(tmp_path),
+            current_tier=ModelTier.FRONTIER,
+            strike_count=0,
+            continuation_active=False,
+            touched_files=["billing.py"],
+            prompt_text=prompt,
+            diff_text=new_code,
+        )
+    )
+    assert verdict.action == VerdictAction.AUGMENT
+
+
+def test_attach_saved_calibration_skips_low_sample_overfit_and_missing_onnx_fallback(
+    tmp_path: Path,
+) -> None:
+    """_attach_saved_calibration rejects low-sample T<0.25 profiles and missing-ONNX fallback profiles."""
+    from quadgate.drivers.base import CalibrationMethod
+    from quadgate.drivers.onnx_local import LocalOnnxDriver, ZeroDepDriver
+    from quadgate.kernel.calibration import CalibrationEngine
+    from quadgate.kernel.daemon import _attach_saved_calibration
+
+    cal_dir = tmp_path / "calibration"
+    cal_eng = CalibrationEngine(profile_dir=cal_dir)
+
+    # 1. Low-sample (sample_count=6) boundary-clamped T<=0.35 profile must be skipped on ZeroDepDriver
+    low_prof = cal_eng.fit_temperature(
+        "zero_dep",
+        [0.9, 0.85, 0.8, 0.2, 0.15, 0.1],
+        [1, 1, 1, 0, 0, 0],
+        scores_are_logits=False,
+    )
+    assert low_prof.sample_count == 6
+    assert low_prof.temperature <= 0.35
+    cal_eng.save_profile(low_prof)
+
+    zd_skipped = _attach_saved_calibration(ZeroDepDriver(), cal_dir)
+    assert zd_skipped.calibration_profile is None
+
+    # 2. Missing ONNX model with fallback_to_zero_dep=True must skip onnx_local calibration
+    good_onnx_prof = cal_eng.fit_temperature(
+        "onnx_local",
+        [3.0, 2.5, 2.0, -2.0, -2.5, -3.0] * 6,
+        [1, 1, 1, 0, 0, 0] * 6,
+        scores_are_logits=True,
+    )
+    assert good_onnx_prof.sample_count == 36
+    cal_eng.save_profile(good_onnx_prof)
+
+    onnx_fb = LocalOnnxDriver(
+        model_path=str(tmp_path / "missing.onnx"),
+        fallback_to_zero_dep=True,
+    )
+    assert _attach_saved_calibration(onnx_fb, cal_dir).calibration_profile is None
+
+    # 3. Well-sampled profile (sample_count >= 30) attaches cleanly to ZeroDepDriver
+    good_zd_prof = cal_eng.fit_temperature(
+        "zero_dep",
+        [0.95, 0.85, 0.75, 0.25, 0.15, 0.05] * 6,
+        [1, 1, 1, 0, 0, 0] * 6,
+        scores_are_logits=False,
+    )
+    assert good_zd_prof.sample_count == 36
+    assert good_zd_prof.method == CalibrationMethod.TEMPERATURE_SCALING
+    cal_eng.save_profile(good_zd_prof)
+
+    zd_attached = _attach_saved_calibration(ZeroDepDriver(), cal_dir)
+    assert zd_attached.calibration_profile == good_zd_prof
+
+

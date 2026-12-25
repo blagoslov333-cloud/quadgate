@@ -9,6 +9,7 @@ import hmac
 import importlib
 import importlib.util
 import json
+import logging
 import os
 import secrets
 import statistics
@@ -40,7 +41,7 @@ from quadgate.contracts import (
     VerdictAction,
     VerificationStatus,
 )
-from quadgate.drivers.base import ClassifierDriver
+from quadgate.drivers.base import CalibrationMethod, ClassifierDriver
 from quadgate.drivers.decision1 import Decision1Driver
 from quadgate.drivers.jev import JevDriver
 from quadgate.drivers.layaa import LayaaDriver
@@ -62,6 +63,8 @@ from quadgate.kernel.audit_ledger import AuditLedger
 from quadgate.kernel.calibration import CalibrationEngine
 from quadgate.kernel.gates import GateEngine, ThresholdConfig, TierModelConfig
 from quadgate.kernel.healing import SelfHealingEngine
+from quadgate.kernel.hook_mux import HookMultiplexer
+from quadgate.pvq.ast_cache import PvqTwoLayerCache
 from quadgate.pvq.locks import check_atomicity_yield_parity, verify_invariants_lock
 from quadgate.pvq.property_shims import (
     FastCheckSchedulerRunner,
@@ -80,6 +83,7 @@ from quadgate.pvq.tier2_queue import Tier2VerificationQueue
 DAEMON_VERSION = __version__
 _CARTRIDGES_DIR = Path(__file__).resolve().parent.parent / "cartridges"
 _DEFAULT_LATENCY_WINDOW = 10_000
+_logger = logging.getLogger(__name__)
 
 
 class DaemonConfig(BaseModel):
@@ -207,11 +211,30 @@ def _attach_saved_calibration(
     """Attach an existing calibration profile for `driver.driver_id` if present on disk."""
     if driver.calibration_profile is not None:
         return driver
+    if (
+        isinstance(driver, LocalOnnxDriver)
+        and driver.fallback_to_zero_dep
+        and not driver._resolved_model_path.is_file()
+    ):
+        return driver
     try:
         profile = CalibrationEngine(profile_dir=calibration_dir).load_profile(driver.driver_id)
     except Exception:  # noqa: BLE001
         profile = None
     if profile is not None:
+        if (
+            profile.method == CalibrationMethod.TEMPERATURE_SCALING
+            and profile.sample_count < 30
+            and profile.temperature <= 0.35
+        ):
+            _logger.warning(
+                "Skipping overfit low-sample calibration profile for %s "
+                "(sample_count=%d, temperature=%.4f).",
+                driver.driver_id,
+                profile.sample_count,
+                profile.temperature,
+            )
+            return driver
         driver.set_calibration_profile(profile)
     return driver
 
@@ -516,6 +539,8 @@ class QuadGateDaemon:
         self._delta_assembler = DeltaCapsuleAssembler()
         self.tier2_queue = Tier2VerificationQueue(db_path=self.home_dir / "pvq_receipts.db")
         self._workspaces: dict[str, _WorkspaceContext] = {}
+        self._hook_mux = HookMultiplexer()
+        self._pvq_cache = PvqTwoLayerCache()
 
         # Telemetry metrics
         self._inflight_requests: int = 0
@@ -893,6 +918,38 @@ class QuadGateDaemon:
             content_type="application/json",
         )
 
+    async def _http_hook_mux(self, request: web.Request) -> web.Response:
+        body, err_resp = await self._read_auth_json_body(request)
+        if err_resp is not None or body is None:
+            return err_resp  # type: ignore[return-value]
+
+        raw_event = body.get("event")
+        event_str = str(raw_event).strip() if isinstance(raw_event, str) else None
+        payload_obj = body.get("payload")
+        if payload_obj is None:
+            payload_dict = {
+                k: v for k, v in body.items() if k not in {"event", "payload", "runtime_env"}
+            }
+        elif isinstance(payload_obj, dict):
+            payload_dict = payload_obj
+        else:
+            return web.json_response({"error": "Field 'payload' must be a JSON object"}, status=400)
+
+        raw_env = body.get("runtime_env")
+        runtime_env = (
+            {str(k): str(v) for k, v in raw_env.items() if isinstance(k, str) and isinstance(v, str)}
+            if isinstance(raw_env, dict)
+            else None
+        )
+
+        self._last_activity_monotonic = time.monotonic()
+        proto = self._hook_mux.evaluate(event_str, payload_dict, runtime_env=runtime_env)
+        return web.Response(
+            text=json.dumps(proto, ensure_ascii=False, separators=(",", ":")),
+            status=200,
+            content_type="application/json",
+        )
+
     async def _delayed_stop(self) -> None:
         await asyncio.sleep(0.02)
         await self.stop()
@@ -1102,7 +1159,8 @@ class QuadGateDaemon:
 
         runner = SyncTier1Runner(budget_ms=float(body.get("budget_ms", 500.0)))
         receipt = await asyncio.to_thread(
-            runner.run,
+            self._pvq_cache.solve_tier1_cached,
+            runner,
             spec_input,
             workspace_root=str(body.get("workspace_root", ".")),
             fn_name=body.get("fn_name"),
@@ -1270,24 +1328,44 @@ class QuadGateDaemon:
             mermaid_str = render_mermaid_statechart(triad_res, diagram_type=dtype)
 
         triage_payload: dict[str, Any] | None = None
+        has_code_pair = (
+            isinstance(body.get("old_code"), str) and isinstance(body.get("new_code"), str)
+        )
         if (
             body.get("run_triage")
+            or has_code_pair
             or body.get("old_function_hashes") is not None
             or body.get("new_function_hashes") is not None
         ):
             from quadgate.pvq.triage import PvqTriageEngine
 
             ws_root = str(body.get("workspace_root") or ".")
+            old_fn_h = body.get("old_function_hashes")
+            new_fn_h = body.get("new_function_hashes")
+            old_yc = body.get("old_yield_counts")
+            new_yc = body.get("new_yield_counts")
+            if has_code_pair and old_fn_h is None and new_fn_h is None:
+                old_fn_h, new_fn_h, auto_old_yc, auto_new_yc = (
+                    self._pvq_cache.extract_triage_hashes(
+                        str(body["old_code"]),
+                        str(body["new_code"]),
+                    )
+                )
+                if old_yc is None:
+                    old_yc = auto_old_yc
+                if new_yc is None:
+                    new_yc = auto_new_yc
+
             triage_engine = PvqTriageEngine(
                 driver=healer_driver,
                 workspace_root=ws_root,
                 cloud_egress_allowed=bool(body.get("cloud_egress_allowed", False)),
             )
             triage_decision = await triage_engine.triage(
-                old_function_hashes=body.get("old_function_hashes"),
-                new_function_hashes=body.get("new_function_hashes"),
-                old_yield_counts=body.get("old_yield_counts"),
-                new_yield_counts=body.get("new_yield_counts"),
+                old_function_hashes=old_fn_h,
+                new_function_hashes=new_fn_h,
+                old_yield_counts=old_yc,
+                new_yield_counts=new_yc,
                 query_text=str(body.get("query_text", body.get("failure_reason", ""))),
                 diff_text=str(body.get("diff_text", "")),
             )
@@ -1642,8 +1720,12 @@ class QuadGateDaemon:
             self._wrote_token = False
             self._wrote_state = False
 
+            if getattr(self._hook_mux, "_closed", False):
+                self._hook_mux = HookMultiplexer()
+
             app = web.Application()
             app.router.add_post("/v1/evaluate", self._http_evaluate)
+            app.router.add_post("/v1/hook-mux", self._http_hook_mux)
             app.router.add_get("/v1/health", self._http_health)
             app.router.add_get("/v1/stats", self._http_stats)
             app.router.add_post("/v1/shutdown", self._http_shutdown)
@@ -1780,6 +1862,9 @@ class QuadGateDaemon:
 
             with contextlib.suppress(Exception):
                 await self.tier2_queue.stop()
+
+            with contextlib.suppress(Exception):
+                self._hook_mux.close(wait=False)
 
             with contextlib.suppress(Exception):
                 self._state_graph.close()

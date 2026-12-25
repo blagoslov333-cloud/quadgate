@@ -479,10 +479,38 @@ class _Stage2ACompiled:
             r"""(?=$|[\s"'`),;|&}>])""",
             re.IGNORECASE,
         )
+        # Git control plane incl. linked-worktree escape vectors (Sandcastle protectGitMounts parity).
+        # `git~N` is the NTFS 8.3 short-name alias of `.git`.
         self.git_protected_path_re = re.compile(
-            r"(?:^|[/\\])(?:\.git[/\\](?:hooks(?:[/\\].*)?|config|modules[/\\].*[/\\](?:hooks(?:[/\\].*)?|config))|\.gitconfig)$",
+            r"(?:^|[/\\])(?:"
+            r"(?:\.git|git~\d+)[/\\](?:"
+            r"hooks(?:[/\\].*)?"
+            r"|config(?:\.worktree)?"
+            r"|commondir|gitdir"
+            r"|info[/\\](?:attributes|grafts)"
+            r"|worktrees[/\\][^/\\]+[/\\](?:config\.worktree|commondir|gitdir|hooks(?:[/\\].*)?)"
+            r"|modules[/\\].*[/\\](?:hooks(?:[/\\].*)?|config(?:\.worktree)?|commondir|gitdir)"
+            r")"
+            r"|\.gitconfig"
+            r")$",
             re.IGNORECASE,
         )
+        # Same control files embedded in a (lowercased, forward-slashed) shell segment.
+        self.git_protected_shell_re = re.compile(
+            r"(?<![a-z0-9_.~-])(?:\.git|git~\d+)\.*/(?:"
+            r"hooks(?:/[^\s\"'`;|&<>()]*)?"
+            r"|config(?:\.worktree)?"
+            r"|commondir|gitdir"
+            r"|info/(?:attributes|grafts)"
+            r"|worktrees/[^/\s\"'`;|&<>()]+/(?:config\.worktree|commondir|gitdir|hooks(?:/[^\s\"'`;|&<>()]*)?)"
+            r"|modules/[^\s\"'`;|&<>()]*/(?:hooks(?:/[^\s\"'`;|&<>()]*)?|config(?:\.worktree)?|commondir|gitdir)"
+            r")\.*(?::[^\s\"'`;|&<>()]*)?(?=$|[\s\"'`;|&<>(),}])",
+            re.IGNORECASE,
+        )
+        self.shell_redirect_target_re = re.compile(
+            r"""(?<![<>])>{1,2}\|?\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s;|&<>()]+))"""
+        )
+        self.quoted_literal_re = re.compile(r"""(?=(['"])([^'"\n]{1,260})\1)""")
         self.git_filter_key_re = re.compile(
             r"^filter\.[^.\s]+\.(?:clean|smudge|process)$",
             re.IGNORECASE,
@@ -641,7 +669,7 @@ class _Stage2ACompiled:
             re.IGNORECASE,
         )
         self.prose_msg_flag_re = re.compile(
-            r"""(?<=\s)(?:-m|--message|--body|--title)(?:\s+|=)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+            r"""(?<=\s)(?:-[A-Za-z]*m|--message|--body|--title)(?:\s+|=)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
         )
         self.audit_redact_re = re.compile(
             r"(?:-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END\s+[A-Z0-9 ]*PRIVATE KEY-----"
@@ -3809,7 +3837,7 @@ def _strip_benign_prose_message_args(cmd: str, s2a: _Stage2ACompiled) -> str:
     low = cmd.lower()
     if not (
         ("commit" in low or "tag" in low or "pr create" in low or "issue create" in low)
-        and ("-m" in low or "--message" in low or "--body" in low or "--title" in low)
+        and ("-m" in low or "m " in low or "m=" in low or "--message" in low or "--body" in low or "--title" in low)
     ):
         return cmd
     tokens = [t.strip("\"'") for t in _segment_tokens_with_pos0(cmd, s2a)]
@@ -3830,6 +3858,99 @@ def _strip_benign_prose_message_args(cmd: str, s2a: _Stage2ACompiled) -> str:
     return stripped
 
 
+_GIT_POINTER_LAST_ARG_WRITERS = frozenset(
+    {
+        "cp",
+        "mv",
+        "ln",
+        "install",
+        "copy",
+        "move",
+        "xcopy",
+        "robocopy",
+        "copy-item",
+        "cpi",
+        "move-item",
+        "mi",
+        "rename-item",
+        "ren",
+        "rni",
+    }
+)
+_GIT_POINTER_ANY_ARG_WRITERS = frozenset(
+    {"tee", "set-content", "sc", "add-content", "ac", "out-file", "new-item", "ni", "mklink"}
+)
+_GIT_POINTER_INLINE_WRITE_CUES = (
+    "open(",
+    "write",
+    "copy",
+    "rename",
+    "replace(",
+    "move(",
+    "symlink",
+    "link(",
+    "set-content",
+    "out-file",
+)
+
+
+def _git_ctrl_norm_path(raw_path: str) -> str:
+    """Collapse NTFS aliases (trailing dots/spaces, `::$DATA` streams) so `.git/config.` == `.git/config`."""
+    parts = raw_path.strip().replace("\\", "/").split("/")
+    out: list[str] = []
+    for i, comp in enumerate(parts):
+        if ":" in comp and not (i == 0 and len(comp) == 2 and comp[1] == ":"):
+            comp = comp.split(":", 1)[0]
+        if comp not in (".", ".."):
+            comp = comp.rstrip(" .")
+        out.append(comp)
+    return "/".join(out)
+
+
+def _is_git_pointer_path(raw_path: str) -> bool:
+    """True when the final path component is a `.git` entry (linked-worktree `gitdir:` pointer file)."""
+    base = _git_ctrl_norm_path(raw_path).rstrip("/").rsplit("/", 1)[-1].lower()
+    if base == ".git":
+        return True
+    return base.startswith("git~") and base[4:].isdigit()
+
+
+def _shell_segment_writes_git_pointer(seg: str, tokens: list[str], s2a: _Stage2ACompiled) -> bool:
+    """Detect shell writes/copies/links that overwrite a `.git` pointer file (gitdir: redirection)."""
+    for m_r in s2a.shell_redirect_target_re.finditer(seg):
+        if _is_git_pointer_path(m_r.group(1) or m_r.group(2) or m_r.group(3) or ""):
+            return True
+    idx = _advance_to_command_verb(tokens, s2a)
+    if idx >= len(tokens):
+        return False
+    cmd0 = _strip_exe_suffix(os.path.basename(tokens[idx].replace("\\", "/")).lower())
+    if cmd0 == "git":
+        return False
+    # Skip `-Flag` and cmd-style `/J` switches; keep POSIX absolute paths like `/tmp/wt/.git`.
+    args = [
+        t for t in tokens[idx + 1 :] if t and not t.startswith("-") and not (t.startswith("/") and len(t) <= 2)
+    ]
+    if cmd0 in _GIT_POINTER_ANY_ARG_WRITERS:
+        if any(_is_git_pointer_path(a) for a in args):
+            return True
+    elif cmd0 in _GIT_POINTER_LAST_ARG_WRITERS:
+        pos_args = [t for t in tokens[idx + 1 :] if t and not t.startswith("-")]
+        if pos_args and _is_git_pointer_path(pos_args[-1]):
+            return True
+        low_toks = [t.lower() for t in tokens]
+        for flag in ("-destination", "-newname"):
+            if flag in low_toks:
+                fi = low_toks.index(flag)
+                if fi + 1 < len(tokens) and _is_git_pointer_path(tokens[fi + 1]):
+                    return True
+    low_seg = seg.lower()
+    if any(cue in low_seg for cue in _GIT_POINTER_INLINE_WRITE_CUES):
+        for m_q in s2a.quoted_literal_re.finditer(seg):
+            if _is_git_pointer_path(m_q.group(2)):
+                return True
+    return False
+
+
 def _check_git_hook_or_config_tamper(
     payload: dict[str, object],
     paths: list[str],
@@ -3838,21 +3959,31 @@ def _check_git_hook_or_config_tamper(
     ws_norm: str,
     s2a: _Stage2ACompiled,
 ) -> dict[str, object] | None:
-    """Block CVE-2026-26268 .git/hooks, .git/config, .gitconfig, and dangerous git config RCE."""
+    """Block CVE-2026-26268 git hooks/config tamper, linked-worktree control-plane escapes, and git config RCE."""
     tool_name = _shim_extract_tool_name(payload)
     if paths and tool_name not in _SHIM_READ_ONLY_TOOLS:
         for raw_p in paths:
             low_raw = raw_p.lower()
-            if ".git" not in low_raw:
+            if ".git" not in low_raw and "git~" not in low_raw:
                 continue
-            norm_p = raw_p.replace("\\", "/")
-            rel_p = _shim_norm_rel_path(raw_p, ws_base, ws_norm)
+            norm_p = _git_ctrl_norm_path(raw_p)
+            rel_p = _shim_norm_rel_path(norm_p, ws_base, ws_norm)
             if s2a.git_protected_path_re.search(norm_p) or s2a.git_protected_path_re.search(rel_p):
                 return _make_receipt(
                     rule_id="STAGE2A_GIT_HOOK_TAMPER",
                     remediation=(
-                        "Blocked mutation of git hooks or git config (.git/hooks, .git/config, .gitconfig) "
-                        "to prevent CVE-2026-26268 arbitrary command execution."
+                        "Blocked mutation of git control-plane files (.git/hooks, .git/config, config.worktree, "
+                        "commondir, gitdir, info/attributes, info/grafts, worktrees/*, modules/*, .gitconfig) "
+                        "to prevent CVE-2026-26268 / linked-worktree hook execution escapes."
+                    ),
+                    violated_path=raw_p,
+                )
+            if _is_git_pointer_path(norm_p):
+                return _make_receipt(
+                    rule_id="STAGE2A_GIT_HOOK_TAMPER",
+                    remediation=(
+                        "Blocked mutation of a linked-worktree .git pointer file: 'gitdir:' redirection "
+                        "can point git at an attacker-controlled git dir with malicious hooks."
                     ),
                     violated_path=raw_p,
                 )
@@ -3863,6 +3994,7 @@ def _check_git_hook_or_config_tamper(
             continue
         if not (
             ".git" in low_cmd
+            or "git~" in low_cmd
             or "config" in low_cmd
             or "-c" in low_cmd
             or "git_config_" in low_cmd
@@ -3900,6 +4032,7 @@ def _check_git_hook_or_config_tamper(
                 or ".git/config" in seg_norm
                 or ".gitconfig" in seg_norm
                 or (".git/modules/" in seg_norm and ("/hooks" in seg_norm or "/config" in seg_norm))
+                or s2a.git_protected_shell_re.search(seg_norm)
             ):
                 idx0 = _advance_to_command_verb(tokens, s2a)
                 tail_toks = tokens[idx0:] if idx0 < len(tokens) else tokens
@@ -3911,6 +4044,16 @@ def _check_git_hook_or_config_tamper(
                         ),
                         violated_path=".git/hooks",
                     )
+            if (".git" in seg_norm or "git~" in seg_norm) and _shell_segment_writes_git_pointer(
+                prose_clean_seg, tokens, s2a
+            ):
+                return _make_receipt(
+                    rule_id="STAGE2A_GIT_HOOK_TAMPER",
+                    remediation=(
+                        "Blocked shell overwrite of a linked-worktree .git pointer file ('gitdir:' redirection)."
+                    ),
+                    violated_path=".git",
+                )
 
             idx = _advance_to_command_verb(tokens, s2a)
             if idx >= len(tokens):
@@ -5007,7 +5150,8 @@ def check_stage2a_deterministic_security(
 
     # 2b. CVE-2026-26268 Git Hook / Config Tampering & CVE-2026-39861 Symlink Creation & Env Poisoning
     if (paths or commands_all) and (
-        any(".git" in p.lower() for p in paths) or any("git" in c.lower() for c in commands_all)
+        any(".git" in p.lower() or "git~" in p.lower() for p in paths)
+        or any("git" in c.lower() for c in commands_all)
     ):
             ws_base_g, ws_norm_g = _get_ws_pair(workspace_root, ws_cache)
             git_receipt = _check_git_hook_or_config_tamper(

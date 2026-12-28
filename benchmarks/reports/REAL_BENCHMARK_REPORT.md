@@ -1,4 +1,6 @@
-# QuadGate Real Live Multi-Model Benchmark Report
+# QuadGate Real Live Multi-Model Benchmark Report (Archived `2026-11-22` Snapshot)
+
+> **2026-12 Audit Notice (`F2`, `F3`):** Retained verbatim for historical traceability. The `2026-11-22` long-context `-62.1%` KV spend comparison (`0.5% -> 85.8%`) predated commit `8266fbb`, which removed a baseline-only `[Dynamic Harness Frame]` prefix; in the unconfounded `2026-12` live A/B, both arms achieved `~87.5%` Turns `2..5` KV hit parity (`+0.21%` cost delta). See [`docs/proof-verdict-2026-12.md`](../../docs/proof-verdict-2026-12.md) and [`docs/proof-gate3-floor-ab-2026-12.md`](../../docs/proof-gate3-floor-ab-2026-12.md) for current unconfounded live proofs.
 
 - **Generated (UTC):** `2026-11-22 01:13:35Z`
 - **Verified Live Receipts:** `1007/1007` (100% SHA-256 tamper-evident, zero synthetic traces)

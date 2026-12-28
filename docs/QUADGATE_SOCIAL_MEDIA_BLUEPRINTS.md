@@ -1,4 +1,6 @@
-# QuadGate Social Media Post Blueprints: 10 Structure Skeletons & 10 Visual Design Variations
+# QuadGate Social Media Post Blueprints (Archived Pre-Audit Draft)
+
+> **2026-12 Audit Notice:** Pre-audit Nov 2026 social blueprints retained for reference only; headline `-76.9%` / `-78.9%` / `-62.1%` claims below are superseded by [`docs/proof-verdict-2026-12.md`](proof-verdict-2026-12.md) and [`docs/proof-hardening-results-2026-12.md`](proof-hardening-results-2026-12.md).
 
 **Grounded Source:** [`QUADGATE_EVOLUTION_AND_PUBLICATION_REPORT.md`](QUADGATE_EVOLUTION_AND_PUBLICATION_REPORT.md), [`benchmarks/reports/`](../benchmarks/reports/), [`SPEC_AUDIT.md`](../SPEC_AUDIT.md), and [`assets/social-preview.svg`](../assets/social-preview.svg).  
 **Status:** Ready-to-pick copy skeletons and visual design directions prior to asset generation. Every single number below is directly backed by SHA-256 receipts or local test verification.

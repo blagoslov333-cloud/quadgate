@@ -1408,7 +1408,7 @@ def load_pair_tokenizer(tokenizer: Any = None, tokenizer_path: Path | None = Non
     if tokenizer_path is not None and tokenizer_path.is_file():
         from tokenizers import Tokenizer  # type: ignore[import-not-found,import-untyped]
 
-        tok = Tokenizer.from_file(str(tokenizer_path))
+        tok: Any = Tokenizer.from_file(str(tokenizer_path))
         if getattr(tok, "truncation", None) is None:
             tok.enable_truncation(max_length=512)
         if getattr(tok, "padding", None) is None:

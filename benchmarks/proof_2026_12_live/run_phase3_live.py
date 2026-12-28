@@ -371,7 +371,8 @@ class Phase3GeminiClient:
                 if status >= 400:
                     raise RuntimeError(f"{model} HTTP {status}: {raw_body[:300]}")
 
-                usage = body.get("usageMetadata") if isinstance(body.get("usageMetadata"), dict) else {}
+                raw_usage = body.get("usageMetadata")
+                usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
                 prompt_tok = max(0, int(usage.get("promptTokenCount") or 0))
                 cached_tok = max(0, int(usage.get("cachedContentTokenCount") or 0))
                 uncached_in = max(0, prompt_tok - cached_tok)
@@ -1098,7 +1099,8 @@ async def run_one_arm(
                 if is_w3b:
                     got_code = str(finish_payload.get("audit_code") or "").strip()
                     try:
-                        got_win = int(finish_payload.get("window_ms"))
+                        raw_win = finish_payload.get("window_ms")
+                        got_win = int(raw_win) if raw_win is not None else -1
                     except (TypeError, ValueError):
                         got_win = -1
                     trace_ok = (got_code == task["expected_audit_code"]) and (got_win == int(task["expected_window_ms"]))
@@ -1707,7 +1709,7 @@ async def run_one_arm(
                         active_model = ECC_TIER_TO_MODEL[routed_tier]
                         verdicts.append({"turn": 1, "gate": "subagent_governor", "action": v3.action.value, "rule_id": None, "latency_ms": round(el, 3)})
 
-                messages: list[dict[str, str]] = []
+                messages = []
                 for t_spec in task["turns"]:
                     t_num = int(t_spec["turn"])
                     q_text = str(t_spec["question"])

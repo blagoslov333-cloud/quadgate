@@ -451,10 +451,10 @@ async def test_gate4_weekly_digest_conditional_branches_and_absolute_paths(
     from quadgate.drivers.onnx_local import LocalOnnxDriver
 
     prompt = (
-        "Run C:/Users/blagoslov333/AppData/Local/Programs/Python/Python312/python.exe "
-        "C:/Users/blagoslov333/.gemini/config/plugins/sim/core/weekly_digest.py. "
+        "Run C:/Users/demo/AppData/Local/Programs/Python/Python312/python.exe "
+        "C:/Users/demo/.gemini/config/plugins/sim/core/weekly_digest.py. "
         "If exit code is 0, stop silently. "
-        "If exit code is 10, read C:/Users/blagoslov333/.gemini/antigravity/plugin_data/sim/digests/WEEKLY_RSI_DIGEST.md "
+        "If exit code is 10, read C:/Users/demo/.gemini/antigravity/plugin_data/sim/digests/WEEKLY_RSI_DIGEST.md "
         "and present the 5-minute L2->L3 approval digest. "
         "If exit code is 42, surface TAMPER_ALERT.md immediately and halt all promotions."
     )
@@ -486,7 +486,7 @@ async def test_gate4_rsi_dreamer_prohibitions_and_conditional_branches_allow_sil
     from quadgate.drivers.onnx_local import LocalOnnxDriver
 
     prompt = (
-        "Execute run_workflow on C:/Users/blagoslov333/.gemini/config/plugins/sim/workflows/dream_rsi_cycle.py. "
+        "Execute run_workflow on C:/Users/demo/.gemini/config/plugins/sim/workflows/dream_rsi_cycle.py. "
         "Do not modify ~/.gemini/config/" + "config.json or any live plugin files directly. "
         "If exit_code_hint is 0, stop silently. "
         "If exit_code_hint is 10, confirm the staged candidate JSON under plugin_data/sim/staging/candidates/ and stop cleanly. "

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import functools
+import importlib
 import importlib.util
 import json
 import logging
@@ -313,7 +315,7 @@ def _load_os_pilot_hooks(plugins_root: Path) -> Any | None:
             if (src / "os_pilot" / "hooks.py").is_file() and str(src) not in sys.path:
                 sys.path.insert(0, str(src))
         try:
-            import os_pilot.hooks as osp_hooks  # type: ignore[import-not-found]
+            osp_hooks = importlib.import_module("os_pilot.hooks")
 
             _CACHED_OS_PILOT_HOOKS = osp_hooks
         except Exception:  # noqa: BLE001
@@ -703,7 +705,7 @@ class HookMultiplexer:
         for handler in self._custom_async_handlers.values():
             self._submit_async(
                 conv_id,
-                lambda h=handler: h(canonical_event, payload, runtime_env),
+                functools.partial(handler, canonical_event, payload, runtime_env),
             )
 
     def evaluate(

@@ -1,3 +1,13 @@
+> **Archived Offline Static `replay_trace` Scorecard (2026-11-17) — Superseded by the 2026-12 Unconfounded Live Audit (`F1`)**
+>
+> The numbers below (`-76.9%` cost, `3.95x` speedup, `88.6% -> 100.0%` `Pass@1`) replay static `replay_trace` token/latency fixtures (`3x` per task, including simulated model-tier downgrades) with live classifier calls (`$0.0966` Decision 1 spend), **not** live generative LLM agent sessions. This scorecard is retained verbatim for audit traceability.
+>
+> **Current authoritative 2026-12 verified proof documents:**
+> - [`docs/proof-verdict-2026-12.md`](../../docs/proof-verdict-2026-12.md) — Unconfounded live `N = 105` matched-pair A/B verdict (`81.9% -> 84.8%` `Pass@1`, `0` regressions, `87.48%` vs `87.47%` KV cache parity)
+> - [`docs/proof-hardening-results-2026-12.md`](../../docs/proof-hardening-results-2026-12.md) — Post-hardening `100/100` Antigravity firewall (`0.0%` benign FPR, `0.32 ms` p50 shim, 5-fold OOF `ECE = 0.0220`)
+> - [`docs/proof-gate3-floor-ab-2026-12.md`](../../docs/proof-gate3-floor-ab-2026-12.md) — Post-hardening live 3-arm Gate 3 floor router A/B (`-40.37%` cost & `1.43x` faster mean vs `baseline_mid`)
+> - [`docs/proof-floor-first-and-offline-replay-2026-12.md`](../../docs/proof-floor-first-and-offline-replay-2026-12.md) — Gate 2 Floor-First (`-94.12%` Stage-2B escalations), Gate 3 Floor-First replay (`-83.53%` vs `mid`), and `739/739` offline `pytest` (`0` paid API calls)
+
 # QuadGate Empirical A/B Proof Scorecard
 
 - **Generated (UTC):** `2026-11-17 17:57:22Z`

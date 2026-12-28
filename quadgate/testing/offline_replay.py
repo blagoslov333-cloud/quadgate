@@ -387,8 +387,8 @@ class OfflineSocketGuard:
             guard._check_address(None, address)
             return guard._orig_create_connection(address, *args, **kwargs)
 
-        socket.socket.connect = _guarded_connect  # type: ignore[method-assign]
-        socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign]
+        socket.socket.connect = _guarded_connect  # type: ignore[method-assign,assignment]
+        socket.socket.connect_ex = _guarded_connect_ex  # type: ignore[method-assign,assignment]
         socket.create_connection = _guarded_create_connection  # type: ignore[assignment]
         self._active = True
 

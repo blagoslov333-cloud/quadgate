@@ -1,4 +1,6 @@
-# QuadGate LinkedIn Campaign Kit — Luminous Dark Horizon
+# QuadGate LinkedIn Campaign Kit — Luminous Dark Horizon (Archived Pre-Audit Draft)
+
+> **DO NOT PUBLISH AS-IS (2026-12 Audit Notice):** These early Nov 2026 social drafts cite pre-audit `-76.9%` / `-62.1%` / `0.5% -> 85.8%` figures that were superseded in [`docs/proof-verdict-2026-12.md`](proof-verdict-2026-12.md). Use [`README.md`](../README.md), [`docs/proof-hardening-results-2026-12.md`](proof-hardening-results-2026-12.md), and [`docs/proof-floor-first-and-offline-replay-2026-12.md`](proof-floor-first-and-offline-replay-2026-12.md) for current verified claims.
 
 **Target Platform:** LinkedIn only (feed posts with native `4:5` portrait graphics)  
 **Visual Aesthetic:** **Luminous Dark Horizon** (`2160×2700`, `4:5` portrait PNGs under [`../assets/linkedin/luminous-dark-horizon/`](../assets/linkedin/luminous-dark-horizon/))  

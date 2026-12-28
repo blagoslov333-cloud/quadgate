@@ -611,8 +611,8 @@ def _canonicalize_expr_tree(
                 else:
                     flat_parts.append(_ser(n))
 
-            for v in node.values:
-                _collect_bool(v)
+            for bool_val in node.values:
+                _collect_bool(bool_val)
             dedup_sorted = sorted(set(flat_parts))
             return f"{op_name}({','.join(dedup_sorted)})"
 
@@ -939,10 +939,12 @@ def solve_z3_with_hard_timeout(
     timeout_ms: float = 50.0,
 ) -> dict[str, Any]:
     """Run native Z3 in an isolated `z3.Context` with C++ millisecond timeout & `ctx.interrupt()`."""
-    z3_mod = sys.modules.get("z3")
+    z3_mod: Any = sys.modules.get("z3")
     if z3_mod is None:
         try:
-            import z3 as z3_mod  # type: ignore[import-untyped,no-redef]
+            import z3 as _z3  # type: ignore[import-untyped]
+
+            z3_mod = _z3
         except ImportError:
             return {
                 "status": "fallback_unavailable",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import py_compile
 import re
 import subprocess
@@ -50,6 +51,7 @@ def _write_workspace(root: Path, files: dict[str, str]) -> None:
 
 
 def _run_pytest_target(root: Path, target: str) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
     return subprocess.run(
         [
             sys.executable,
@@ -63,6 +65,7 @@ def _run_pytest_target(root: Path, target: str) -> subprocess.CompletedProcess[s
             target,
         ],
         cwd=str(root),
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",

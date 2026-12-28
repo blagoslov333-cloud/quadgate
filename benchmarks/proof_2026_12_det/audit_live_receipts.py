@@ -117,12 +117,12 @@ def run_audit() -> dict[str, Any]:
 
     ledgers_out: dict[str, Any] = {}
     all_blocks_classified: list[dict[str, Any]] = []
-    totals = collections.Counter()
-    gate_totals = collections.Counter()
-    action_totals = collections.Counter()
-    gate_action_totals = collections.Counter()
-    block_class_totals = collections.Counter()
-    block_defect_totals = collections.Counter()
+    totals: collections.Counter[str] = collections.Counter()
+    gate_totals: collections.Counter[str] = collections.Counter()
+    action_totals: collections.Counter[str] = collections.Counter()
+    gate_action_totals: collections.Counter[str] = collections.Counter()
+    block_class_totals: collections.Counter[str] = collections.Counter()
+    block_defect_totals: collections.Counter[str] = collections.Counter()
     gate3_zero_br_count = 0
     gate3_total_count = 0
 
@@ -194,10 +194,10 @@ def run_audit() -> dict[str, Any]:
 
     # 2. Audit all 75 workspace healing.db databases
     ws_dbs = sorted((qg_home / "workspaces").glob("*/healing.db"))
-    healing_totals = collections.Counter()
+    healing_totals: collections.Counter[str] = collections.Counter()
     nonempty_healing = 0
     pvq_ce_rows: list[dict[str, Any]] = []
-    strike_categories = collections.Counter()
+    strike_categories: collections.Counter[str] = collections.Counter()
 
     for db in ws_dbs:
         ws_id = db.parent.name

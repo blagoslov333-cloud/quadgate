@@ -1,4 +1,6 @@
-# 01 — Verified Facts, Live-API Receipts & Local Probe Results
+# 01 — Verified Facts, Live-API Receipts & Local Probe Results (Archived `2026-11-25` Snapshot)
+
+> **2026-12 Audit Supersession Notice:** This historical `2026-11-25` snapshot predates the independent `2026-12` proof audit (`F1` static `replay_trace`, `F2` legacy baseline KV prefix). Refer to [`docs/proof-verdict-2026-12.md`](../proof-verdict-2026-12.md), [`docs/proof-hardening-results-2026-12.md`](../proof-hardening-results-2026-12.md), and [`docs/proof-floor-first-and-offline-replay-2026-12.md`](../proof-floor-first-and-offline-replay-2026-12.md) for current audited numbers.
 
 **Scope:** Strictly empirical, directly observed measurements from tamper-evident QuadGate receipts, implemented PVQ-Stack repository state, and reproducible local Python tests executed on `2026-11-25`. **No forward projections or unverified hypotheses appear in this document.**
 
@@ -6,7 +8,7 @@
 
 ## 1. QuadGate v0.1.2 Live Multi-Model API Receipts `[FACT: LIVE_API_RECEIPT]`
 
-Source: `C:\Users\blagoslov333\F\quadgate\README.md` (`1,293` SHA-256 live-API receipts: `1,007` baseline receipts in `real_live_results.jsonl` + `286` patched `v0.1.2` verification receipts in `real_live_v012_verify.jsonl`; `259/259` `pytest` checks passing, `0` SHA-256 errors).
+Source: `README.md` (`2026-11-25` archive: `1,293` SHA-256 live-API receipts: `1,007` baseline receipts in `real_live_results.jsonl` + `286` patched `v0.1.2` verification receipts in `real_live_v012_verify.jsonl`; `259/259` `pytest` checks passing, `0` SHA-256 errors).
 
 ### 1.1 Mode 2 — Adaptive ECC Multi-Tier Router (`79` Paired Option-1 Tasks)
 

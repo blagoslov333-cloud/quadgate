@@ -1,5 +1,7 @@
 # QuadGate: Architecture Evolution, Publishable Benchmark Results, Projections & Update History
 
+> **2026-12 Independent Audit Supersession Notice:** This report captures the historical `2026-11-17` to `2026-11-28` build log (`v0.1.0`–`v0.1.2`). The pre-audit `-76.9%` / `-78.9%` (`replay_trace` fixtures, `F1`) and `-62.1%` KV (`F2` dynamic baseline prefix) figures below have been audited and superseded by the unconfounded 2026-12 proof suite: [`docs/proof-verdict-2026-12.md`](proof-verdict-2026-12.md), [`docs/proof-hardening-results-2026-12.md`](proof-hardening-results-2026-12.md), [`docs/proof-gate3-floor-ab-2026-12.md`](proof-gate3-floor-ab-2026-12.md), and [`docs/proof-floor-first-and-offline-replay-2026-12.md`](proof-floor-first-and-offline-replay-2026-12.md).
+
 **Repository:** `quadgate` (`main` @ `d06758b`, `v0.1.2` + PVQ-Stack + Pillar 3 Atomic State Graph)  
 **Period Covered:** `2026-11-17` (Genesis `v0.1.0`) -> `2026-11-28` (Pillar 3 Merge onto `main`)  
 **Status:** All `526` automated unit/integration/E2E tests, `ruff`, `mypy` (`42` source files), `3/3` PVQ Triad formal specifications (`11` invariants locked in `.formal/invariants.lock`), and signed reproducible benchmarks pass green.

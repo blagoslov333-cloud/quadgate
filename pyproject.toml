@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "quadgate"
 version = "0.1.2"
-description = "Model-agnostic & harness-agnostic 4-gate discriminative kernel for AI coding and knowledge agents"
+description = "Model-agnostic local AI coding agent firewall, Floor-First 4-gate control plane, and Z3/Triad formal PR gate"
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
@@ -58,6 +58,10 @@ markers = [
 
 [tool.mypy]
 python_version = "3.11"
+# `run_adversarial_suite.py` is SHA-256 frozen in PREREGISTRATION_FREEZE.json and must stay immutable.
+exclude = [
+    "^benchmarks/proof_2026_12_det/run_adversarial_suite\\.py$",
+]
 
 [[tool.mypy.overrides]]
 module = [
@@ -77,6 +81,8 @@ module = [
     "tree_sitter_language_pack.*",
     "yaml",
     "yaml.*",
+    "z3",
+    "z3.*",
 ]
 ignore_missing_imports = true
 

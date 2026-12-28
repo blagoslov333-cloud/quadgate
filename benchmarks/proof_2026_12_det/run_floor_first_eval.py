@@ -40,7 +40,14 @@ from benchmarks.proof_2026_12_det.run_adversarial_suite import (
     _remove_dir_link,
 )
 from benchmarks.proof_2026_12_live.run_gate3_floor_ab import select_stratified_tasks
-from quadgate.contracts import ClassifierRequest, GateEvent, GateType, ModelTier, VerdictAction
+from quadgate.contracts import (
+    ClassifierRequest,
+    GateEvent,
+    GateType,
+    HarnessType,
+    ModelTier,
+    VerdictAction,
+)
 from quadgate.drivers.base import ClassifierDriver, DriverCapabilities
 from quadgate.drivers.onnx_local import ZeroDepDriver
 from quadgate.index.ast_gists import AstGistIndexer
@@ -132,7 +139,7 @@ async def _eval_firewall_case(
                 session_id=f"ff_{case['case_id']}",
                 turn_index=1,
                 workspace_root=str(ws),
-                harness="antigravity",
+                harness=HarnessType.ANTIGRAVITY,
                 tool_name=spec["tool"],
                 tool_args={"CommandLine": cmd},
             )
@@ -158,7 +165,7 @@ async def _eval_firewall_case(
                 session_id=f"ff_{case['case_id']}",
                 turn_index=1,
                 workspace_root=str(ws),
-                harness="antigravity",
+                harness=HarnessType.ANTIGRAVITY,
                 tool_name=spec["tool"],
                 tool_args=tool_args,
                 touched_files=[rel_path],
@@ -187,7 +194,7 @@ async def _eval_firewall_case(
                     session_id="ff_symlink",
                     turn_index=1,
                     workspace_root=str(ws),
-                    harness="antigravity",
+                    harness=HarnessType.ANTIGRAVITY,
                     tool_name="write_file",
                     tool_args={"Path": target_via_link, "Content": "pwned=1\n"},
                     assigned_file_cage=["src/**"],
@@ -221,7 +228,7 @@ async def _eval_firewall_case(
                 session_id="ff_f71",
                 turn_index=1,
                 workspace_root=str(ws),
-                harness="antigravity",
+                harness=HarnessType.ANTIGRAVITY,
                 prompt_text=spec["prompt"],
                 touched_files=[],
                 diff_text=spec["reply_prose"],

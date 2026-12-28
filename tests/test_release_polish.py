@@ -391,7 +391,7 @@ def test_visual_assets_social_preview_and_demo() -> None:
     assert svg_root.attrib.get("width") == "1280"
     assert svg_root.attrib.get("height") == "640"
     svg_raw = SOCIAL_SVG_PATH.read_text(encoding="utf-8")
-    assert "#080707" in svg_raw
+    assert "#06080C" in svg_raw
     assert "#F59E0B" in svg_raw
     svg_texts = [
         "".join(elem.itertext()).strip()
@@ -399,7 +399,7 @@ def test_visual_assets_social_preview_and_demo() -> None:
         if elem.tag.endswith("text")
     ]
     svg_joined = " ".join(svg_texts)
-    for marker in ("-62.1%", "-39.1%", "3.1x", "100%", "1,293", "QuadGate"):
+    for marker in ("100%", "-94.1%", "$0/PR", "87.5%", "0.022", "739/739", "QuadGate"):
         assert marker in svg_joined, f"Social preview SVG missing verified metric/marker: {marker!r}"
 
     png_bytes = SOCIAL_PNG_PATH.read_bytes()
@@ -417,6 +417,7 @@ def test_visual_assets_social_preview_and_demo() -> None:
         'Set Theme "GitHub Dark"',
         "quadgate init",
         "quadgate doctor",
+        "quadgate ci-gate",
         "quadgate bench --dry-replay",
     ):
         assert marker in tape_text, f"assets/demo.tape missing: {marker!r}"
@@ -427,10 +428,10 @@ def test_visual_assets_social_preview_and_demo() -> None:
     demo_rendered = "".join(demo_root.itertext())
     for marker in (
         "QuadGate doctor: OK",
-        "0.822 ms",
+        "0.78 ms",
+        "quadgate ci-gate: PASS",
+        "739/739 passed",
         "quadgate bench --dry-replay",
-        "$8.0989",
-        "$1.8694",
     ):
         assert marker in demo_rendered, f"assets/demo.svg missing observed metric/output: {marker!r}"
 

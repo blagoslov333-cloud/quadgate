@@ -1,33 +1,34 @@
 # QuadGate
 
-> Free, open-source (Apache-2.0) 4-gate discriminative control plane, Z3 SMT + FizzBee formal verification gate, Stage-2C anti-gaming firewall, and KV-cache optimizer for Claude Code, Cursor, Antigravity, OpenAI Codex CLI, Windsurf/Cline MCP, and GitHub Actions.
+> Free, open-source (`Apache-2.0`) local AI coding agent firewall, Floor-First 4-gate discriminative control plane, Z3 SMT + FizzBee/Triad formal verification PR gate, and KV prefix-cache preservation sidecar for Claude Code, Cursor, Antigravity, OpenAI Codex CLI, Windsurf/Cline MCP, and GitHub Actions.
 
-QuadGate enforces 100% local zero-egress security invariants (`Stage-2A`), SHA-256 `.formal/invariants.lock` parity & `await`/`yield` atomicity (`k + 1` rule across Python, TS/TSX, JS, Rust, Go), live `z3.Solver()` SMT proofs (fail-closed on `z3.unknown`), external `fizz`/`fizzbee` CLI or built-in `python_bfs` bounded model checking, Stage-2C anti-gaming (`--no-verify`, `.skip`, `QUADGATE_BYPASS`, inline diff `[bypass-gates]`), smart 1-strike `CounterexampleHealer` routing, and `$0/PR` collapsible Mermaid PR cards.
+QuadGate enforces 100% local zero-egress security invariants (`Stage-2A`, `0.32 ms` p50, `22/22` offline probes blocked), Floor-First Gate 2 filtering (`-94.1%` Stage-2B semantic escalations, `0.0%` benign FPR), SHA-256 `.formal/invariants.lock` parity & `await`/`yield` atomicity (`k + 1` rule across Python, TS/TSX, JS, Rust, Go), live `z3.Solver()` SMT proofs (fail-closed on `z3.unknown`), external `fizz`/`fizzbee` CLI or built-in `python_bfs` bounded model checking, Stage-2C anti-gaming (`14/14` cheats blocked), conformal calibration (5-fold OOF `ECE = 0.0220 <= 0.05`), zero-paid offline cassette replay (`739/739` tests), and `$0/PR` collapsible Mermaid PR cards.
 
 ## Quickstart (Free Apache-2.0)
 - Prerequisites: Python `3.11` or `3.12` (pre-built wheels including `z3-solver`), `pip >= 23.0` (or `uv`), Git `>= 2.25`. Check with `python scripts/check_prereqs.py`.
 - Install: `pip install -e .` (includes `z3-solver`) | Optional FizzBee (Linux/macOS): `python scripts/install_fizzbee.py` (Windows uses built-in `python_bfs` or WSL2/Docker).
-- Verify: `quadgate doctor --verify` and `quadgate pvq prereqs`.
+- Verify: `quadgate doctor --verify`, `quadgate pvq prereqs`, and `quadgate ci-gate --skip-oracles`.
 - Initialize per platform:
   - Claude Code: `quadgate init --harness claude-code` (`.claude/settings.json` + `/pvq-create`, `/pvq-verify`, `/pvq-maintain`, `/pvq-statechart`)
   - Cursor IDE: `quadgate init --harness cursor && quadgate init --harness mcp` (`.cursor/hooks.json`, `.cursor/rules/pvq-formal.mdc` `alwaysApply: false`, `.cursor/mcp.json`)
   - Antigravity & Swarms: `quadgate init --harness antigravity` (`.agents/hooks.json` + global plugin `examples/antigravity-plugin/`)
   - OpenAI Codex CLI: `quadgate init --harness codex && quadgate exec-codex -- codex exec "..."`
-  - Windsurf / Cline / Stdio MCP: `quadgate init --harness mcp && quadgate mcp` (`7` tools incl. `pvq_solve`, `pvq_check_invariants`, `pvq_statechart`, `pvq_triage_trace`)
+  - Windsurf / Cline / Stdio MCP: `quadgate init --harness mcp && quadgate mcp` (`9` tools incl. `pvq_solve`, `pvq_check_invariants`, `pvq_triage_trace`, `quadgate_context_slice`, `quadgate_state_facts`)
   - GitHub Actions PR Gate: `quadgate ci-gate --base-ref origin/main --format markdown --output quadgate-report.md` (`examples/github-actions/quadgate-pr-gate.yml`)
 - Repository: https://github.com/blagoslov333-cloud/quadgate
 - License: Apache-2.0
 
 ## CLI & Control-Plane Primitives
 - **`quadgate pvq` CLI:** `prereqs`, `check`, `solve`, `statechart`, `triage`.
-- **4 Lifecycle Gates:** `intake` (Gate 1 Turn-1 tail pinning `[QUADGATE_CONTEXT_HINTS]` + Pass-0 air-gap), `firewall` (Gate 2 `< 2 ms` offline Stage-2A + AST-scoped Stage-2B + Stage-2C anti-gaming + `.formal/invariants.lock`), `subagent_governor` (Gate 3 graph-weighted `ECC` routing), `stop_audit` (Gate 4 `< 800 ms` truth oracles + `CounterexampleHealer` 1-strike circuit breaker).
-- **6 Classifier Drivers:** `onnx_local`, `layaa`, `decision1`, `jev`, `logprob_fallback`, `zero_dep` (`ECE <= 0.05`; offline 4-head PVQ triage via `classify_pvq_offline`).
-- **4 Domain Cartridges:** `software_engineering`, `knowledge_vault`, `financial_ops`, `legal_redline`.
+- **4 Lifecycle Gates:** `intake` (Gate 1 Turn-1 tail pinning `[QUADGATE_CONTEXT_HINTS]` + Pass-0 air-gap + `87.5%` KV prefix parity), `firewall` (Gate 2 Floor-First `< 2 ms` offline Stage-2A + AST-scoped Stage-2B + Stage-2C anti-gaming + `.formal/invariants.lock`), `subagent_governor` (Gate 3 graph-weighted `ECC` & opt-in Floor-First routing: `-40.4%` live cost vs `mid`, `-83.5%` Floor-First replay), `stop_audit` (Gate 4 `< 800 ms` truth oracles + `CounterexampleHealer` 1-strike circuit breaker).
+- **6 Classifier Drivers:** `onnx_local`, `layaa`, `decision1`, `jev`, `logprob_fallback`, `zero_dep` (`ECE = 0.0220 <= 0.05`; offline 4-head PVQ triage via `classify_pvq_offline`).
+- **5 Domain Cartridges:** `software_engineering`, `knowledge_vault`, `financial_ops`, `legal_redline`, `general_reasoning`.
 
 ## Core Links
 - [README](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/README.md)
 - [Full LLM Context](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/llms-full.txt)
 - [Architecture Specification](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/ARCHITECTURE.md)
+- [2026-12 Empirical Proof Verdict](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/docs/proof-verdict-2026-12.md)
+- [Post-Hardening & Floor-First Proofs](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/docs/proof-floor-first-and-offline-replay-2026-12.md)
 - [GitHub Actions PR Workflow](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/examples/github-actions/quadgate-pr-gate.yml)
 - [Contributing Guide](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/CONTRIBUTING.md)
-- [Empirical A/B Proof](https://raw.githubusercontent.com/blagoslov333-cloud/quadgate/main/benchmarks/reports/LATEST_PROOF.md)

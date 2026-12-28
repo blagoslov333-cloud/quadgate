@@ -21,10 +21,14 @@ Type "quadgate init --harness antigravity"
 Enter
 Sleep 1.2s
 
-Type "quadgate doctor"
+Type "quadgate doctor --verify"
 Enter
 Sleep 1.8s
 
+Type "quadgate ci-gate --skip-oracles"
+Enter
+Sleep 2.0s
+
 Type "quadgate bench --dry-replay"
 Enter
-Sleep 3s
+Sleep 2.5s

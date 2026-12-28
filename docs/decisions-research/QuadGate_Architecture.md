@@ -1,4 +1,6 @@
-# QuadGate Architecture Specification (`v0.1.1`)
+# QuadGate Architecture Specification (`v0.1.1` — Historical Research Archive)
+
+> **2026-12 Notice:** Superseded by root [`ARCHITECTURE.md`](../../ARCHITECTURE.md) (`v0.1.2` + PVQ-Stack + Pillar 3 + Floor-First) and audited proofs in [`docs/proof-verdict-2026-12.md`](../proof-verdict-2026-12.md).
 
 **QuadGate (`quadgate`)** is a model-agnostic, harness-agnostic 4-gate discriminative control plane that sits between AI coding/knowledge agent harnesses (**Antigravity** & native **Swarms**, **Claude Code**, **OpenAI Codex CLI**, and **MCP** clients) and generative LLM providers. Instead of burning output tokens and seconds on generative critic prompts, QuadGate uses ultra-fast calibrated discriminative classifiers (`Decision1Driver`, `JevDriver`, `LayaaDriver`, `LocalOnnxDriver`, `LogprobFallbackDriver`, `ZeroDepDriver`) paired with zero-token `tree-sitter` + SQLite FTS5 indexing and deterministic security rules to preserve KV prefix caches, block security/containment violations offline, route cold subagent spawns by Expected Cost of Completion (`ECC`), and enforce `< 800 ms` exit truth oracles with a `1-Strike` self-healing loop.
 

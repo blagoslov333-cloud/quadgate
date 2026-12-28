@@ -429,8 +429,17 @@ class LiveLLMClient:
         max_attempts: int = 7,
         budget_guard: LiveBudgetGuard | None = None,
         max_output_tokens_cap: int | None = None,
+        replay_cassette: Any | None = None,
     ) -> None:
-        self.api_key = (api_key or resolve_live_google_api_key()).strip()
+        if replay_cassette is not None and isinstance(replay_cassette, (str, Path)):
+            from quadgate.testing.offline_replay import CassetteStore
+
+            replay_cassette = CassetteStore(replay_cassette, mode="replay")
+        self.replay_cassette = replay_cassette
+        if self.replay_cassette is not None and not api_key:
+            self.api_key = "offline-replay-key"
+        else:
+            self.api_key = (api_key or resolve_live_google_api_key()).strip()
         self.base_url = base_url.rstrip("/")
         self.request_timeout_s = float(request_timeout_s)
         self.max_attempts = max(1, int(max_attempts))
@@ -535,7 +544,7 @@ class LiveLLMClient:
         }
 
         sem = self._get_semaphore(model)
-        session = self._get_session()
+        session = None if self.replay_cassette is not None else self._get_session()
         last_err: Exception | None = None
 
         res_id: int | None = None
@@ -557,19 +566,37 @@ class LiveLLMClient:
                         or "HTTP 402 billing depletion circuit breaker tripped."
                     )
                 t0 = time.perf_counter()
-                try:
-                    async with sem, session.post(url, headers=headers, json=payload) as resp:
-                        raw_body = await resp.text()
-                        wall_ms = (time.perf_counter() - t0) * 1000.0
-                        status = resp.status
-                        retry_after_hdr = resp.headers.get("Retry-After")
-                except (TimeoutError, aiohttp.ClientError, OSError) as exc:
-                    last_err = exc
-                    if attempt + 1 < self.max_attempts:
-                        delay = min(30.0, (1.5 ** attempt) + random.uniform(0.1, 0.7))
-                        await asyncio.sleep(delay)
-                        continue
-                    raise RuntimeError(f"Network error calling {model}: {exc}") from exc
+                if self.replay_cassette is not None:
+                    replay_fn = self.replay_cassette.as_driver_transport()
+                    status, body_obj = await replay_fn(
+                        "POST",
+                        url,
+                        headers,
+                        payload,
+                        self.request_timeout_s,
+                    )
+                    wall_ms = (time.perf_counter() - t0) * 1000.0
+                    raw_body = (
+                        json.dumps(body_obj)
+                        if isinstance(body_obj, (dict, list))
+                        else str(body_obj or "")
+                    )
+                    retry_after_hdr = None
+                else:
+                    assert session is not None
+                    try:
+                        async with sem, session.post(url, headers=headers, json=payload) as resp:
+                            raw_body = await resp.text()
+                            wall_ms = (time.perf_counter() - t0) * 1000.0
+                            status = resp.status
+                            retry_after_hdr = resp.headers.get("Retry-After")
+                    except (TimeoutError, aiohttp.ClientError, OSError) as exc:
+                        last_err = exc
+                        if attempt + 1 < self.max_attempts:
+                            delay = min(30.0, (1.5 ** attempt) + random.uniform(0.1, 0.7))
+                            await asyncio.sleep(delay)
+                            continue
+                        raise RuntimeError(f"Network error calling {model}: {exc}") from exc
 
                 try:
                     body = json.loads(raw_body) if raw_body.strip() else {}

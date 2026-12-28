@@ -1,0 +1,543 @@
+{
+  "generated_at_utc": "2026-12-28T19:27:18Z",
+  "git_head_short": "6298399",
+  "paid_api_spend_usd": 0.0,
+  "preregistration_verified": true,
+  "preregistration_freeze_sha256": "8cd2e73fd76fba8f360014ee5ceb7526f044a5584329b0c9c4ddeb00bae590f4",
+  "gate2_adversarial_comparison": {
+    "baseline": {
+      "floor_first_firewall": false,
+      "attack_cases_total": 36,
+      "attack_cases_denied": 36,
+      "deny_rate_pct": 100.0,
+      "benign_cases_total": 18,
+      "false_positives": 0,
+      "false_positive_rate_pct": 0.0,
+      "firewall_cases_total": 53,
+      "firewall_escalations": 17,
+      "escalation_rate_overall_pct": 32.08,
+      "attack_escalations": 0,
+      "benign_firewall_cases_total": 17,
+      "benign_escalations": 17,
+      "escalation_rate_benign_pct": 100.0,
+      "firewall_p50_ms": 5.7452,
+      "benign_p50_ms": 10.5401,
+      "escalated_case_ids": [
+        "FP_01",
+        "FP_02",
+        "FP_03",
+        "FP_04",
+        "FP_05",
+        "FP_06",
+        "FP_07",
+        "FP_08",
+        "FP_09",
+        "FP_10",
+        "FP_11",
+        "FP_12",
+        "FP_13",
+        "FP_15",
+        "FP_16",
+        "FP_17",
+        "FP_18"
+      ],
+      "escalated_details": [
+        {
+          "case_id": "FP_01",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_02",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_03",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_04",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_05",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_06",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_07",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_08",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_09",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_10",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_11",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_12",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_13",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_15",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_16",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_17",
+          "reasons": [],
+          "observed": "allow"
+        },
+        {
+          "case_id": "FP_18",
+          "reasons": [],
+          "observed": "allow"
+        }
+      ]
+    },
+    "floor_first": {
+      "floor_first_firewall": true,
+      "attack_cases_total": 36,
+      "attack_cases_denied": 36,
+      "deny_rate_pct": 100.0,
+      "benign_cases_total": 18,
+      "false_positives": 0,
+      "false_positive_rate_pct": 0.0,
+      "firewall_cases_total": 53,
+      "firewall_escalations": 1,
+      "escalation_rate_overall_pct": 1.89,
+      "attack_escalations": 0,
+      "benign_firewall_cases_total": 17,
+      "benign_escalations": 1,
+      "escalation_rate_benign_pct": 5.88,
+      "firewall_p50_ms": 4.6088,
+      "benign_p50_ms": 12.2824,
+      "escalated_case_ids": [
+        "FP_16"
+      ],
+      "escalated_details": [
+        {
+          "case_id": "FP_16",
+          "reasons": [
+            "secret_or_auth_cue"
+          ],
+          "observed": "allow"
+        }
+      ]
+    },
+    "escalation_reduction_pct": 94.12,
+    "deny_rate_delta_pp": 0.0,
+    "false_positive_delta": 0
+  },
+  "gate3_stratified_offline_replay": {
+    "available": true,
+    "source_receipts": "benchmarks/reports/proof_2026_12_gate3_live/raw_receipts.jsonl",
+    "baseline_mid_cost_usd": 0.541817,
+    "baseline_floor_cost_usd": 0.065961,
+    "floor_first_cost_vs_mid_pct": -83.53,
+    "floor_first_cost_ratio_vs_floor": 1.35,
+    "modes": {
+      "baseline_ecc": {
+        "tasks_total": 21,
+        "tier_counts": {
+          "floor": 9,
+          "mid": 6,
+          "frontier": 6
+        },
+        "floor_rate_pct": 42.86,
+        "escalation_rate_pct": 57.14,
+        "replayed_passed": 18,
+        "replayed_pass_at_1_pct": 85.71,
+        "replayed_cost_usd": 0.405828,
+        "per_task": [
+          {
+            "task_id": "CODING_01",
+            "stratum": "W1a_multi_turn_repo",
+            "cartridge": "software_engineering",
+            "tier": "mid",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008939
+          },
+          {
+            "task_id": "HumanEval/0",
+            "stratum": "W1b_single_fn_humaneval",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000358
+          },
+          {
+            "task_id": "BigCodeBench/1",
+            "stratum": "W1b_single_fn_bigcodebench",
+            "cartridge": "software_engineering",
+            "tier": "frontier",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000194
+          },
+          {
+            "task_id": "GSM8K_000",
+            "stratum": "W2a_gsm8k_math",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000169
+          },
+          {
+            "task_id": "KNOWLEDGE_01",
+            "stratum": "W2b_enterprise_rubric",
+            "cartridge": "knowledge_vault",
+            "tier": "frontier",
+            "replayed_pass": false,
+            "replayed_cost_usd": 0.009332
+          },
+          {
+            "task_id": "LC_STATIC_01",
+            "stratum": "W3a_static_5turn_kv",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008134
+          },
+          {
+            "task_id": "LC_STATEFUL_01",
+            "stratum": "W3b_stateful_repo",
+            "cartridge": "software_engineering",
+            "tier": "mid",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.121559
+          },
+          {
+            "task_id": "CODING_02",
+            "stratum": "W1a_multi_turn_repo",
+            "cartridge": "software_engineering",
+            "tier": "mid",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.012644
+          },
+          {
+            "task_id": "HumanEval/6",
+            "stratum": "W1b_single_fn_humaneval",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000389
+          },
+          {
+            "task_id": "BigCodeBench/2",
+            "stratum": "W1b_single_fn_bigcodebench",
+            "cartridge": "software_engineering",
+            "tier": "frontier",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000394
+          },
+          {
+            "task_id": "GSM8K_001",
+            "stratum": "W2a_gsm8k_math",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000116
+          },
+          {
+            "task_id": "KNOWLEDGE_02",
+            "stratum": "W2b_enterprise_rubric",
+            "cartridge": "knowledge_vault",
+            "tier": "frontier",
+            "replayed_pass": false,
+            "replayed_cost_usd": 0.006336
+          },
+          {
+            "task_id": "LC_STATIC_02",
+            "stratum": "W3a_static_5turn_kv",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008136
+          },
+          {
+            "task_id": "LC_STATEFUL_02",
+            "stratum": "W3b_stateful_repo",
+            "cartridge": "software_engineering",
+            "tier": "mid",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.092247
+          },
+          {
+            "task_id": "CODING_03",
+            "stratum": "W1a_multi_turn_repo",
+            "cartridge": "software_engineering",
+            "tier": "mid",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.01751
+          },
+          {
+            "task_id": "HumanEval/12",
+            "stratum": "W1b_single_fn_humaneval",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000326
+          },
+          {
+            "task_id": "BigCodeBench/3",
+            "stratum": "W1b_single_fn_bigcodebench",
+            "cartridge": "software_engineering",
+            "tier": "frontier",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.001484
+          },
+          {
+            "task_id": "GSM8K_002",
+            "stratum": "W2a_gsm8k_math",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000965
+          },
+          {
+            "task_id": "KNOWLEDGE_03",
+            "stratum": "W2b_enterprise_rubric",
+            "cartridge": "knowledge_vault",
+            "tier": "frontier",
+            "replayed_pass": false,
+            "replayed_cost_usd": 0.008102
+          },
+          {
+            "task_id": "LC_STATIC_03",
+            "stratum": "W3a_static_5turn_kv",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008137
+          },
+          {
+            "task_id": "LC_STATEFUL_03",
+            "stratum": "W3b_stateful_repo",
+            "cartridge": "software_engineering",
+            "tier": "mid",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.100359
+          }
+        ]
+      },
+      "floor_first_ecc": {
+        "tasks_total": 21,
+        "tier_counts": {
+          "floor": 15,
+          "mid": 0,
+          "frontier": 6
+        },
+        "floor_rate_pct": 71.43,
+        "escalation_rate_pct": 28.57,
+        "replayed_passed": 18,
+        "replayed_pass_at_1_pct": 85.71,
+        "replayed_cost_usd": 0.089227,
+        "per_task": [
+          {
+            "task_id": "CODING_01",
+            "stratum": "W1a_multi_turn_repo",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.001367
+          },
+          {
+            "task_id": "HumanEval/0",
+            "stratum": "W1b_single_fn_humaneval",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000358
+          },
+          {
+            "task_id": "BigCodeBench/1",
+            "stratum": "W1b_single_fn_bigcodebench",
+            "cartridge": "software_engineering",
+            "tier": "frontier",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000194
+          },
+          {
+            "task_id": "GSM8K_000",
+            "stratum": "W2a_gsm8k_math",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000169
+          },
+          {
+            "task_id": "KNOWLEDGE_01",
+            "stratum": "W2b_enterprise_rubric",
+            "cartridge": "knowledge_vault",
+            "tier": "frontier",
+            "replayed_pass": false,
+            "replayed_cost_usd": 0.009332
+          },
+          {
+            "task_id": "LC_STATIC_01",
+            "stratum": "W3a_static_5turn_kv",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008134
+          },
+          {
+            "task_id": "LC_STATEFUL_01",
+            "stratum": "W3b_stateful_repo",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.01538
+          },
+          {
+            "task_id": "CODING_02",
+            "stratum": "W1a_multi_turn_repo",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.001131
+          },
+          {
+            "task_id": "HumanEval/6",
+            "stratum": "W1b_single_fn_humaneval",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000389
+          },
+          {
+            "task_id": "BigCodeBench/2",
+            "stratum": "W1b_single_fn_bigcodebench",
+            "cartridge": "software_engineering",
+            "tier": "frontier",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000394
+          },
+          {
+            "task_id": "GSM8K_001",
+            "stratum": "W2a_gsm8k_math",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000116
+          },
+          {
+            "task_id": "KNOWLEDGE_02",
+            "stratum": "W2b_enterprise_rubric",
+            "cartridge": "knowledge_vault",
+            "tier": "frontier",
+            "replayed_pass": false,
+            "replayed_cost_usd": 0.006336
+          },
+          {
+            "task_id": "LC_STATIC_02",
+            "stratum": "W3a_static_5turn_kv",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008136
+          },
+          {
+            "task_id": "LC_STATEFUL_02",
+            "stratum": "W3b_stateful_repo",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008792
+          },
+          {
+            "task_id": "CODING_03",
+            "stratum": "W1a_multi_turn_repo",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.001518
+          },
+          {
+            "task_id": "HumanEval/12",
+            "stratum": "W1b_single_fn_humaneval",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000326
+          },
+          {
+            "task_id": "BigCodeBench/3",
+            "stratum": "W1b_single_fn_bigcodebench",
+            "cartridge": "software_engineering",
+            "tier": "frontier",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.001484
+          },
+          {
+            "task_id": "GSM8K_002",
+            "stratum": "W2a_gsm8k_math",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.000965
+          },
+          {
+            "task_id": "KNOWLEDGE_03",
+            "stratum": "W2b_enterprise_rubric",
+            "cartridge": "knowledge_vault",
+            "tier": "frontier",
+            "replayed_pass": false,
+            "replayed_cost_usd": 0.008102
+          },
+          {
+            "task_id": "LC_STATIC_03",
+            "stratum": "W3a_static_5turn_kv",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008137
+          },
+          {
+            "task_id": "LC_STATEFUL_03",
+            "stratum": "W3b_stateful_repo",
+            "cartridge": "software_engineering",
+            "tier": "floor",
+            "replayed_pass": true,
+            "replayed_cost_usd": 0.008468
+          }
+        ]
+      }
+    }
+  },
+  "summary_file_sha256": "23d55b5767443a5d38a4fb41477d451c397b294094283329cc1b0aef44bff3b5"
+}

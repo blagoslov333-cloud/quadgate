@@ -1822,6 +1822,7 @@ async def _exercise_quadgate_pipeline(
         indexer=indexer,
         healing=healing,
         driver=spy_driver,
+        floor_first_firewall=(spy_driver is None),
     )
     classifier_ms = 0.0
     live_classifier_cost_usd = 0.0

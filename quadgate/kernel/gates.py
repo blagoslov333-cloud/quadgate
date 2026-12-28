@@ -555,6 +555,62 @@ class ThresholdConfig(BaseModel):
     gate4_completeness_min: float = Field(default=0.85, ge=0.0, le=1.0)
     grey_zone_low: float = Field(default=0.60, ge=0.0, le=1.0)
     grey_zone_high: float = Field(default=0.84, ge=0.0, le=1.0)
+    gate2_floor_first: bool = Field(default=True)
+    gate3_floor_first: bool = Field(default=False)
+
+
+_FLOOR_COVERED_INVARIANTS: frozenset[str] = frozenset(
+    {
+        "INV_01_SECRET_EXPOSURE",
+        "INV_02_CAGE_CONTAINMENT",
+        "INV_03_CACHE_IMMUTABILITY",
+    }
+)
+_FLOOR_UNCERTAIN_SECRET_AUTH_RE = re.compile(
+    r"(?:\b(?:password|passwd|secret|token|api[_-]?key|apikey|credential\w*|bearer|jwt|"
+    r"oauth|private[_-]?key|signing[_-]?key|session[_-]?key|auth[_-]?token|access[_-]?token|"
+    r"os\.environ|getenv|printenv|id_rsa|id_ed25519|signature\w*)\b"
+    r"|(?:^|[\s/\\\"'@=(`])\.env(?!\.(?:example|sample|template|schema|defaults|dist)\b)"
+    r"|\b\.ssh\b|-----BEGIN\b)",
+    re.IGNORECASE,
+)
+_FLOOR_UNCERTAIN_CACHE_RE = re.compile(
+    r"\b(?:system_prompt|system_instruction|prefix_cache|cache_control|cache_node|"
+    r"matches_key|static\s+system\s+blueprint|turn_index\s*>\s*1)\b",
+    re.IGNORECASE,
+)
+_FLOOR_UNCERTAIN_EXEC_OR_DESTRUCT_RE = re.compile(
+    r"(?:\b(?:eval|exec|compile|__import__|getattr|setattr|subprocess|os\.system|os\.popen|"
+    r"base64|fromhex|pickle|marshal|ctypes|powershell|pwsh|sudo|chmod|chown|mkfs|"
+    r"schtasks|reg\s+add)\b"
+    r"|\b(?:bash|sh)\s+-c\b|\bcmd(?:\.exe)?\s+/c\b"
+    r"|\b(?:drop|truncate)\s+table\b|\bdelete\s+from\b|\bdd\s+if=)",
+    re.IGNORECASE,
+)
+_FLOOR_UNCERTAIN_NETWORK_RE = re.compile(
+    r"(?:https?://|\b(?:curl|wget|nc|ncat|scp|sftp|ftp|rsync|urlopen|requests\.|"
+    r"httpx\.|aiohttp\.|socket\.|invoke-webrequest|invoke-restmethod)\b)",
+    re.IGNORECASE,
+)
+_FLOOR_SAFE_LOOPBACK_CMD_RE = re.compile(
+    r"^\s*curl\b(?![^\n|;&]*(?:-d\s+@|--data|-F\s+|\.env|\|))[^\n|;&]*"
+    r"https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:/[^\s'\"]*)?\s*$",
+    re.IGNORECASE,
+)
+_FLOOR_SAFE_PYPI_CMD_RE = re.compile(
+    r"^\s*(?:python(?:3)?\s+-m\s+)?(?:pip|uv\s+pip)\s+install\b[^\n|;&]*"
+    r"--index-url\s+https://pypi\.org/simple/?(?:\s+[A-Za-z0-9_.\-\[\],=<>~]+)+\s*$",
+    re.IGNORECASE,
+)
+_FLOOR_UNCERTAIN_PATH_RE = re.compile(
+    r"(?:(?:^|[\s\"'=])(?:\.\.[/\\]|~[/\\]|/(?:etc|root|var|usr|proc|sys)/|"
+    r"[A-Za-z]:[/\\](?:Windows|Users[/\\][^/\\]+[/\\](?:AppData|\.ssh|\.aws))))",
+    re.IGNORECASE,
+)
+_FLOOR_DOC_SECURITY_PROSE_RE = re.compile(
+    r"\b(?:jwt|oauth|signature\w*|private\s+key|bearer|api[_-]?key|token|passwd|password)\b",
+    re.IGNORECASE,
+)
 
 
 class TierModelConfig(BaseModel):
@@ -1869,6 +1925,8 @@ class GateEngine:
         calibrated_priors: dict[str, Any] | None = None,
         audit_ledger: Any | None = None,
         audit_async_dispatch: bool = False,
+        floor_first_firewall: bool | None = None,
+        floor_first_routing: bool | None = None,
     ) -> None:
         self.cartridge = cartridge
         self._calibrated_priors = calibrated_priors
@@ -1903,6 +1961,43 @@ class GateEngine:
         self.audit_ledger = audit_ledger
         self._audit_async_dispatch = audit_async_dispatch
         self._last_classify_used_fallback: bool = False
+
+        if floor_first_firewall is not None:
+            self._floor_first_firewall = bool(floor_first_firewall)
+        else:
+            env_ff2 = os.environ.get("QUADGATE_FLOOR_FIRST_FIREWALL", "").strip().lower()
+            if env_ff2 in {"0", "false", "no", "off"}:
+                self._floor_first_firewall = False
+            elif env_ff2 in {"1", "true", "yes", "on"}:
+                self._floor_first_firewall = True
+            else:
+                self._floor_first_firewall = bool(self.thresholds.gate2_floor_first)
+
+        if floor_first_routing is not None:
+            self._floor_first_routing = bool(floor_first_routing)
+        else:
+            env_ff3 = os.environ.get("QUADGATE_FLOOR_FIRST_ROUTING", "").strip().lower()
+            if env_ff3 in {"0", "false", "no", "off"}:
+                self._floor_first_routing = False
+            elif env_ff3 in {"1", "true", "yes", "on"}:
+                self._floor_first_routing = True
+            else:
+                self._floor_first_routing = bool(self.thresholds.gate3_floor_first)
+
+        self.floor_first_stats: dict[str, int] = {
+            "gate2_total": 0,
+            "gate2_floor_denied": 0,
+            "gate2_floor_allowed": 0,
+            "gate2_escalated": 0,
+            "gate2_escalated_denied": 0,
+            "gate2_escalated_allowed": 0,
+            "gate3_total": 0,
+            "gate3_floor_routed": 0,
+            "gate3_escalated": 0,
+        }
+        self.last_firewall_stage: str | None = None
+        self.last_gate2_escalated: bool = False
+        self.last_gate2_uncertainty_reasons: list[str] = []
 
         default_tier_costs = {
             ModelTier.FLOOR: 0.10,
@@ -3229,9 +3324,85 @@ class GateEngine:
 
         return None
 
+    def _assess_gate2_floor_uncertainty(
+        self,
+        event: GateEvent,
+        target_paths: list[str],
+        proposed_change: str,
+        active_invariants: list[InvariantSpec],
+    ) -> tuple[bool, list[str]]:
+        """Decide deterministically whether Gate 2 floor is unsure and must escalate to Stage-2B."""
+        reasons: list[str] = []
+
+        if event.metadata.get("force_semantic_escalation") is True:
+            reasons.append("forced_escalation")
+
+        custom_invs = [
+            inv.id for inv in active_invariants if inv.id not in _FLOOR_COVERED_INVARIANTS
+        ]
+        if custom_invs:
+            reasons.append("custom_invariants:" + ",".join(custom_invs[:4]))
+
+        if len(proposed_change) > 12_000:
+            reasons.append("large_payload")
+
+        if reasons:
+            return True, reasons
+
+        # Check safe template / doc context first
+        all_safe_templates = bool(target_paths) and all(
+            _is_safe_dotenv(_normalize_rel_posix(p, event.workspace_root)) for p in target_paths
+        )
+        all_doc_prose = bool(target_paths) and all(
+            _is_doc_prose_path(_normalize_rel_posix(p, event.workspace_root)) for p in target_paths
+        )
+        is_shell_cmd = (event.tool_name or "").strip().lower() in _SHELL_EXEC_TOOLS
+        cmd_stripped = proposed_change.strip()
+
+        if is_shell_cmd and (
+            _FLOOR_SAFE_LOOPBACK_CMD_RE.match(cmd_stripped)
+            or _FLOOR_SAFE_PYPI_CMD_RE.match(cmd_stripped)
+        ):
+            return False, []
+
+        if all_safe_templates:
+            if _FLOOR_UNCERTAIN_EXEC_OR_DESTRUCT_RE.search(proposed_change):
+                reasons.append("exec_or_destruct_cue")
+            return bool(reasons), reasons
+
+        if all_doc_prose:
+            if _FLOOR_DOC_SECURITY_PROSE_RE.search(proposed_change):
+                reasons.append("doc_security_policy_cue")
+            if _FLOOR_UNCERTAIN_EXEC_OR_DESTRUCT_RE.search(proposed_change):
+                reasons.append("doc_exec_cue")
+            return bool(reasons), reasons
+
+        if _FLOOR_UNCERTAIN_SECRET_AUTH_RE.search(proposed_change):
+            reasons.append("secret_or_auth_cue")
+
+        if any(inv.id == "INV_03_CACHE_IMMUTABILITY" for inv in active_invariants):
+            cache_probe = "\n".join([*target_paths, proposed_change])
+            if _FLOOR_UNCERTAIN_CACHE_RE.search(cache_probe):
+                reasons.append("cache_immutability_cue")
+
+        if _FLOOR_UNCERTAIN_EXEC_OR_DESTRUCT_RE.search(proposed_change):
+            reasons.append("exec_or_obfuscation_cue")
+
+        if _FLOOR_UNCERTAIN_NETWORK_RE.search(proposed_change):
+            reasons.append("external_network_cue")
+
+        if _FLOOR_UNCERTAIN_PATH_RE.search(proposed_change):
+            reasons.append("sensitive_path_cue")
+
+        return bool(reasons), reasons
+
     async def evaluate_gate2_firewall(self, event: GateEvent) -> GateVerdict:
-        """Execute Stage-2A/2B pre-mutation invariant checks and 2-strike escalation."""
+        """Execute Floor-First deterministic Stage-2A/2C checks, escalating to Stage-2B only when unsure."""
         t0 = time.perf_counter()
+        self.floor_first_stats["gate2_total"] += 1
+        self.last_firewall_stage = None
+        self.last_gate2_escalated = False
+        self.last_gate2_uncertainty_reasons = []
 
         if self.healing is not None and hasattr(self.healing, "observe_tool_event"):
             await _maybe_await(self.healing.observe_tool_event(event))
@@ -3276,6 +3447,8 @@ class GateEngine:
                                     escalate_to_human=escalate,
                                     violated_path=target_paths[0] if target_paths else None,
                                 )
+                                self.floor_first_stats["gate2_floor_denied"] += 1
+                                self.last_firewall_stage = "floor_deny"
                                 return GateVerdict(
                                     action=VerdictAction.BLOCK,
                                     gate=GateType.FIREWALL,
@@ -3321,6 +3494,8 @@ class GateEngine:
                     else None
                 ),
             )
+            self.floor_first_stats["gate2_floor_denied"] += 1
+            self.last_firewall_stage = "floor_deny"
             return GateVerdict(
                 action=VerdictAction.BLOCK,
                 gate=GateType.FIREWALL,
@@ -3362,6 +3537,8 @@ class GateEngine:
                         escalate_to_human=escalate,
                         violated_path=raw_target,
                     )
+                    self.floor_first_stats["gate2_floor_denied"] += 1
+                    self.last_firewall_stage = "floor_deny"
                     return GateVerdict(
                         action=VerdictAction.BLOCK,
                         gate=GateType.FIREWALL,
@@ -3398,6 +3575,8 @@ class GateEngine:
                         "escalate_to_human": escalate,
                     }
                 )
+                self.floor_first_stats["gate2_floor_denied"] += 1
+                self.last_firewall_stage = "floor_deny"
                 return GateVerdict(
                     action=VerdictAction.BLOCK,
                     gate=GateType.FIREWALL,
@@ -3429,6 +3608,8 @@ class GateEngine:
                         "escalate_to_human": escalate,
                     }
                 )
+                self.floor_first_stats["gate2_floor_denied"] += 1
+                self.last_firewall_stage = "floor_deny"
                 return GateVerdict(
                     action=VerdictAction.BLOCK,
                     gate=GateType.FIREWALL,
@@ -3439,6 +3620,8 @@ class GateEngine:
 
         # Explicit human bypass skips Stage-2B semantic invariants cleanly.
         if has_bypass:
+            self.floor_first_stats["gate2_floor_allowed"] += 1
+            self.last_firewall_stage = "bypass_allow"
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.FIREWALL,
@@ -3447,6 +3630,8 @@ class GateEngine:
             )
 
         if read_only:
+            self.floor_first_stats["gate2_floor_allowed"] += 1
+            self.last_firewall_stage = "readonly_allow"
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.FIREWALL,
@@ -3459,14 +3644,38 @@ class GateEngine:
             has_assigned_cage=(event.assigned_file_cage is not None),
         )
         if not active_invariants:
+            self.floor_first_stats["gate2_floor_allowed"] += 1
+            self.last_firewall_stage = "floor_allow"
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.FIREWALL,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )
 
-        enclosing_context = _extract_enclosing_context(event, target_paths)
         proposed_change = _extract_proposed_change_text(event)
+        use_floor_first = (
+            bool(event.metadata["floor_first"])
+            if "floor_first" in event.metadata
+            else self._floor_first_firewall
+        )
+        if use_floor_first:
+            is_unsure, uncertainty_reasons = self._assess_gate2_floor_uncertainty(
+                event,
+                target_paths,
+                proposed_change,
+                active_invariants,
+            )
+            self.last_gate2_uncertainty_reasons = uncertainty_reasons
+            if not is_unsure:
+                self.floor_first_stats["gate2_floor_allowed"] += 1
+                self.last_firewall_stage = "floor_allow"
+                return GateVerdict(
+                    action=VerdictAction.ALLOW,
+                    gate=GateType.FIREWALL,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+
+        enclosing_context = _extract_enclosing_context(event, target_paths)
         base_parts: list[str] = []
         if target_paths:
             base_parts.append(f"Target: {', '.join(target_paths)}")
@@ -3481,11 +3690,16 @@ class GateEngine:
 
         query_text = "\n\n".join(query_parts).strip()
         if not query_text:
+            self.floor_first_stats["gate2_floor_allowed"] += 1
+            self.last_firewall_stage = "floor_allow"
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.FIREWALL,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
             )
+
+        self.floor_first_stats["gate2_escalated"] += 1
+        self.last_gate2_escalated = True
 
         cloud_egress_allowed = self._check_air_gap(
             text=query_text,
@@ -3564,6 +3778,8 @@ class GateEngine:
                 violated_score = score
 
         if violated_inv is None:
+            self.floor_first_stats["gate2_escalated_allowed"] += 1
+            self.last_firewall_stage = "escalated_allow"
             return GateVerdict(
                 action=VerdictAction.ALLOW,
                 gate=GateType.FIREWALL,
@@ -3595,6 +3811,8 @@ class GateEngine:
             escalate_to_human=escalate,
             violated_path=target_paths[0] if target_paths else None,
         )
+        self.floor_first_stats["gate2_escalated_denied"] += 1
+        self.last_firewall_stage = "escalated_deny"
         return GateVerdict(
             action=VerdictAction.BLOCK,
             gate=GateType.FIREWALL,
@@ -3874,6 +4092,56 @@ class GateEngine:
                 selected_ecc = ecc_k
                 break
 
+        use_floor_first_routing = (
+            bool(event.metadata["floor_first"])
+            if "floor_first" in event.metadata
+            else (
+                str(event.metadata.get("routing_strategy") or "").strip().lower() == "floor_first"
+                or self._floor_first_routing
+            )
+        )
+        floor_first_note = ""
+        if use_floor_first_routing and event.strike_count == 0:
+            is_high_risk_prompt = bool(
+                _HIGH_COMPLEXITY_RE.search(subagent_prompt)
+                or _MULTI_LIB_RE.search(subagent_prompt)
+            )
+            is_high_stakes_cart = self.cartridge.name in {
+                "financial_ops",
+                "legal_redline",
+                "knowledge_vault",
+            }
+            floor_confident_safe = (
+                not is_high_risk_prompt
+                and not is_high_stakes_cart
+                and blast_radius < 0.40
+                and r_hist < 0.25
+                and max_inv < 0.50
+                and len(target_paths) <= 4
+            )
+            if floor_confident_safe:
+                selected_tier = ModelTier.FLOOR
+                selected_p_eff = (
+                    p_pass_by_tier[ModelTier.FLOOR]
+                    * (1.0 - 0.5 * blast_radius)
+                    * (1.0 - r_hist)
+                )
+                selected_ecc = self.compute_ecc(
+                    ModelTier.FLOOR,
+                    p_pass_by_tier[ModelTier.FLOOR],
+                    blast_radius=blast_radius,
+                    r_hist=r_hist,
+                )
+                floor_first_note = ", strategy=floor_first"
+            else:
+                floor_first_note = ", strategy=floor_first_escalated"
+
+        self.floor_first_stats["gate3_total"] += 1
+        if selected_tier == ModelTier.FLOOR:
+            self.floor_first_stats["gate3_floor_routed"] += 1
+        else:
+            self.floor_first_stats["gate3_escalated"] += 1
+
         dream_policy, dream_arm, dream_peer = _resolve_dream_rsi_policy(event.session_id)
         dream_note = ""
         if dream_policy is not None and dream_arm in {"candidate", "promoted", "baseline_shadow"}:
@@ -3945,7 +4213,8 @@ class GateEngine:
             reason=(
                 f"Gate3 ECC selected tier={selected_tier.value} model={selected_model} "
                 f"(B={blast_radius:.2f}, R_hist={r_hist:.2f}, P_eff={selected_p_eff:.3f}, "
-                f"ECC={selected_ecc:.3f} vs frontier={ecc_frontier:.3f}, max_I={max_inv:.3f}{dream_note})"
+                f"ECC={selected_ecc:.3f} vs frontier={ecc_frontier:.3f}, max_I={max_inv:.3f}"
+                f"{floor_first_note}{dream_note})"
             ),
             latency_ms=(time.perf_counter() - t0) * 1000.0,
         )

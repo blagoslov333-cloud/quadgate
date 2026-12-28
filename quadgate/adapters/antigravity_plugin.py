@@ -1876,7 +1876,20 @@ def write_plugin_bundle(
     )
     (dest / "hooks" / "antigravity_hook.py").write_text(_load_hook_script_py(), encoding="utf-8")
     (dest / "rules" / "AGENTS.md").write_text(_RULES_AGENTS_MD, encoding="utf-8")
-    (dest / "skills" / "quadgate" / "SKILL.md").write_text(_SKILL_MD, encoding="utf-8")
+    skill_path = dest / "skills" / "quadgate" / "SKILL.md"
+    skill_text = _SKILL_MD
+    if not portable and skill_path.is_file():
+        import re as _re
+
+        existing_skill = skill_path.read_text(encoding="utf-8", errors="replace")
+        bridge_match = _re.search(
+            r"<!--\s*PENTAGEM_BRIDGE_START\s*-->.*?<!--\s*PENTAGEM_BRIDGE_END\s*-->",
+            existing_skill,
+            _re.DOTALL,
+        )
+        if bridge_match and "PENTAGEM_BRIDGE_START" not in skill_text:
+            skill_text = skill_text.rstrip() + "\n\n" + bridge_match.group(0).strip() + "\n"
+    skill_path.write_text(skill_text, encoding="utf-8")
     for skill_name, skill_content in _PVQ_SKILLS.items():
         skill_dir = dest / "skills" / skill_name
         skill_dir.mkdir(parents=True, exist_ok=True)

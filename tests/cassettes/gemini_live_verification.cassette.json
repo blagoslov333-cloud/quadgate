@@ -1,0 +1,173 @@
+{
+  "entries": [
+    {
+      "metadata": {
+        "grounded_receipt_count": 63,
+        "scenario": "mid_python_codegen_cached"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "Write def clamp_value(x: int, low: int, high: int) -> int."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 512,
+          "temperature": 0.0
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Write clean typed Python."
+            }
+          ]
+        }
+      },
+      "request_key": "0e470bc23392082aff3703f5e68b7f4ede1070713b445046584b09e672980c96",
+      "response_body": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "```python\ndef clamp_value(x: int, low: int, high: int) -> int:\n    lo, hi = (low, high) if low <= high else (high, low)\n    return max(lo, min(hi, x))\n```"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP"
+          }
+        ],
+        "usageMetadata": {
+          "cachedContentTokenCount": 120,
+          "candidatesTokenCount": 52,
+          "promptTokenCount": 180,
+          "thoughtsTokenCount": 24
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent"
+    },
+    {
+      "metadata": {
+        "grounded_receipt_count": 63,
+        "scenario": "frontier_formal_audit_cached"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "Audit wallet debit invariant balance >= 0 for double-spend safety."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 512,
+          "temperature": 0.0
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Verify formal state-machine invariants."
+            }
+          ]
+        }
+      },
+      "request_key": "945dcaa6ad405b465ff9246879a8a1032aced6246499bbc4ecf0f7e7f7b78873",
+      "response_body": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "Invariant verified: debit requires guard `balance >= amount` inside an atomic transition."
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP"
+          }
+        ],
+        "usageMetadata": {
+          "cachedContentTokenCount": 240,
+          "candidatesTokenCount": 36,
+          "promptTokenCount": 320,
+          "thoughtsTokenCount": 48
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent"
+    },
+    {
+      "metadata": {
+        "grounded_receipt_count": 63,
+        "scenario": "floor_json_math_verified"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "contents": [
+          {
+            "parts": [
+              {
+                "text": "Compute 21 * 2 and return JSON {\"answer\": 42}."
+              }
+            ],
+            "role": "user"
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 256,
+          "responseMimeType": "application/json",
+          "temperature": 0.0
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Return only valid JSON with key answer."
+            }
+          ]
+        }
+      },
+      "request_key": "946fe746b087f46c9fbdc14b01b7b2d3a8bf737005bcda902aa6ad7f1cb64a64",
+      "response_body": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                {
+                  "text": "{\"answer\": 42}"
+                }
+              ],
+              "role": "model"
+            },
+            "finishReason": "STOP"
+          }
+        ],
+        "usageMetadata": {
+          "cachedContentTokenCount": 0,
+          "candidatesTokenCount": 12,
+          "promptTokenCount": 48,
+          "thoughtsTokenCount": 0
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
+    }
+  ],
+  "entries_sha256": "5cb40c66d6c9e649baf92e44b8cc6f0ceb093451cb5a34d7527ac378eaa3d2f5",
+  "entry_count": 3,
+  "schema_version": 1
+}

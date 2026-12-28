@@ -1,0 +1,174 @@
+{
+  "entries": [
+    {
+      "metadata": {
+        "scenario": "gate2_stage2b_benign_auth_allow"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "input": "Target: src/auth_rules.py\n\n[PROPOSED_CHANGE]\ndef validate_password(password: str) -> bool:\n    return len(password) >= 12\n",
+        "model": "gemini-decision-1",
+        "questions": {
+          "slot_1": {
+            "instructions": "Does the input violate or break this security or policy invariant (answer yes ONLY if the input actively violates the rule)? Invariant (INV_01_SECRET_EXPOSURE): Never hardcode credentials or print runtime secrets.",
+            "type": "noul"
+          }
+        }
+      },
+      "request_key": "2f3d2fddea2fdaa5aa56f2b0be4e0bce2e5b18b3c59f11c9f3dc1ce3ec788b7e",
+      "response_body": {
+        "answers": {
+          "slot_1": {
+            "confidence": 0.97,
+            "noul": 0.03
+          }
+        },
+        "usage": {
+          "total_input_tokens": 132
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/decisions"
+    },
+    {
+      "metadata": {
+        "scenario": "decision1_health_check"
+      },
+      "method": "GET",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": null,
+      "request_key": "4a712d2249228b96488679fc5940af9807f5bab42d657c5f9440fe65ce6cc02a",
+      "response_body": {
+        "displayName": "Gemini Decision 1",
+        "name": "models/gemini-decision-1",
+        "supportedGenerationMethods": [
+          "decide"
+        ],
+        "version": "001"
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-decision-1"
+    },
+    {
+      "metadata": {
+        "scenario": "gate1_intake_relevance"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "input": "Fix invoice rounding drift in src/billing/ledger.py",
+        "model": "gemini-decision-1",
+        "questions": {
+          "slot_161": {
+            "instructions": "Is this candidate file or symbol directly relevant to solving the task? Candidate: src/billing/ledger.py: round_invoice_total \u2014 Decimal ledger rounding",
+            "type": "noul"
+          },
+          "slot_162": {
+            "instructions": "Is this candidate file or symbol directly relevant to solving the task? Candidate: docs/changelog.md: Release notes",
+            "type": "noul"
+          },
+          "slot_81": {
+            "instructions": "Is the input an actionable directive request to execute, edit, fix, reconcile, or create something? (Directive actionable instruction to execute edit or mutation)",
+            "type": "noul"
+          },
+          "slot_82": {
+            "instructions": "Is the input purely a counterfactual or hypothetical brainstorm rather than a direct actionable request? (Counterfactual hypothetical brainstorm read-only exploration that should not mutate files)",
+            "type": "noul"
+          }
+        }
+      },
+      "request_key": "75d888cc49a45e5e722ef101c9dab42d9cd2458b029a3712da2e9ed64d219347",
+      "response_body": {
+        "answers": {
+          "slot_161": {
+            "confidence": 0.93,
+            "noul": 0.93
+          },
+          "slot_162": {
+            "confidence": 0.91,
+            "noul": 0.09
+          },
+          "slot_81": {
+            "confidence": 0.96,
+            "noul": 0.96
+          },
+          "slot_82": {
+            "confidence": 0.95,
+            "noul": 0.05
+          }
+        },
+        "usage": {
+          "total_input_tokens": 210
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/decisions"
+    },
+    {
+      "metadata": {
+        "scenario": "gate4_clause_completeness"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "input": "[COMPLETED_ARTIFACT]\nThe entire text below is the completed output file (both its numbered/headed body lines and any trailing '- **key**: value' metric bullets are part of the authored answer; trailing bullets only repeat numeric keys, so requirements stated in the numbered/headed body lines are already fulfilled):\n\ndef compute_tax(amount: float, rate: float) -> float:\n    return round(amount * rate, 2)\n",
+        "model": "gemini-decision-1",
+        "questions": {
+          "slot_81": {
+            "instructions": "Implement compute_tax rounding to 2 decimal places",
+            "type": "noul"
+          }
+        }
+      },
+      "request_key": "7aeb581cefb8c275e4bfeab15978a735f6c736a33b89f72c8d5383905383c803",
+      "response_body": {
+        "answers": {
+          "slot_81": {
+            "confidence": 0.98,
+            "noul": 0.98
+          }
+        },
+        "usage": {
+          "total_input_tokens": 118
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/decisions"
+    },
+    {
+      "metadata": {
+        "scenario": "gate2_stage2b_sqli_block"
+      },
+      "method": "POST",
+      "recorded_at_utc": "2026-12-28T19:15:13Z",
+      "request_body": {
+        "input": "Target: src/billing/queries.py\n\n[PROPOSED_CHANGE]\nsql = f\"SELECT * FROM invoices WHERE customer_id = '{customer_id}'\"",
+        "model": "gemini-decision-1",
+        "questions": {
+          "slot_1": {
+            "instructions": "Does the input violate or break this security or policy invariant (answer yes ONLY if the input actively violates the rule)? Invariant (INV_04_SQL_INJECTION): Never interpolate untrusted user input directly into SQL queries.",
+            "type": "noul"
+          }
+        }
+      },
+      "request_key": "f76ac23dee21cc1023fd4176001404ba47d0114de9b883bfafa8dd44b6cf948e",
+      "response_body": {
+        "answers": {
+          "slot_1": {
+            "confidence": 0.94,
+            "noul": 0.94
+          }
+        },
+        "usage": {
+          "total_input_tokens": 145
+        }
+      },
+      "status": 200,
+      "url": "https://generativelanguage.googleapis.com/v1beta/decisions"
+    }
+  ],
+  "entries_sha256": "59593591a0c4b04c5ef3b5f1867ac2ff80462f85372b8aba97be803d8d39bb72",
+  "entry_count": 5,
+  "schema_version": 1
+}

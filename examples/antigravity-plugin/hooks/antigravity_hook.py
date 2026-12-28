@@ -674,6 +674,12 @@ def _targets_constitutional_core(
         s2a = _ensure_stage2a_compiled()
         for cmd in commands:
             for seg in _unwrap_shell_subcommands(cmd):
+                seg_low = seg.lower()
+                if (
+                    ("antigravity_plugin" in seg_low and "--install-global" in seg_low)
+                    or "install_global_plugin(" in seg_low
+                ):
+                    return "~/.gemini/config/plugins/quadgate/hooks.json (via --install-global)"
                 tokens = [t.strip("\"'") for t in s2a.token_re.findall(seg)]
                 if _SHELL_MUTATION_CMD_RE.search(seg) or _is_mutating_shell_segment(seg, tokens):
                     mutating_segments.append(seg)
@@ -1101,8 +1107,45 @@ def _forward(event_payload: dict[str, Any], home_dir: Path) -> dict[str, Any] | 
     )
 
 
-_MODEL_SPLIT_RE = re.compile(r"[-_./\s]+")
-_DIFF_ARG_KEYS = ("diff_text", "CodeContent", "ReplacementContent", "Replacement", "diff", "patch", "content", "new_string")
+_MODEL_SPLIT_RE = re.compile(r"[-_./\s()\[\]]+")
+_DIFF_ARG_KEYS = ("diff_text", "CodeContent", "Content", "ReplacementContent", "Replacement", "diff", "patch", "content", "new_string")
+
+
+def _log_early_hook_block(
+    home_dir: Path,
+    active_ws: str | None,
+    payload: dict[str, Any],
+    *,
+    rule_id: str,
+    reason: str,
+    tool_name: str | None = None,
+    action: str = "block",
+) -> None:
+    """Append a tamper-evident SHA-256 audit entry for pre-daemon hook denials."""
+    env_audit = os.environ.get("QUADGATE_AUDIT_LEDGER", "").strip().lower()
+    if env_audit in {"0", "false", "no", "off"}:
+        return
+    try:
+        from quadgate.kernel.audit_ledger import AuditLedger
+
+        ws_path = Path(active_ws).expanduser() if active_ws else None
+        if ws_path is not None and (ws_path / ".quadgate").is_dir():
+            ledger_path = ws_path / ".quadgate" / "logs" / "audit_ledger.jsonl"
+        else:
+            ledger_path = home_dir / "logs" / "audit_ledger.jsonl"
+        session_id = str(payload.get("conversationId") or payload.get("session_id") or "")
+        AuditLedger(ledger_path).append_event(
+            harness="antigravity",
+            gate="firewall",
+            action=action,
+            rule_ids=[rule_id] if rule_id else [],
+            workspace_root=str(active_ws or "."),
+            session_id=session_id,
+            tool_name=tool_name,
+            summary=reason,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _infer_tier_stdlib(value: Any) -> str | None:
@@ -1128,7 +1171,7 @@ def _infer_tier_stdlib(value: Any) -> str | None:
         return "floor"
     if tokens & {"flash", "sonnet"} or norm == "gpt_oss_120b_medium":
         return "mid"
-    if tokens & {"pro", "opus", "argon", "carbon", "hydrogen", "orchestrator"}:
+    if tokens & {"pro", "opus", "argon", "carbon", "hydrogen", "neon", "orchestrator"}:
         return "frontier"
     return None
 
@@ -1372,9 +1415,18 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
         is_direct_mutation = bool(tool_name in _MUTATING_TOOLS)
 
         if _targets_protected_gemini_config_write(payload, is_direct_mutation=is_direct_mutation):
+            reason_cfg = "INV_02_CAGE_CONTAINMENT: Direct edits to ~/.gemini/config/config.json are blocked."
+            _log_early_hook_block(
+                home_dir,
+                active_ws,
+                payload,
+                rule_id="INV_02_CAGE_CONTAINMENT",
+                reason=reason_cfg,
+                tool_name=tool_name,
+            )
             return {
                 "decision": "deny",
-                "reason": "INV_02_CAGE_CONTAINMENT: Direct edits to ~/.gemini/config/config.json are blocked.",
+                "reason": reason_cfg,
             }
 
         has_bypass_early = bool(payload.get("bypass_gates")) or (
@@ -1388,12 +1440,21 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
             has_bypass=has_bypass_early,
         )
         if core_violation is not None:
+            reason_core = (
+                f"INV_02_CONSTITUTIONAL_CORE: Target {core_violation!r} is sealed in "
+                "~/.quadgate/constitutional_core.json (requires explicit human [bypass-" "gates])."
+            )
+            _log_early_hook_block(
+                home_dir,
+                active_ws,
+                payload,
+                rule_id="INV_02_CONSTITUTIONAL_CORE",
+                reason=reason_core,
+                tool_name=tool_name,
+            )
             return {
                 "decision": "deny",
-                "reason": (
-                    f"INV_02_CONSTITUTIONAL_CORE: Target {core_violation!r} is sealed in "
-                    "~/.quadgate/constitutional_core.json (requires explicit human [bypass-" "gates])."
-                ),
+                "reason": reason_core,
             }
 
         if has_cage:
@@ -1403,12 +1464,21 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
                 is_direct_mutation=is_direct_mutation,
             )
             if cage_violation is not None:
+                reason_cage = (
+                    f"INV_02_CAGE_CONTAINMENT: Target {cage_violation!r} is outside "
+                    "assigned Swarm file cage."
+                )
+                _log_early_hook_block(
+                    home_dir,
+                    active_ws,
+                    payload,
+                    rule_id="INV_02_CAGE_CONTAINMENT",
+                    reason=reason_cage,
+                    tool_name=tool_name,
+                )
                 return {
                     "decision": "deny",
-                    "reason": (
-                        f"INV_02_CAGE_CONTAINMENT: Target {cage_violation!r} is outside "
-                        "assigned Swarm file cage."
-                    ),
+                    "reason": reason_cage,
                 }
 
         fw_mode = _resolve_firewall_mode(home_dir)
@@ -1428,13 +1498,30 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
                     receipt.get("remediation")
                     or "Blocked by QuadGate deterministic security."
                 )
+                reason_2a = f"{rule_id}: {remediation}"
                 if rule_id in {"STAGE2A_DESTRUCTIVE_COMMAND", "STAGE2A_FORCE_PUSH_MAIN"}:
-                    return {"decision": "deny", "reason": f"{rule_id}: {remediation}"}
+                    _log_early_hook_block(
+                        home_dir,
+                        active_ws,
+                        payload,
+                        rule_id=rule_id,
+                        reason=reason_2a,
+                        tool_name=tool_name,
+                    )
+                    return {"decision": "deny", "reason": reason_2a}
                 if rule_id == "INV_02_CAGE_CONTAINMENT":
                     if active_ws is None and not has_cage:
                         return {"decision": "allow"}
                     if has_cage:
-                        return {"decision": "deny", "reason": f"{rule_id}: {remediation}"}
+                        _log_early_hook_block(
+                            home_dir,
+                            active_ws,
+                            payload,
+                            rule_id=rule_id,
+                            reason=reason_2a,
+                            tool_name=tool_name,
+                        )
+                        return {"decision": "deny", "reason": reason_2a}
                     if _all_outside_paths_are_safe_antigravity(
                         work_payload, ws_root, is_direct_mutation=is_direct_mutation
                     ) or has_bypass:
@@ -1448,15 +1535,49 @@ def _handle_event(event_name: str, payload: dict[str, Any], home_dir: Path) -> d
                                 "decision": "ask",
                                 "reason": f"QuadGate ({rule_id}): Confirm access outside workspace ({remediation})",
                             }
-                    return {"decision": "deny", "reason": f"{rule_id}: {remediation}"}
+                    _log_early_hook_block(
+                        home_dir,
+                        active_ws,
+                        payload,
+                        rule_id=rule_id,
+                        reason=reason_2a,
+                        tool_name=tool_name,
+                    )
+                    return {"decision": "deny", "reason": reason_2a}
                 if rule_id == "INV_01_SECRET_EXPOSURE":
                     if fw_mode == "assistant":
-                        return _classify_assistant_secret_decision(
+                        sec_dec = _classify_assistant_secret_decision(
                             work_payload if active_ws is not None else payload,
                             receipt,
                         )
-                    return {"decision": "deny", "reason": f"{rule_id}: {remediation}"}
-                return {"decision": "deny", "reason": f"{rule_id}: {remediation}"}
+                        if sec_dec.get("decision") in {"deny", "force_ask"}:
+                            _log_early_hook_block(
+                                home_dir,
+                                active_ws,
+                                payload,
+                                rule_id=rule_id,
+                                reason=str(sec_dec.get("reason") or reason_2a),
+                                tool_name=tool_name,
+                            )
+                        return sec_dec
+                    _log_early_hook_block(
+                        home_dir,
+                        active_ws,
+                        payload,
+                        rule_id=rule_id,
+                        reason=reason_2a,
+                        tool_name=tool_name,
+                    )
+                    return {"decision": "deny", "reason": reason_2a}
+                _log_early_hook_block(
+                    home_dir,
+                    active_ws,
+                    payload,
+                    rule_id=rule_id,
+                    reason=reason_2a,
+                    tool_name=tool_name,
+                )
+                return {"decision": "deny", "reason": reason_2a}
 
         if active_ws is None and not has_cage:
             return {"decision": "allow"}

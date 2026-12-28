@@ -50,6 +50,11 @@ packages = ["quadgate"]
 testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "paid: live paid LLM API verification test (skipped by default unless --run-paid is passed)",
+    "offline_replay: deterministic cassette replay verification test with zero paid LLM calls",
+]
 
 [tool.mypy]
 python_version = "3.11"

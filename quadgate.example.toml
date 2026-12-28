@@ -39,6 +39,8 @@ gate3_mid_confidence = 0.60
 gate4_completeness_min = 0.85
 grey_zone_low = 0.60
 grey_zone_high = 0.84
+gate2_floor_first = true
+gate3_floor_first = false
 
 [tiers.models]
 # Keep within the active provider family to preserve prompt compatibility

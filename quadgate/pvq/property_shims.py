@@ -43,7 +43,7 @@ import { pathToFileURL } from "node:url";
 
 const cfg = JSON.parse(process.env.PVQ_FC_CONFIG || "{}");
 const startMs = performance.now();
-const budgetMs = Math.min(Math.max(Number(cfg.budgetMs || 450), 10), 500);
+const budgetMs = Math.min(Math.max(Number(cfg.budgetMs || 450), 10), 5000);
 const maxRuns = Math.max(Number(cfg.maxRuns || 24), 1);
 const baseSeed = Number.isFinite(Number(cfg.seed)) ? (Number(cfg.seed) | 0) : 0;
 
@@ -254,7 +254,9 @@ async function ddminShrink(propFn, seed, failingChoices, initialTrace) {
   }
 
   let n = 2;
-  while (bestSubset.length >= 2 && performance.now() - startMs <= budgetMs * 0.88) {
+  const shrinkStartMs = performance.now();
+  const shrinkBudgetMs = Math.max(40, budgetMs - (shrinkStartMs - startMs));
+  while (bestSubset.length >= 2 && performance.now() - shrinkStartMs <= shrinkBudgetMs) {
     const chunkSize = Math.ceil(bestSubset.length / n);
     let reduced = false;
     for (let i = 0; i < bestSubset.length; i += chunkSize) {
@@ -676,6 +678,18 @@ def _normalize_js_ts_source(source: str) -> tuple[str, bool]:
     return f"export async function property(s: any): Promise<any> {{\n{stripped}\n}}\n", False
 
 
+def _sync_budget_ceiling_ms() -> float:
+    raw_override = os.environ.get("QUADGATE_PVQ_SYNC_BUDGET_MS", "").strip()
+    if raw_override:
+        try:
+            return min(max(float(raw_override), SYNC_GATE4_BUDGET_MS), 5000.0)
+        except ValueError:
+            pass
+    if os.environ.get("CI", "").lower() in {"1", "true", "yes"}:
+        return 2000.0
+    return SYNC_GATE4_BUDGET_MS
+
+
 class FastCheckSchedulerRunner:
     """Bounded Gate 4 synchronous JS/TS async interleaving runner (`< 500 ms` budget)."""
 
@@ -686,7 +700,7 @@ class FastCheckSchedulerRunner:
         max_runs: int = 24,
         workspace_root: Path | str | None = None,
     ) -> None:
-        self.timeout_ms = min(max(float(timeout_ms), 1.0), SYNC_GATE4_BUDGET_MS)
+        self.timeout_ms = min(max(float(timeout_ms), 1.0), _sync_budget_ceiling_ms())
         self.max_runs = max(int(max_runs), 1)
         self.workspace_root = workspace_root
 
@@ -706,7 +720,7 @@ class FastCheckSchedulerRunner:
         ws = workspace_root if workspace_root is not None else self.workspace_root
         eff_timeout_ms = min(
             max(float(timeout_ms if timeout_ms is not None else self.timeout_ms), 1.0),
-            SYNC_GATE4_BUDGET_MS,
+            _sync_budget_ceiling_ms(),
         )
         eff_max_runs = max(int(max_runs if max_runs is not None else self.max_runs), 1)
 

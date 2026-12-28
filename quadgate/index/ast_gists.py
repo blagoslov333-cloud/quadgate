@@ -1107,7 +1107,7 @@ def _fallback_extract_markdown(
 # ---------------------------------------------------------------------------
 
 _COMMENT_NODE_TYPES: frozenset[str] = frozenset(
-    {"comment", "line_comment", "block_comment", "html_comment"}
+    {"comment", "line_comment", "block_comment", "doc_comment", "html_comment"}
 )
 _TRAILING_COMMA_PARENT_TYPES: frozenset[str] = frozenset(
     {"parameters", "formal_parameters", "parameter_list", "argument_list", "arguments"}

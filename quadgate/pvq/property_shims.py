@@ -351,8 +351,10 @@ async function main() {
 
   let runsExecuted = 0;
   let statesExplored = 0;
+  const loopStartMs = performance.now();
+  const loopBudgetMs = Math.max(40, budgetMs - (loopStartMs - startMs));
   for (let i = 0; i < maxRuns; i++) {
-    if (i > 0 && performance.now() - startMs > budgetMs * 0.85) {
+    if (i > 0 && performance.now() - loopStartMs > loopBudgetMs) {
       break;
     }
     const iterSeed = (baseSeed + i) | 0;
@@ -468,11 +470,21 @@ def _probe_node_version(node_bin: str) -> str | None:
     return None
 
 
+_FAST_CHECK_PATH_CACHE: dict[tuple[str, str], str | None] = {}
+
+
 def _probe_fast_check_path(node_bin: str, workspace_root: Path | str | None) -> str | None:
-    env = os.environ.copy()
+    ws_key = ""
     ws_path: Path | None = None
     if workspace_root is not None:
         ws_path = Path(workspace_root)
+        ws_key = str(ws_path.resolve()) if ws_path.exists() else str(ws_path)
+    cache_key = (node_bin, ws_key)
+    if cache_key in _FAST_CHECK_PATH_CACHE:
+        return _FAST_CHECK_PATH_CACHE[cache_key]
+
+    env = os.environ.copy()
+    if ws_path is not None:
         nm_path = ws_path / "node_modules"
         if nm_path.is_dir():
             existing = env.get("NODE_PATH", "")
@@ -482,6 +494,7 @@ def _probe_fast_check_path(node_bin: str, workspace_root: Path | str | None) -> 
         "try { console.log(require.resolve('fast-check')); } "
         "catch (e) { process.exit(2); }"
     )
+    resolved_path: str | None = None
     try:
         proc = subprocess.run(
             [node_bin, "-e", script],
@@ -492,12 +505,13 @@ def _probe_fast_check_path(node_bin: str, workspace_root: Path | str | None) -> 
             env=env,
             check=False,
         )
+        if proc.returncode == 0:
+            resolved = proc.stdout.strip().splitlines()
+            resolved_path = resolved[0].strip() if resolved else None
     except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode == 0:
-        resolved = proc.stdout.strip().splitlines()
-        return resolved[0].strip() if resolved else None
-    return None
+        resolved_path = None
+    _FAST_CHECK_PATH_CACHE[cache_key] = resolved_path
+    return resolved_path
 
 
 def probe_property_runtimes(workspace_root: Path | str | None = None) -> dict[str, Any]:

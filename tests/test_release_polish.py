@@ -190,7 +190,15 @@ def test_ci_workflow_matrix_and_steps() -> None:
     assert isinstance(jobs, dict) and jobs, "ci.yml must define at least one job."
     job = next(iter(jobs.values()))
     matrix = job["strategy"]["matrix"]
-    assert set(matrix["os"]) == {"ubuntu-latest", "macos-latest", "windows-latest"}
+    covered_os = set(matrix["os"])
+    macos_wf = CI_WORKFLOW_PATH.parent / "ci-macos.yml"
+    if macos_wf.is_file():
+        macos_parsed: Any = yaml.safe_load(macos_wf.read_text(encoding="utf-8"))
+        for mjob in (macos_parsed.get("jobs") or {}).values():
+            runs_on = mjob.get("runs-on")
+            if isinstance(runs_on, str):
+                covered_os.add(runs_on)
+    assert covered_os == {"ubuntu-latest", "macos-latest", "windows-latest"}
     assert {str(v) for v in matrix["python-version"]} >= {"3.11", "3.12"}
 
     steps = job["steps"]

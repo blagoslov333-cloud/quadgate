@@ -155,7 +155,9 @@ async function runEmbeddedIteration(propFn, seed, choiceOverrides) {
           throw new Error(`__PVQ_BUDGET_EXCEEDED__: ${budgetMs}ms`);
         }
         if (queue.length === 0) {
-          await new Promise((r) => setTimeout(r, 1));
+          await new Promise((r) =>
+            typeof setImmediate === "function" ? setImmediate(r) : setTimeout(r, 0),
+          );
           await flushMicrotasks();
           continue;
         }

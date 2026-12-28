@@ -366,13 +366,13 @@ def summarize_paired_cell(
         lambda b, q: float(np.mean(q - b)), c_base, c_qg, rng
     )
     rel_cost_pct, rc_pct_ci, rc_bca_ci = bca_ci_1d(
-        lambda b, q: float(((np.sum(q) - np.sum(b)) / max(1e-12, np.sum(b))) * 100.0),
+        lambda b, q: ((float(np.sum(q)) - float(np.sum(b))) / max(1e-12, float(np.sum(b)))) * 100.0,
         c_base,
         c_qg,
         rng,
     )
     med_ratio_speedup, mr_pct_ci, mr_bca_ci = bca_ci_1d(
-        lambda b, q: float(np.median(b) / max(1e-6, np.median(q))),
+        lambda b, q: float(np.median(b)) / max(1e-6, float(np.median(q))),
         t_base,
         t_qg,
         rng,

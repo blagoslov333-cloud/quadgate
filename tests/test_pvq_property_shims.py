@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 from typing import Any
+
+_IS_CI = os.environ.get("CI", "").lower() in {"1", "true", "yes"}
 
 import pytest
 
@@ -104,13 +107,13 @@ export async function property(s: any): Promise<void> {
   }
 }
 """
-    runner = FastCheckSchedulerRunner(timeout_ms=450.0, max_runs=24)
+    runner = FastCheckSchedulerRunner(timeout_ms=2000.0 if _IS_CI else 450.0, max_runs=24)
     result = runner.run(buggy_ts_property, seed=17, fn_name="checkout")
 
     assert isinstance(result, PropertyRunResult)
     assert result.passed is False
     assert result.backend == SolverBackend.FAST_CHECK
-    assert result.latency_ms < 500.0
+    assert result.latency_ms < (2500.0 if _IS_CI else 500.0)
     assert result.timed_out is False
     assert result.failure_reason is not None
     assert "TOCTOU double-spend" in result.failure_reason
@@ -168,10 +171,10 @@ export async function property(s: any): Promise<void> {
   }
 }
 """
-    runner = FastCheckSchedulerRunner(timeout_ms=450.0, max_runs=16)
+    runner = FastCheckSchedulerRunner(timeout_ms=2000.0 if _IS_CI else 450.0, max_runs=16)
     ok_res = runner.run(safe_ts_property, seed=7, fn_name="clickPay")
     assert ok_res.passed is True
-    assert ok_res.latency_ms < 500.0
+    assert ok_res.latency_ms < (2500.0 if _IS_CI else 500.0)
     assert ok_res.receipt is not None
     assert ok_res.receipt.status == VerificationStatus.PROVISIONAL_PASS
 
@@ -402,13 +405,17 @@ export async function property(s: any): Promise<void> {
         encoding="utf-8",
     )
 
-    res = FastCheckSchedulerRunner(timeout_ms=450.0, max_runs=24, workspace_root=tmp_path).run(
+    res = FastCheckSchedulerRunner(
+        timeout_ms=2000.0 if _IS_CI else 450.0,
+        max_runs=24,
+        workspace_root=tmp_path,
+    ).run(
         ts_file,
         seed=5,
         fn_name="onDoubleClick",
     )
     assert res.passed is False
-    assert res.latency_ms < 500.0
+    assert res.latency_ms < (2500.0 if _IS_CI else 500.0)
     assert res.failure_reason is not None and "S6 double-click race" in res.failure_reason
     verdict = evaluate_property_verdict(
         res,

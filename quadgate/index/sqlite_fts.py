@@ -1860,8 +1860,9 @@ class SqliteFtsStore:
 
             with conn:
                 try:
-                    conn.execute("INSERT INTO gists_fts(gists_fts) VALUES('optimize');")
-                    conn.execute("INSERT INTO gists_trigram(gists_trigram) VALUES('optimize');")
+                    fts_cmd = "rebuild" if purged_gists > 0 else "optimize"
+                    conn.execute(f"INSERT INTO gists_fts(gists_fts) VALUES('{fts_cmd}');")
+                    conn.execute(f"INSERT INTO gists_trigram(gists_trigram) VALUES('{fts_cmd}');")
                 except sqlite3.Error:
                     pass
 
@@ -1878,7 +1879,13 @@ class SqliteFtsStore:
                 if vacuum_pages > 0:
                     conn.execute(f"PRAGMA incremental_vacuum({vacuum_pages});").fetchall()
                 else:
-                    conn.execute("PRAGMA incremental_vacuum;").fetchall()
+                    prev_free: int | None = None
+                    for _ in range(1024):
+                        conn.execute("PRAGMA incremental_vacuum;").fetchall()
+                        cur_free = int(conn.execute("PRAGMA freelist_count;").fetchone()[0])
+                        if cur_free <= 0 or (prev_free is not None and cur_free >= prev_free):
+                            break
+                        prev_free = cur_free
                 conn.commit()
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
                 if (
